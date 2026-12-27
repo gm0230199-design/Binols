@@ -238,14 +238,9 @@ func (a *setupApp) doInstall() {
 		fnMsgBox.Call(uintptr(a.hwnd), uintptr(unsafe.Pointer(u16(L.msgError+" "+err.Error()))), uintptr(unsafe.Pointer(u16(L.title))), 0x10)
 		return
 	}
-	for _, fn := range []string{"binols.exe", "binols-gui.exe", "binols.ico", "LICENSE", "README.md", "MANUAL_DE_USO.md", "MANUAL_DE_USO.html", "ARCHITECTURE.md"} {
-		src := filepath.Join(srcDir, fn)
-		if _, err := os.Stat(src); err == nil {
-			if err := copyFile(src, filepath.Join(dstDir, fn)); err != nil {
-				fnMsgBox.Call(uintptr(a.hwnd), uintptr(unsafe.Pointer(u16(L.msgError+" "+err.Error()))), uintptr(unsafe.Pointer(u16(L.title))), 0x10)
-				return
-			}
-		}
+	if _, err := installBinolsFiles(srcDir, dstDir); err != nil {
+		fnMsgBox.Call(uintptr(a.hwnd), uintptr(unsafe.Pointer(u16(L.msgError+" "+err.Error()))), uintptr(unsafe.Pointer(u16(L.title))), 0x10)
+		return
 	}
 	_ = os.WriteFile(filepath.Join(dstDir, "lang.cfg"), []byte(L.code+"\n"), 0644)
 	_ = copyFile(exe, filepath.Join(dstDir, "binols-setup.exe"))

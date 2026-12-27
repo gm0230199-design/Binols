@@ -8,6 +8,18 @@
 
 ---
 
+## Download & Install (Windows 10 / 11 — Zero Dependencies)
+
+| Package | Platform | Notes |
+|---|---|---|
+| **`Binols-7.2.2-Windows-Setup.exe`** *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** with every binary, font, neural v3 pack, and resource embedded inside — zero external runtimes (no Go, Python, .NET, or VC++ needed), no admin rights required. Download from [Releases](https://github.com/gm0230199-design/Binols/releases/latest) and double-click. |
+| **`binols-7.2.2-win64.zip`** | Windows 10 / 11 (x64) | Portable ZIP archive (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
+| **`binols-7.2.2-linux-amd64.zip`** | Linux (x86_64) | Pure-Go `CGO_ENABLED=0` X11 BGRA workspace + CLI + Hub. |
+| **`binols-7.2.2-darwin-arm64.zip`** | macOS (Apple Silicon) | Pure-Go `CGO_ENABLED=0` BGRA workspace + CLI + Hub. |
+| **`SHA256SUMS.txt`** | All | Cryptographic SHA-256 verification checksums for all release files. |
+
+---
+
 ## Key Features
 
 ### Native Win32 Dark Desktop GUI & Free IDE Docking

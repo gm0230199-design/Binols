@@ -6,6 +6,7 @@
 /*.test
 /*.out
 /dist/
+/cmd/binols-setup/payload.zip
 
 # Temporary, backup, and editor files
 *.bak
