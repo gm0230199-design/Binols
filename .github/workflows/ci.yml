@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Static analysis (go vet)
+        run: go vet ./...
+
+      - name: Run unit & UI tests
+        run: go test -count=1 ./...
+
+      - name: Build production binaries
+        shell: pwsh
+        run: |
+          go build -trimpath -ldflags="-s -w" -o binols.exe ./cmd/binols
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o binols-gui.exe ./cmd/binols-gui
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o binols-setup.exe ./cmd/binols-setup
+
+      - name: Verify CLI smoke test
+        shell: pwsh
+        run: |
+          .\binols.exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

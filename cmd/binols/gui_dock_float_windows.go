@@ -1,0 +1,421 @@
+//go:build windows
+
+// Multi-Monitor Detachable / Floating Native Win32 Views & Workspace Perspectives (M4)
+// for Binols 7.2.2 — zero Qt6 overhead, pure Win32 top-level windows draggable across
+// monitors, live-synchronized with main editor edits & cursor.
+//
+// Co-Developer: pucho
+// License: PolyForm-Noncommercial-1.0.0 (see LICENSE in repository root)
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"unsafe"
+)
+
+const (
+	idMenuFloatView = 1632
+
+	idFltBtn2D      = 4280
+	idFltBtnChart   = 4281
+	idFltBtn3D      = 4282
+	idFltBtnHex     = 4283
+	idFltBtnSavePer = 4284
+	idFltBtnLoadPer = 4285
+	idFltBtnClose   = 4286
+)
+
+// WorkspacePerspective persiste las geometrías de ventana principal, docks y vistas flotantes multi-monitor.
+type WorkspacePerspective struct {
+	Name          string            `json:"name"`
+	MainRect      [4]int32          `json:"main_rect"`
+	FloatViews    []FloatViewLayout `json:"float_views"`
+	ExplorerDock  int               `json:"explorer_dock,omitempty"`
+	DiffDock      int               `json:"diff_dock,omitempty"`
+	LeftPanelW    int               `json:"left_panel_w,omitempty"`
+	DiffBottomH   int               `json:"diff_bottom_h,omitempty"`
+	LeftCollapsed bool              `json:"left_collapsed,omitempty"`
+	DiffVisible   bool              `json:"diff_visible,omitempty"`
+}
+
+// FloatViewLayout guarda la posición, tamaño y vista activa de una ventana desacoplada.
+type FloatViewLayout struct {
+	ViewMode int      `json:"view_mode"` // 0=Tabla 2D, 1=Gráfica 2D, 2=Vista 3D, 3=Hexdump
+	Rect     [4]int32 `json:"rect"`
+}
+
+type floatViewWindowState struct {
+	parent     *guiAppState
+	hwnd       syscall.Handle
+	viewMode   int // 0=2D, 1=Chart2D, 2=3D, 3=Hex
+	statusText string
+
+	btn2D      syscall.Handle
+	btnChart   syscall.Handle
+	btn3D      syscall.Handle
+	btnHex     syscall.Handle
+	btnSavePer syscall.Handle
+	btnLoadPer syscall.Handle
+	btnClose   syscall.Handle
+	viewRect   gRect
+}
+
+var activeFloatViews []*floatViewWindowState
+
+func rutaPerspectivasBinols() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		dir = "."
+	}
+	return filepath.Join(dir, "Binols", "perspectives.json")
+}
+
+// notificarVistasFlotantes repinta en tiempo real todas las vistas desacopladas multi-monitor.
+func (g *guiAppState) notificarVistasFlotantes() {
+	for _, fv := range activeFloatViews {
+		if fv != nil && fv.hwnd != 0 {
+			fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+		}
+	}
+	if activeSlice3DDlg != nil && activeSlice3DDlg.hwnd != 0 {
+		activeSlice3DDlg.loadActiveMap()
+		fnInvalidateRect.Call(uintptr(activeSlice3DDlg.hwnd), 0, 0)
+	}
+}
+
+func (g *guiAppState) abrirVistaFlotante(initialMode int, customRect *[4]int32) {
+	cls := utf16Ptr("BinolsFloatViewClass")
+	hCur, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
+	hIconBig, hIconSm := crearIconosPikachu()
+	wc := gWndClassExW{
+		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		lpfnWndProc:   syscall.NewCallback(floatViewWndProc),
+		hInstance:     g.hInst,
+		hIcon:         hIconBig,
+		hCursor:       syscall.Handle(hCur),
+		hbrBackground: g.brushBg,
+		lpszClassName: cls,
+		hIconSm:       hIconSm,
+	}
+	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	if initialMode < 0 || initialMode > 3 {
+		initialMode = 2 // Vista 3D por defecto al desacoplar
+	}
+	fv := &floatViewWindowState{
+		parent:   g,
+		viewMode: initialMode,
+	}
+
+	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
+	w, h := ajustarTamanoVentanaCliente(1040, 560, style, 0)
+	px, py := centrarVentanaSobrePadre(g.hwnd, w, h)
+	if customRect != nil && customRect[2]-customRect[0] >= 480 && customRect[3]-customRect[1] >= 320 {
+		px, py = customRect[0], customRect[1]
+		w, h = customRect[2]-customRect[0], customRect[3]-customRect[1]
+	}
+
+	// Owner = 0 (top-level independent Win32 window draggable freely onto a second monitor!)
+	hwnd, _, _ := fnCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("flt_dlg_title", "Detached Multi-Monitor View")))),
+		uintptr(style),
+		uintptr(px), uintptr(py), uintptr(w), uintptr(h),
+		0, 0, uintptr(g.hInst), 0,
+	)
+	if hwnd == 0 {
+		return
+	}
+	fv.hwnd = syscall.Handle(hwnd)
+	activeFloatViews = append(activeFloatViews, fv)
+	activarBarraTituloOscura(fv.hwnd)
+	aplicarIconoVentanaPikachu(fv.hwnd, hIconBig, hIconSm)
+
+	mkBtn := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("BUTTON"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gWSTabStop|gBSOwnerDraw,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(fv.hwnd), id, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+
+	fv.btn2D = mkBtn(tr("tab_2d", "Tabla 2D"), 12, 10, 120, 28, idFltBtn2D)
+	fv.btnChart = mkBtn(tr("tab_g2d", "Gráfica 2D"), 138, 10, 120, 28, idFltBtnChart)
+	fv.btn3D = mkBtn(tr("tab_3d", "Vista 3D"), 264, 10, 120, 28, idFltBtn3D)
+	fv.btnHex = mkBtn(tr("tab_hex", "Hexdump"), 390, 10, 120, 28, idFltBtnHex)
+	fv.btnSavePer = mkBtn(tr("flt_save_per", "Save Perspective"), 520, 10, 156, 28, idFltBtnSavePer)
+	fv.btnLoadPer = mkBtn(tr("flt_load_per", "Load Perspective"), 682, 10, 156, 28, idFltBtnLoadPer)
+	fv.btnClose = mkBtn(tr("btn_close", "Close"), 844, 10, 104, 28, idFltBtnClose)
+
+	fv.relayout()
+	fnShowWindow.Call(uintptr(fv.hwnd), gSWShow)
+	fnUpdateWindow.Call(uintptr(fv.hwnd))
+}
+
+func findFloatViewByHwnd(hwnd syscall.Handle) *floatViewWindowState {
+	for _, fv := range activeFloatViews {
+		if fv != nil && fv.hwnd == hwnd {
+			return fv
+		}
+	}
+	return nil
+}
+
+func (fv *floatViewWindowState) relayout() {
+	if fv == nil || fv.hwnd == 0 {
+		return
+	}
+	var rc gRect
+	fnGetClientRect.Call(uintptr(fv.hwnd), uintptr(unsafe.Pointer(&rc)))
+	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
+	if cw < 680 || ch < 320 {
+		return
+	}
+	const pad = int32(12)
+	btnW := int32(114)
+	fnMoveWindow.Call(uintptr(fv.btn2D), uintptr(pad), 10, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btnChart), uintptr(pad+btnW+6), 10, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btn3D), uintptr(pad+2*(btnW+6)), 10, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btnHex), uintptr(pad+3*(btnW+6)), 10, uintptr(btnW), 28, 1)
+
+	closeW := int32(104)
+	perW := int32(200)
+	fnMoveWindow.Call(uintptr(fv.btnClose), uintptr(cw-pad-closeW), 10, uintptr(closeW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-6-perW), 10, uintptr(perW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-6-perW-6-perW), 10, uintptr(perW), 28, 1)
+
+	fv.viewRect = gRect{Left: pad, Top: 48, Right: cw - pad, Bottom: ch - 28}
+	fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+}
+
+func guardarPerspectivaActual(g *guiAppState, path string) error {
+	if path == "" {
+		path = rutaPerspectivasBinols()
+	}
+	var mr gRect
+	if g != nil && g.hwnd != 0 {
+		fnGetWindowRect.Call(uintptr(g.hwnd), uintptr(unsafe.Pointer(&mr)))
+	}
+	p := WorkspacePerspective{
+		Name:     "Default",
+		MainRect: [4]int32{mr.Left, mr.Top, mr.Right, mr.Bottom},
+	}
+	if g != nil {
+		p.ExplorerDock = int(g.explorerDock)
+		p.DiffDock = int(g.diffDock)
+		p.LeftPanelW = g.leftPanelW
+		p.DiffBottomH = g.diffBottomH
+		p.LeftCollapsed = g.leftCollapsed
+		p.DiffVisible = g.diffPanelVisible
+	}
+	for _, fv := range activeFloatViews {
+		if fv == nil || fv.hwnd == 0 {
+			continue
+		}
+		var fr gRect
+		fnGetWindowRect.Call(uintptr(fv.hwnd), uintptr(unsafe.Pointer(&fr)))
+		p.FloatViews = append(p.FloatViews, FloatViewLayout{
+			ViewMode: fv.viewMode,
+			Rect:     [4]int32{fr.Left, fr.Top, fr.Right, fr.Bottom},
+		})
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0600)
+}
+
+func cargarPerspectivaGuardada(path string) (*WorkspacePerspective, error) {
+	if path == "" {
+		path = rutaPerspectivasBinols()
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var p WorkspacePerspective
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
+	fv := findFloatViewByHwnd(hwnd)
+	if fv == nil {
+		r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+		return r
+	}
+	g := fv.parent
+	switch msg {
+	case gWMGetMinMaxInfo:
+		if lParam != 0 {
+			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
+			mmi.MinTrackSize.X = 1020
+			mmi.MinTrackSize.Y = 420
+			return 0
+		}
+	case gWMSize:
+		fv.relayout()
+		return 0
+	case gWMEraseBkgnd:
+		return 1
+	case gWMDrawItem:
+		if lParam != 0 {
+			dis := (*drawItemStruct)(ptrFromLParam(lParam))
+			isP := (dis.ctlID == idFltBtn2D && fv.viewMode == 0) ||
+				(dis.ctlID == idFltBtnChart && fv.viewMode == 1) ||
+				(dis.ctlID == idFltBtn3D && fv.viewMode == 2) ||
+				(dis.ctlID == idFltBtnHex && fv.viewMode == 3)
+			dibujarBotonDialogoOscuro(dis, isP, false, g.fontUI)
+			return 1
+		}
+	case gWMPaint:
+		var ps gPaintStruct
+		hdc, _, _ := fnBeginPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 {
+			var cr gRect
+			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&cr)))
+			cw, ch := cr.Right-cr.Left, cr.Bottom-cr.Top
+			if cw > 0 && ch > 0 {
+				mdc, _, _ := fnCreateCompatibleDC.Call(hdc)
+				mbm, _, _ := fnCreateCompatibleBitmap.Call(hdc, uintptr(cw), uintptr(ch))
+				oldB, _, _ := fnSelectObject.Call(mdc, mbm)
+				dc := syscall.Handle(mdc)
+				th := currentTheme()
+				fillSolidRect(dc, 0, 0, cw, ch, th.Bg.r, th.Bg.g, th.Bg.b)
+
+				vr := fv.viewRect
+				vw, vh := vr.Right-vr.Left, vr.Bottom-vr.Top
+				if vw > 40 && vh > 40 {
+					// Sub-buffer limpio para renderizar cualquiera de las 4 vistas nativas de Binols
+					vdc, _, _ := fnCreateCompatibleDC.Call(hdc)
+					vbm, _, _ := fnCreateCompatibleBitmap.Call(hdc, uintptr(vw), uintptr(vh))
+					oldV, _, _ := fnSelectObject.Call(vdc, vbm)
+					vHandle := syscall.Handle(vdc)
+					fillSolidRect(vHandle, 0, 0, vw, vh, th.Bg.r, th.Bg.g, th.Bg.b)
+					switch fv.viewMode {
+					case 0:
+						d := g.cargarDatosMapaActual()
+						if d.filas > 0 && d.cols > 0 {
+							g.pintarHeatmap2D(vHandle, vw, vh, &d)
+						} else {
+							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+						}
+					case 1:
+						d := g.cargarDatosMapaActual()
+						if d.filas > 0 && d.cols > 0 {
+							g.pintarGrafica2D(vHandle, vw, vh, &d)
+						} else {
+							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+						}
+					case 2:
+						d := g.cargarDatosMapaActual()
+						if d.filas > 0 && d.cols > 0 {
+							g.pintarSuperficie3D(vHandle, vw, vh, &d)
+						} else {
+							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+						}
+					case 3:
+						g.pintarHexdumpCanvas(vHandle, vw, vh)
+					}
+					fnBitBlt.Call(mdc, uintptr(vr.Left), uintptr(vr.Top), uintptr(vw), uintptr(vh), vdc, 0, 0, gSRCCOPY)
+					fnSelectObject.Call(vdc, oldV)
+					fnDeleteObject.Call(vbm)
+					fnDeleteDC.Call(vdc)
+					frameSolidRect(dc, vr.Left, vr.Top, vr.Right, vr.Bottom, th.Border.r, th.Border.g, th.Border.b)
+				}
+
+				st := fv.statusText
+				if st == "" {
+					st = tr("flt_sync_hint", "Live-synced detached Win32 window — drag freely to a second monitor")
+				}
+				drawTextAt(dc, g.fontUI, st, 12, ch-24, cw-12, ch-4, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+
+				fnBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), mdc, 0, 0, gSRCCOPY)
+				fnSelectObject.Call(mdc, oldB)
+				fnDeleteObject.Call(mbm)
+				fnDeleteDC.Call(mdc)
+			}
+			fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		}
+		return 0
+	case gWMCommand:
+		switch uint32(wParam & 0xFFFF) {
+		case idFltBtn2D:
+			fv.viewMode = 0
+			fv.redrawHeaderAndCanvas()
+			return 0
+		case idFltBtnChart:
+			fv.viewMode = 1
+			fv.redrawHeaderAndCanvas()
+			return 0
+		case idFltBtn3D:
+			fv.viewMode = 2
+			fv.redrawHeaderAndCanvas()
+			return 0
+		case idFltBtnHex:
+			fv.viewMode = 3
+			fv.redrawHeaderAndCanvas()
+			return 0
+		case idFltBtnSavePer:
+			if err := guardarPerspectivaActual(g, ""); err != nil {
+				fv.statusText = err.Error()
+			} else {
+				fv.statusText = fmt.Sprintf(tr("flt_per_saved", "Workspace perspective saved (%d floating window(s))."), len(activeFloatViews))
+			}
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idFltBtnLoadPer:
+			p, err := cargarPerspectivaGuardada("")
+			if err != nil {
+				fv.statusText = tr("flt_per_none", "No saved perspective found yet.")
+			} else if len(p.FloatViews) > 0 {
+				r := p.FloatViews[0].Rect
+				fv.viewMode = p.FloatViews[0].ViewMode
+				if r[2]-r[0] >= 480 && r[3]-r[1] >= 320 {
+					fnMoveWindow.Call(uintptr(hwnd), uintptr(r[0]), uintptr(r[1]), uintptr(r[2]-r[0]), uintptr(r[3]-r[1]), 1)
+				}
+				fv.statusText = tr("flt_per_loaded", "Workspace perspective restored.")
+				fv.redrawHeaderAndCanvas()
+			}
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idFltBtnClose:
+			fnDestroyWindow.Call(uintptr(hwnd))
+			return 0
+		}
+	case gWMClose:
+		fnDestroyWindow.Call(uintptr(hwnd))
+		return 0
+	case gWMDestroy:
+		for i, item := range activeFloatViews {
+			if item == fv {
+				activeFloatViews = append(activeFloatViews[:i], activeFloatViews[i+1:]...)
+				break
+			}
+		}
+		return 0
+	}
+	r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+	return r
+}
+
+func (fv *floatViewWindowState) redrawHeaderAndCanvas() {
+	for _, h := range []syscall.Handle{fv.btn2D, fv.btnChart, fv.btn3D, fv.btnHex} {
+		fnInvalidateRect.Call(uintptr(h), 0, 1)
+	}
+	fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+}

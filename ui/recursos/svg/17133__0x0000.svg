@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="31" height="30" viewBox="0 0 31 30">
+  <defs>
+    <linearGradient id="linear-gradient" x1="83.5" y1="103" x2="83.5" y2="73.03" gradientTransform="translate(103.5 -68.5) rotate(90)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b7e2fa"/>
+      <stop offset="0.35" stop-color="#d2edfb"/>
+      <stop offset="0.65" stop-color="#dcf1fc"/>
+      <stop offset="0.77" stop-color="#d6effc"/>
+      <stop offset="0.92" stop-color="#c6e9fb"/>
+      <stop offset="1" stop-color="#bae4fa"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="8.47" y1="29.52" x2="37.5" y2="29.52" gradientTransform="translate(-7.5 -7.5)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00a4e8"/>
+      <stop offset="0.35" stop-color="#9adbfc" stop-opacity="0.5"/>
+      <stop offset="0.65" stop-color="#9adbfc" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#00a4e8"/>
+    </linearGradient>
+  </defs>
+  <g id="SD2008">
+    <g>
+      <g>
+        <g>
+          <path d="M1,29.5A.5.5,0,0,1,.5,29V1A.49.49,0,0,1,1,.5H30a.49.49,0,0,1,.5.49V24a6.58,6.58,0,0,1-1.84,4.66A2.5,2.5,0,0,1,27,29.5Z" style="fill: url(#linear-gradient)"/>
+          <path d="M30,1V24a6.14,6.14,0,0,1-1.69,4.31A2.16,2.16,0,0,1,27,29H1V1H30m0-1H1A1,1,0,0,0,0,1V29a1,1,0,0,0,1,1H27a3,3,0,0,0,2-1,7.08,7.08,0,0,0,2-5V1a1,1,0,0,0-1-1Z" style="fill: #4a8ec0"/>
+        </g>
+        <g style="opacity: 0.5">
+          <path d="M27,29H1l0,0V15s0,0,0,0H30a0,0,0,0,1,0,0V26Z" style="fill: url(#linear-gradient-2)"/>
+        </g>
+        <g style="opacity: 0.30000000000000004">
+          <path d="M29,2h0V26.4L27.37,28H2V2H29m0-1H2A1,1,0,0,0,1,2V29H27.79L30,26.82V2a1,1,0,0,0-1-1Z" style="fill: #fff"/>
+        </g>
+      </g>
+      <g>
+        <path d="M11.78,29.49,13,27.15A1.18,1.18,0,0,1,14,26.49H28a2.58,2.58,0,0,0,2.48-2h0a7.38,7.38,0,0,1-.83,3.3,3.47,3.47,0,0,1-3,1.73Z" style="fill: #fcfcfc"/>
+        <path d="M29.63,26.48a5.46,5.46,0,0,1-.44,1A2.94,2.94,0,0,1,26.61,29h-14l.8-1.61A.7.7,0,0,1,14,27H28a3,3,0,0,0,1.66-.51M31,24H30a2.06,2.06,0,0,1-2,2H14a1.69,1.69,0,0,0-1.52.94L11,30H26.61a4,4,0,0,0,3.46-2,8.26,8.26,0,0,0,.9-4Z" style="fill: #8e8f8f"/>
+      </g>
+      <rect x="19.28" y="27.76" width="3.39" height="1" transform="translate(-13.68 34.38) rotate(-63.43)" style="fill: #8e8f8f"/>
+      <path d="M13.4,27.37A.67.67,0,0,1,14,27H28a3,3,0,0,0,1.66-.51A3.57,3.57,0,0,0,31,24H30a2.05,2.05,0,0,1-2,2H14a1.7,1.7,0,0,0-1.52.94L10.9,30h1.17Z" style="fill: #4a8ec0"/>
+    </g>
+  </g>
+</svg>

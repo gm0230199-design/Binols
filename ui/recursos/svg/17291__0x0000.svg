@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="38" height="38" viewBox="0 0 38 38">
+  <g id="SD2012">
+    <g>
+      <g>
+        <path d="M36,36H2V2H36V36m2,2V0H0V38Z" style="fill: #cdcdcf;opacity: 0.7000000000000001"/>
+        <rect x="2" y="2" width="34" height="34" transform="translate(38) rotate(90)" style="fill: #fff;opacity: 0.8"/>
+      </g>
+      <path d="M7,7V30a1,1,0,0,0,1,1H30a1,1,0,0,0,1-1V7ZM30,30H8V10H30Z" style="fill: #1486e0"/>
+    </g>
+  </g>
+</svg>

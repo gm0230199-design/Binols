@@ -1,0 +1,1466 @@
+//go:build windows
+
+// Pro Editing & Physical Value Search Dialogs (M6) for Binols 7.2.2:
+//   1. BinolsSliderEditDlgClass — Interactive SliderEdit (% / Δ / Abs) with live 2D/3D preview & Undo
+//   2. BinolsBulkEditDlgClass   — Multi-Map Bulk Edit in single atomic transaction via RiskyChangeDialog
+//   3. BinolsValueSearchDlgClass — Physical/Raw Numeric Value Search with ±Tolerance + Jump Hex + Create Map Here
+//
+// Co-Developer: pucho
+// License: PolyForm-Noncommercial-1.0.0 (see LICENSE in repository root)
+package main
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"binols"
+)
+
+const (
+	idMenuSliderEdit  = 1633
+	idMenuBulkEdit    = 1634
+	idMenuValueSearch = 1635
+	idMenuRowBar      = 1636
+
+	// SliderEdit controls
+	idSldModePct   = 4220
+	idSldModeDelta = 4221
+	idSldModeAbs   = 4222
+	idSldBtnReset  = 4223
+	idSldBtnCommit = 4224
+	idSldBtnCancel = 4225
+
+	// BulkEdit controls
+	idBlkEdtFilter = 4230
+	idBlkEdtExpr   = 4231
+	idBlkBtnAll    = 4232
+	idBlkBtnNone   = 4233
+	idBlkBtnApply  = 4234
+	idBlkBtnClose  = 4235
+
+	// ValueSearch controls
+	idVsEdtVal    = 4240
+	idVsEdtTol    = 4241
+	idVsEdtFac    = 4242
+	idVsEdtOff    = 4243
+	idVsBtnFmt    = 4244
+	idVsBtnEnd    = 4245
+	idVsBtnSearch = 4246
+	idVsBtnJump   = 4247
+	idVsBtnCreate = 4248
+	idVsBtnClose  = 4249
+)
+
+// ==================== 1. INTERACTIVE SLIDEREDIT ====================
+
+type sliderEditCellSnap struct {
+	addr     uint64
+	origRaw  []byte
+	origPhys float64
+}
+
+type sliderEditDialogState struct {
+	parent      *guiAppState
+	hwnd        syscall.Handle
+	mode        int // 0=%, 1=Δ, 2=Abs
+	sliderVal   float64
+	minVal      float64
+	maxVal      float64
+	dragging    bool
+	committed   bool
+	charRef     *binols.Characteristic
+	snaps       []sliderEditCellSnap
+	trackRect   gRect
+
+	btnPct    syscall.Handle
+	btnDelta  syscall.Handle
+	btnAbs    syscall.Handle
+	btnReset  syscall.Handle
+	btnCommit syscall.Handle
+	btnCancel syscall.Handle
+}
+
+var activeSliderEditDlg *sliderEditDialogState
+
+func (g *guiAppState) abrirDialogoSliderEdit() {
+	if activeSliderEditDlg != nil && activeSliderEditDlg.hwnd != 0 {
+		fnShowWindow.Call(uintptr(activeSliderEditDlg.hwnd), 9) // SW_RESTORE
+		fnSetFocus.Call(uintptr(activeSliderEditDlg.hwnd))
+		return
+	}
+
+	cls := utf16Ptr("BinolsSliderEditDlgClass")
+	hCur, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
+	hIconBig, hIconSm := crearIconosPikachu()
+	wc := gWndClassExW{
+		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		lpfnWndProc:   syscall.NewCallback(sliderEditDlgWndProc),
+		hInstance:     g.hInst,
+		hIcon:         hIconBig,
+		hCursor:       syscall.Handle(hCur),
+		hbrBackground: g.brushBg,
+		lpszClassName: cls,
+		hIconSm:       hIconSm,
+	}
+	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	dlg := &sliderEditDialogState{
+		parent: g,
+		mode:   0,
+		minVal: -50,
+		maxVal: 50,
+	}
+	dlg.captureSelectionSnapshot()
+	activeSliderEditDlg = dlg
+
+	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
+	dlgW, dlgH := ajustarTamanoVentanaCliente(680, 260, style, 0)
+	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
+
+	hwnd, _, _ := fnCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("sld_dlg_title", "Interactive SliderEdit (Live 2D/3D Preview)")))),
+		uintptr(style),
+		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
+		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
+	)
+	if hwnd == 0 {
+		activeSliderEditDlg = nil
+		return
+	}
+	dlg.hwnd = syscall.Handle(hwnd)
+	activarBarraTituloOscura(dlg.hwnd)
+	aplicarIconoVentanaPikachu(dlg.hwnd, hIconBig, hIconSm)
+
+	mkBtn := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("BUTTON"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gWSTabStop|gBSOwnerDraw,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), id, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+
+	dlg.btnPct = mkBtn(tr("sld_mode_pct", "Percent (%)"), 16, 14, 208, 28, idSldModePct)
+	dlg.btnDelta = mkBtn(tr("sld_mode_delta", "Delta (±Δ)"), 232, 14, 208, 28, idSldModeDelta)
+	dlg.btnAbs = mkBtn(tr("sld_mode_abs", "Absolute (=)"), 448, 14, 216, 28, idSldModeAbs)
+
+	dlg.btnReset = mkBtn(tr("sld_btn_reset", "Reset (0)"), 16, 214, 150, 30, idSldBtnReset)
+	dlg.btnCommit = mkBtn(tr("apply", "Aplicar"), 396, 214, 132, 30, idSldBtnCommit)
+	dlg.btnCancel = mkBtn(tr("btn_cancel", "Cancelar"), 536, 214, 128, 30, idSldBtnCancel)
+
+	dlg.relayout()
+	fnShowWindow.Call(uintptr(dlg.hwnd), gSWShow)
+	fnUpdateWindow.Call(uintptr(dlg.hwnd))
+}
+
+func (dlg *sliderEditDialogState) captureSelectionSnapshot() {
+	g := dlg.parent
+	if g == nil || g.img == nil || g.ecu == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+		return
+	}
+	c := &g.ecu.Caracteristicas[g.selCharIdx]
+	if c.Address == nil {
+		return
+	}
+	dlg.charRef = c
+	off := *c.Address
+	if r, ok := g.ecu.ResolverDireccion(g.img, *c.Address); ok {
+		off = r
+	}
+	rows, cols, elemSz, _ := mapCellDimsAndSpan(c)
+	r1, r2 := g.selRowStart, g.selRow
+	if r2 < r1 {
+		r1, r2 = r2, r1
+	}
+	c1, c2 := g.selColStart, g.selCol
+	if c2 < c1 {
+		c1, c2 = c2, c1
+	}
+	if r1 < 0 {
+		r1 = 0
+	}
+	if c1 < 0 {
+		c1 = 0
+	}
+	if r2 >= rows {
+		r2 = rows - 1
+	}
+	if c2 >= cols {
+		c2 = cols - 1
+	}
+	for r := r1; r <= r2; r++ {
+		for col := c1; col <= c2; col++ {
+			addr := off + uint64(r*cols+col)*uint64(elemSz)
+			raw, err := g.img.Read(addr, elemSz)
+			if err != nil {
+				continue
+			}
+			v, err2 := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano())
+			if err2 != nil {
+				continue
+			}
+			rawVal := 0.0
+			if v.Kind == binols.ValorReal {
+				rawVal = v.Real
+			} else {
+				rawVal = float64(v.Entero)
+			}
+			phys := rawVal
+			if cm, ok := g.ecu.CompuMethods[c.Conversion]; ok && cm.TieneLinear {
+				phys = rawVal*cm.CoeffsLinear[0] + cm.CoeffsLinear[1]
+			}
+			dlg.snaps = append(dlg.snaps, sliderEditCellSnap{
+				addr:     addr,
+				origRaw:  append([]byte(nil), raw...),
+				origPhys: phys,
+			})
+		}
+	}
+}
+
+func (dlg *sliderEditDialogState) restoreSnapshot() {
+	if dlg == nil || dlg.parent == nil || dlg.parent.img == nil {
+		return
+	}
+	for _, s := range dlg.snaps {
+		_ = dlg.parent.img.Write(s.addr, s.origRaw)
+	}
+	if dlg.parent.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(dlg.parent.canvas), 0, 0)
+	}
+}
+
+func (dlg *sliderEditDialogState) applyLivePreview() {
+	g := dlg.parent
+	if g == nil || g.img == nil || dlg.charRef == nil || len(dlg.snaps) == 0 {
+		return
+	}
+	c := dlg.charRef
+	var cm *binols.CompuMethod
+	if g.ecu != nil {
+		if m, ok := g.ecu.CompuMethods[c.Conversion]; ok && m.TieneLinear {
+			cm = &m
+		}
+	}
+	for _, s := range dlg.snaps {
+		var targetPhys float64
+		switch dlg.mode {
+		case 0: // %
+			targetPhys = s.origPhys * (1.0 + dlg.sliderVal/100.0)
+		case 1: // Δ
+			targetPhys = s.origPhys + dlg.sliderVal
+		default: // Abs
+			targetPhys = dlg.sliderVal
+		}
+		targetRaw := targetPhys
+		if cm != nil && math.Abs(cm.CoeffsLinear[0]) > 1e-12 {
+			targetRaw = (targetPhys - cm.CoeffsLinear[1]) / cm.CoeffsLinear[0]
+		}
+		_ = binols.EscribirValorReal(g.img, s.addr, c.Format, c.ByteOrder, targetRaw)
+	}
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	g.notificarVistasFlotantes()
+}
+
+func (dlg *sliderEditDialogState) commitUndo() {
+	g := dlg.parent
+	if g == nil || g.img == nil || len(dlg.snaps) == 0 {
+		dlg.committed = true
+		return
+	}
+	var patches []editPatch
+	for _, s := range dlg.snaps {
+		cur, err := g.img.Read(s.addr, len(s.origRaw))
+		if err != nil {
+			continue
+		}
+		same := true
+		for i := range cur {
+			if cur[i] != s.origRaw[i] {
+				same = false
+				break
+			}
+		}
+		if !same {
+			patches = append(patches, editPatch{
+				addr:    s.addr,
+				antes:   append([]byte(nil), s.origRaw...),
+				despues: append([]byte(nil), cur...),
+			})
+		}
+	}
+	if len(patches) > 0 {
+		g.dirty = true
+		g.registrarEdicionPatches(patches, "SliderEdit")
+		g.programarAutosave()
+	}
+	dlg.committed = true
+}
+
+func (dlg *sliderEditDialogState) setMode(m int) {
+	dlg.mode = m
+	switch m {
+	case 0:
+		dlg.minVal, dlg.maxVal, dlg.sliderVal = -50, 50, 0
+	case 1:
+		dlg.minVal, dlg.maxVal, dlg.sliderVal = -500, 500, 0
+	default:
+		base := 100.0
+		if len(dlg.snaps) > 0 {
+			base = dlg.snaps[0].origPhys
+		}
+		span := math.Max(100, math.Abs(base)*0.5)
+		dlg.minVal, dlg.maxVal, dlg.sliderVal = base-span, base+span, base
+	}
+	dlg.restoreSnapshot()
+	for _, h := range []syscall.Handle{dlg.btnPct, dlg.btnDelta, dlg.btnAbs} {
+		fnInvalidateRect.Call(uintptr(h), 0, 1)
+	}
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func (dlg *sliderEditDialogState) relayout() {
+	if dlg == nil || dlg.hwnd == 0 {
+		return
+	}
+	var rc gRect
+	fnGetClientRect.Call(uintptr(dlg.hwnd), uintptr(unsafe.Pointer(&rc)))
+	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
+	if cw < 480 || ch < 210 {
+		return
+	}
+	const pad = int32(16)
+	colW := (cw - 2*pad - 16) / 3
+	fnMoveWindow.Call(uintptr(dlg.btnPct), uintptr(pad), 14, uintptr(colW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnDelta), uintptr(pad+colW+8), 14, uintptr(colW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnAbs), uintptr(pad+2*(colW+8)), 14, uintptr(cw-pad-(pad+2*(colW+8))), 28, 1)
+
+	footY := ch - 44
+	fnMoveWindow.Call(uintptr(dlg.btnReset), uintptr(pad), uintptr(footY), 150, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnCancel), uintptr(cw-pad-128), uintptr(footY), 128, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnCommit), uintptr(cw-pad-128-8-132), uintptr(footY), 132, 30, 1)
+
+	dlg.trackRect = gRect{Left: pad + 20, Top: 108, Right: cw - pad - 20, Bottom: 136}
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func (dlg *sliderEditDialogState) updateSliderFromX(x int32) {
+	trR := dlg.trackRect
+	if trR.Right <= trR.Left {
+		return
+	}
+	t := float64(x-trR.Left) / float64(trR.Right-trR.Left)
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	dlg.sliderVal = dlg.minVal + t*(dlg.maxVal-dlg.minVal)
+	dlg.applyLivePreview()
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func sliderEditDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
+	dlg := activeSliderEditDlg
+	if dlg == nil || dlg.hwnd != hwnd {
+		r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+		return r
+	}
+	g := dlg.parent
+	switch msg {
+	case gWMGetMinMaxInfo:
+		if lParam != 0 {
+			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
+			mmi.MinTrackSize.X = 560
+			mmi.MinTrackSize.Y = 250
+			return 0
+		}
+	case gWMSize:
+		dlg.relayout()
+		return 0
+	case gWMEraseBkgnd:
+		return 1
+	case gWMDrawItem:
+		if lParam != 0 {
+			dis := (*drawItemStruct)(ptrFromLParam(lParam))
+			isP := (dis.ctlID == idSldModePct && dlg.mode == 0) ||
+				(dis.ctlID == idSldModeDelta && dlg.mode == 1) ||
+				(dis.ctlID == idSldModeAbs && dlg.mode == 2) ||
+				dis.ctlID == idSldBtnCommit
+			dibujarBotonDialogoOscuro(dis, isP, false, g.fontUI)
+			return 1
+		}
+	case gWMPaint:
+		var ps gPaintStruct
+		hdc, _, _ := fnBeginPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 {
+			var cr gRect
+			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&cr)))
+			cw, ch := cr.Right-cr.Left, cr.Bottom-cr.Top
+			if cw > 0 && ch > 0 {
+				mdc, _, _ := fnCreateCompatibleDC.Call(hdc)
+				mbm, _, _ := fnCreateCompatibleBitmap.Call(hdc, uintptr(cw), uintptr(ch))
+				oldB, _, _ := fnSelectObject.Call(mdc, mbm)
+				dc := syscall.Handle(mdc)
+				th := currentTheme()
+				fillSolidRect(dc, 0, 0, cw, ch, th.Bg.r, th.Bg.g, th.Bg.b)
+
+				valStr := fmt.Sprintf("%+.1f%%", dlg.sliderVal)
+				if dlg.mode == 1 {
+					valStr = fmt.Sprintf("%+.2f", dlg.sliderVal)
+				} else if dlg.mode == 2 {
+					valStr = fmt.Sprintf("= %.2f", dlg.sliderVal)
+				}
+				info := fmt.Sprintf(tr("sld_live_fmt", "Selection: %d cell(s)  |  Live value: %s"), len(dlg.snaps), valStr)
+				drawTextAt(dc, g.fontMono, info, 16, 56, cw-16, 86, th.Accent.r, th.Accent.g, th.Accent.b, gDTCenter|gDTVCenter|gDTSingleLine|0x00000800)
+
+				// Track & thumb
+				trR := dlg.trackRect
+				cy := (trR.Top + trR.Bottom) / 2
+				fillSolidRect(dc, trR.Left, cy-4, trR.Right, cy+4, th.Panel.r, th.Panel.g, th.Panel.b)
+				frameSolidRect(dc, trR.Left, cy-4, trR.Right, cy+4, th.Border.r, th.Border.g, th.Border.b)
+				ratio := 0.5
+				if dlg.maxVal > dlg.minVal {
+					ratio = (dlg.sliderVal - dlg.minVal) / (dlg.maxVal - dlg.minVal)
+				}
+				thumbX := trR.Left + int32(ratio*float64(trR.Right-trR.Left))
+				fillSolidRect(dc, trR.Left, cy-3, thumbX, cy+3, th.Accent.r, th.Accent.g, th.Accent.b)
+				fillSolidRect(dc, thumbX-8, trR.Top+2, thumbX+8, trR.Bottom-2, th.Accent.r, th.Accent.g, th.Accent.b)
+				frameSolidRect(dc, thumbX-8, trR.Top+2, thumbX+8, trR.Bottom-2, 0xFF, 0xFF, 0xFF)
+
+				drawTextAt(dc, g.fontMono, fmt.Sprintf("%.0f", dlg.minVal), trR.Left, trR.Bottom+6, trR.Left+90, trR.Bottom+26, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
+				drawTextAt(dc, g.fontMono, fmt.Sprintf("%.0f", dlg.maxVal), trR.Right-90, trR.Bottom+6, trR.Right, trR.Bottom+26, th.Muted.r, th.Muted.g, th.Muted.b, gDTRight|gDTVCenter|gDTSingleLine)
+
+				fnBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), mdc, 0, 0, gSRCCOPY)
+				fnSelectObject.Call(mdc, oldB)
+				fnDeleteObject.Call(mbm)
+				fnDeleteDC.Call(mdc)
+			}
+			fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		}
+		return 0
+	case gWMLButtonDown:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if y >= dlg.trackRect.Top-10 && y <= dlg.trackRect.Bottom+10 {
+			dlg.dragging = true
+			fnSetCapture.Call(uintptr(hwnd))
+			dlg.updateSliderFromX(x)
+			return 0
+		}
+	case gWMMouseMove:
+		if dlg.dragging {
+			x := int32(int16(lParam & 0xFFFF))
+			dlg.updateSliderFromX(x)
+			return 0
+		}
+	case gWMLButtonUp:
+		if dlg.dragging {
+			dlg.dragging = false
+			fnReleaseCapture.Call()
+			return 0
+		}
+	case gWMCommand:
+		switch uint32(wParam & 0xFFFF) {
+		case idSldModePct:
+			dlg.setMode(0)
+			return 0
+		case idSldModeDelta:
+			dlg.setMode(1)
+			return 0
+		case idSldModeAbs:
+			dlg.setMode(2)
+			return 0
+		case idSldBtnReset:
+			dlg.sliderVal = 0
+			dlg.restoreSnapshot()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idSldBtnCommit:
+			dlg.commitUndo()
+			fnDestroyWindow.Call(uintptr(hwnd))
+			return 0
+		case idSldBtnCancel:
+			dlg.restoreSnapshot()
+			fnDestroyWindow.Call(uintptr(hwnd))
+			return 0
+		}
+	case gWMClose:
+		if !dlg.committed {
+			dlg.restoreSnapshot()
+		}
+		fnDestroyWindow.Call(uintptr(hwnd))
+		return 0
+	case gWMDestroy:
+		if !dlg.committed {
+			dlg.restoreSnapshot()
+		}
+		activeSliderEditDlg = nil
+		return 0
+	}
+	r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+	return r
+}
+
+// ==================== 2. MULTI-MAP BULK EDIT ====================
+
+type bulkEditDialogState struct {
+	parent     *guiAppState
+	hwnd       syscall.Handle
+	selected   map[int]bool
+	filtered   []int
+	scroll     int
+	statusText string
+
+	lblFilter syscall.Handle
+	edtFilter syscall.Handle
+	lblExpr   syscall.Handle
+	edtExpr   syscall.Handle
+	btnAll    syscall.Handle
+	btnNone   syscall.Handle
+	btnApply  syscall.Handle
+	btnClose  syscall.Handle
+
+	listRect gRect
+	vScroll  darkVScrollBar
+}
+
+var activeBulkEditDlg *bulkEditDialogState
+
+func (g *guiAppState) abrirDialogoBulkEdit() {
+	if activeBulkEditDlg != nil && activeBulkEditDlg.hwnd != 0 {
+		fnShowWindow.Call(uintptr(activeBulkEditDlg.hwnd), 9) // SW_RESTORE
+		fnSetFocus.Call(uintptr(activeBulkEditDlg.hwnd))
+		return
+	}
+
+	cls := utf16Ptr("BinolsBulkEditDlgClass")
+	hCur, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
+	hIconBig, hIconSm := crearIconosPikachu()
+	wc := gWndClassExW{
+		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		lpfnWndProc:   syscall.NewCallback(bulkEditDlgWndProc),
+		hInstance:     g.hInst,
+		hIcon:         hIconBig,
+		hCursor:       syscall.Handle(hCur),
+		hbrBackground: g.brushBg,
+		lpszClassName: cls,
+		hIconSm:       hIconSm,
+	}
+	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	dlg := &bulkEditDialogState{
+		parent:   g,
+		selected: map[int]bool{},
+	}
+	if g.selCharIdx >= 0 {
+		dlg.selected[g.selCharIdx] = true
+	}
+	activeBulkEditDlg = dlg
+
+	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
+	dlgW, dlgH := ajustarTamanoVentanaCliente(860, 520, style, 0)
+	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
+
+	hwnd, _, _ := fnCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("blk_dlg_title", "Multi-Map Bulk Edit (Atomic Transaction)")))),
+		uintptr(style),
+		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
+		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
+	)
+	if hwnd == 0 {
+		activeBulkEditDlg = nil
+		return
+	}
+	dlg.hwnd = syscall.Handle(hwnd)
+	activarBarraTituloOscura(dlg.hwnd)
+	aplicarIconoVentanaPikachu(dlg.hwnd, hIconBig, hIconSm)
+
+	mkLbl := func(txt string, x, y, w, h int32) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("STATIC"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|0x0080,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), 0, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+	mkEdt := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("EDIT"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gWSTabStop|gWSBorder|gESAutoHScroll,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), id, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontMono), 1)
+		return syscall.Handle(ch)
+	}
+	mkBtn := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("BUTTON"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gWSTabStop|gBSOwnerDraw,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), id, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+
+	dlg.lblFilter = mkLbl(tr("blk_filter_lbl", "Filter maps:"), 16, 18, 140, 22)
+	dlg.edtFilter = mkEdt("", 162, 14, 240, 26, idBlkEdtFilter)
+	dlg.lblExpr = mkLbl(tr("blk_expr_lbl", "Expression (+5%, +50, =0):"), 412, 18, 250, 22)
+	dlg.edtExpr = mkEdt("+5%", 668, 14, 176, 26, idBlkEdtExpr)
+
+	dlg.btnAll = mkBtn(tr("kp_btn_all", "All"), 16, 476, 120, 30, idBlkBtnAll)
+	dlg.btnNone = mkBtn(tr("kp_btn_none", "None"), 144, 476, 120, 30, idBlkBtnNone)
+	dlg.btnApply = mkBtn(tr("blk_btn_apply", "Apply to Selected (Safe)"), 474, 476, 242, 30, idBlkBtnApply)
+	dlg.btnClose = mkBtn(tr("btn_close", "Close"), 724, 476, 120, 30, idBlkBtnClose)
+
+	dlg.refreshFilter()
+	dlg.relayout()
+	fnShowWindow.Call(uintptr(dlg.hwnd), gSWShow)
+	fnUpdateWindow.Call(uintptr(dlg.hwnd))
+}
+
+func (dlg *bulkEditDialogState) refreshFilter() {
+	dlg.filtered = nil
+	if dlg.parent == nil || dlg.parent.ecu == nil {
+		dlg.statusText = tr("no_items", "No items loaded")
+		return
+	}
+	q := strings.ToUpper(strings.TrimSpace(getCtrlText(dlg.edtFilter)))
+	for i, c := range dlg.parent.ecu.Caracteristicas {
+		if q == "" || strings.Contains(strings.ToUpper(c.Nombre), q) || strings.Contains(strings.ToUpper(c.Descripcion), q) {
+			dlg.filtered = append(dlg.filtered, i)
+		}
+	}
+	dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.filtered))
+	dlg.updateStatus()
+	if dlg.hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+	}
+}
+
+func (dlg *bulkEditDialogState) updateStatus() {
+	cnt := 0
+	for _, v := range dlg.selected {
+		if v {
+			cnt++
+		}
+	}
+	dlg.statusText = fmt.Sprintf(tr("blk_sel_fmt", "Selected: %d map(s) | Showing: %d"), cnt, len(dlg.filtered))
+}
+
+func (dlg *bulkEditDialogState) applyBulkExpression() {
+	g := dlg.parent
+	if g == nil || g.img == nil || g.ecu == nil {
+		return
+	}
+	expr := strings.TrimSpace(getCtrlText(dlg.edtExpr))
+	if expr == "" {
+		return
+	}
+	var targets []int
+	var rows []riskyPreviewRow
+	for idx, sel := range dlg.selected {
+		if sel && idx >= 0 && idx < len(g.ecu.Caracteristicas) {
+			targets = append(targets, idx)
+			c := g.ecu.Caracteristicas[idx]
+			addrTxt := "-"
+			if c.Address != nil {
+				addrTxt = fmt.Sprintf("0x%06X", *c.Address)
+			}
+			if len(rows) < 120 {
+				rows = append(rows, riskyPreviewRow{
+					Item:   c.Nombre,
+					Addr:   addrTxt,
+					Before: "Map",
+					After:  expr,
+					Delta:  "Bulk Edit",
+				})
+			}
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+	spec := riskyChangeSpec{
+		OperationName:   fmt.Sprintf("Bulk Edit (%s)", expr),
+		ImpactMaps:      len(targets),
+		DefaultSnapshot: true,
+		Rows:            rows,
+	}
+	confirmed, autoSnap := g.confirmarCambioDeRiesgoGUI(spec)
+	if !confirmed {
+		return
+	}
+	modCells := 0
+	err := g.ejecutarTransaccionConRollback(spec.OperationName, autoSnap, func(_ func(int, string) bool) error {
+		for _, idx := range targets {
+			c := &g.ecu.Caracteristicas[idx]
+			if c.Address == nil {
+				continue
+			}
+			off := *c.Address
+			if r, ok := g.ecu.ResolverDireccion(g.img, *c.Address); ok {
+				off = r
+			}
+			rowsN, colsN, elemSz, _ := mapCellDimsAndSpan(c)
+			var cm *binols.CompuMethod
+			if m, ok := g.ecu.CompuMethods[c.Conversion]; ok && m.TieneLinear {
+				cm = &m
+			}
+			for k := 0; k < rowsN*colsN; k++ {
+				addr := off + uint64(k*elemSz)
+				v, err2 := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano())
+				if err2 != nil {
+					continue
+				}
+				rv := float64(v.Entero)
+				if v.Kind == binols.ValorReal {
+					rv = v.Real
+				}
+				phys := rv
+				if cm != nil {
+					phys = rv*cm.CoeffsLinear[0] + cm.CoeffsLinear[1]
+				}
+				nv, okE := evaluarExpresionBulk(phys, expr)
+				if !okE {
+					return fmt.Errorf("invalid expression: %s", expr)
+				}
+				traw := nv
+				if cm != nil && math.Abs(cm.CoeffsLinear[0]) > 1e-12 {
+					traw = (nv - cm.CoeffsLinear[1]) / cm.CoeffsLinear[0]
+				}
+				if werr := binols.EscribirValorReal(g.img, addr, c.Format, c.ByteOrder, traw); werr == nil {
+					modCells++
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		dlg.statusText = err.Error()
+	} else {
+		dlg.statusText = fmt.Sprintf("Bulk Edit OK: %d map(s), %d cell(s)", len(targets), modCells)
+		g.notificarVistasFlotantes()
+	}
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func evaluarExpresionBulk(cur float64, expr string) (float64, bool) {
+	s := strings.TrimSpace(expr)
+	if strings.HasSuffix(s, "%") {
+		num, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, "%")), 64)
+		if err != nil {
+			return 0, false
+		}
+		return cur * (1.0 + num/100.0), true
+	}
+	if strings.HasPrefix(s, "=") {
+		num, err := strconv.ParseFloat(strings.TrimSpace(s[1:]), 64)
+		return num, err == nil
+	}
+	if strings.HasPrefix(s, "*") {
+		num, err := strconv.ParseFloat(strings.TrimSpace(s[1:]), 64)
+		return cur * num, err == nil
+	}
+	if strings.HasPrefix(s, "/") {
+		num, err := strconv.ParseFloat(strings.TrimSpace(s[1:]), 64)
+		if err != nil || math.Abs(num) < 1e-12 {
+			return 0, false
+		}
+		return cur / num, true
+	}
+	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
+		num, err := strconv.ParseFloat(s, 64)
+		return cur + num, err == nil
+	}
+	num, err := strconv.ParseFloat(s, 64)
+	return num, err == nil
+}
+
+func (dlg *bulkEditDialogState) visibleRows() int {
+	vis := int((dlg.listRect.Bottom - (dlg.listRect.Top + 26)) / 24)
+	if vis < 1 {
+		vis = 1
+	}
+	return vis
+}
+
+func (dlg *bulkEditDialogState) relayout() {
+	if dlg == nil || dlg.hwnd == 0 {
+		return
+	}
+	var rc gRect
+	fnGetClientRect.Call(uintptr(dlg.hwnd), uintptr(unsafe.Pointer(&rc)))
+	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
+	if cw < 700 || ch < 360 {
+		return
+	}
+	const pad = int32(16)
+	fnMoveWindow.Call(uintptr(dlg.lblFilter), uintptr(pad), 18, 140, 22, 1)
+	fltW := (cw - 2*pad - 140 - 250 - 160 - 24)
+	if fltW < 140 {
+		fltW = 140
+	}
+	fnMoveWindow.Call(uintptr(dlg.edtFilter), uintptr(pad+146), 14, uintptr(fltW), 26, 1)
+	exprLblX := pad + 146 + fltW + 10
+	fnMoveWindow.Call(uintptr(dlg.lblExpr), uintptr(exprLblX), 18, 250, 22, 1)
+	exprX := exprLblX + 256
+	fnMoveWindow.Call(uintptr(dlg.edtExpr), uintptr(exprX), 14, uintptr(cw-pad-exprX), 26, 1)
+
+	footY := ch - 44
+	fnMoveWindow.Call(uintptr(dlg.btnAll), uintptr(pad), uintptr(footY), 120, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnNone), uintptr(pad+128), uintptr(footY), 120, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-120), uintptr(footY), 120, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnApply), uintptr(cw-pad-120-8-252), uintptr(footY), 252, 30, 1)
+
+	listBot := footY - 28
+	if listBot < 180 {
+		listBot = 180
+	}
+	dlg.listRect = gRect{Left: pad, Top: 52, Right: cw - pad, Bottom: listBot}
+	dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.filtered))
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func bulkEditDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
+	dlg := activeBulkEditDlg
+	if dlg == nil || dlg.hwnd != hwnd {
+		r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+		return r
+	}
+	g := dlg.parent
+	switch msg {
+	case gWMGetMinMaxInfo:
+		if lParam != 0 {
+			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
+			mmi.MinTrackSize.X = 800
+			mmi.MinTrackSize.Y = 420
+			return 0
+		}
+	case gWMSize:
+		dlg.relayout()
+		return 0
+	case gWMEraseBkgnd:
+		return 1
+	case gWMCtlColorStatic:
+		th := currentTheme()
+		fnSetTextColor.Call(wParam, gRGB(th.Text.r, th.Text.g, th.Text.b))
+		fnSetBkColor.Call(wParam, gRGB(th.Bg.r, th.Bg.g, th.Bg.b))
+		return uintptr(g.brushBg)
+	case gWMCtlColorEdit:
+		th := currentTheme()
+		edBg := darkenRGB(th.Bg, 0.12)
+		fnSetTextColor.Call(wParam, gRGB(th.Text.r, th.Text.g, th.Text.b))
+		fnSetBkColor.Call(wParam, gRGB(edBg.r, edBg.g, edBg.b))
+		return uintptr(g.brushEditor)
+	case gWMDrawItem:
+		if lParam != 0 {
+			dis := (*drawItemStruct)(ptrFromLParam(lParam))
+			dibujarBotonDialogoOscuro(dis, dis.ctlID == idBlkBtnApply, false, g.fontUI)
+			return 1
+		}
+	case gWMPaint:
+		var ps gPaintStruct
+		hdc, _, _ := fnBeginPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 {
+			var cr gRect
+			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&cr)))
+			cw, ch := cr.Right-cr.Left, cr.Bottom-cr.Top
+			if cw > 0 && ch > 0 {
+				mdc, _, _ := fnCreateCompatibleDC.Call(hdc)
+				mbm, _, _ := fnCreateCompatibleBitmap.Call(hdc, uintptr(cw), uintptr(ch))
+				oldB, _, _ := fnSelectObject.Call(mdc, mbm)
+				dc := syscall.Handle(mdc)
+				th := currentTheme()
+				fillSolidRect(dc, 0, 0, cw, ch, th.Bg.r, th.Bg.g, th.Bg.b)
+
+				lr := dlg.listRect
+				listBg := darkenRGB(th.Bg, 0.16)
+				fillSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, listBg.r, listBg.g, listBg.b)
+				frameSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, th.Border.r, th.Border.g, th.Border.b)
+				fillSolidRect(dc, lr.Left+1, lr.Top+1, lr.Right-1, lr.Top+26, th.Panel.r, th.Panel.g, th.Panel.b)
+				drawTextAt(dc, g.fontMono, tr("blk_list_hdr", "Sel | Map Name                      | Addr     | Dims  | Unit"),
+					lr.Left+10, lr.Top+1, lr.Right-20, lr.Top+26, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+
+				total := len(dlg.filtered)
+				vis := dlg.visibleRows()
+				rightLim := lr.Right - 16
+				for i := 0; i < vis && dlg.scroll+i < total; i++ {
+					cIdx := dlg.filtered[dlg.scroll+i]
+					c := g.ecu.Caracteristicas[cIdx]
+					ry := lr.Top + 26 + int32(i)*24
+					if i%2 == 1 {
+						altBg := blendRGB(listBg, th.Panel, 0.25)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+24, altBg.r, altBg.g, altBg.b)
+					}
+					chk := "[ ]"
+					col := th.Muted
+					if dlg.selected[cIdx] {
+						chk = "[x]"
+						col = th.Text
+					}
+					addr := uint64(0)
+					if c.Address != nil {
+						addr = *c.Address
+					}
+					line := fmt.Sprintf("%s | %-29s | 0x%06X | %-5s | %s",
+						chk, truncFase3(c.Nombre, 29), addr, formatDimsShort(c.Dims), c.Unit)
+					drawTextAt(dc, g.fontMono, line, lr.Left+10, ry, rightLim-4, ry+24,
+						col.r, col.g, col.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+				}
+				if total > vis {
+					dlg.vScroll.Draw(dc, lr.Right-15, lr.Top+26, lr.Right-1, lr.Bottom-1, dlg.scroll, vis, total)
+				} else {
+					dlg.vScroll.visible = false
+				}
+				drawTextAt(dc, g.fontUI, dlg.statusText, 16, lr.Bottom+4, cw-16, lr.Bottom+24,
+					th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+
+				fnBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), mdc, 0, 0, gSRCCOPY)
+				fnSelectObject.Call(mdc, oldB)
+				fnDeleteObject.Call(mbm)
+				fnDeleteDC.Call(mdc)
+			}
+			fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		}
+		return 0
+	case 0x020A:
+		delta := int16((wParam >> 16) & 0xFFFF)
+		if delta > 0 {
+			dlg.scroll -= 3
+		} else {
+			dlg.scroll += 3
+		}
+		dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.filtered))
+		fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+		return 0
+	case gWMLButtonDown:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if handled, newPos := dlg.vScroll.OnLButtonDown(hwnd, x, y); handled {
+			dlg.scroll = newPos
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+26 && y < dlg.listRect.Bottom {
+			row := dlg.scroll + int((y-(dlg.listRect.Top+26))/24)
+			if row >= 0 && row < len(dlg.filtered) {
+				cIdx := dlg.filtered[row]
+				dlg.selected[cIdx] = !dlg.selected[cIdx]
+				dlg.updateStatus()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+		}
+		return 0
+	case gWMMouseMove:
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if handled, newPos := dlg.vScroll.OnMouseMove(y); handled && newPos != dlg.scroll {
+			dlg.scroll = newPos
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+	case gWMLButtonUp:
+		if dlg.vScroll.OnLButtonUp() {
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+	case gWMCommand:
+		cid := uint32(wParam & 0xFFFF)
+		code := uint32((wParam >> 16) & 0xFFFF)
+		if cid == idBlkEdtFilter && code == 0x0300 {
+			dlg.refreshFilter()
+			return 0
+		}
+		switch cid {
+		case idBlkBtnAll:
+			for _, idx := range dlg.filtered {
+				dlg.selected[idx] = true
+			}
+			dlg.updateStatus()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idBlkBtnNone:
+			for _, idx := range dlg.filtered {
+				dlg.selected[idx] = false
+			}
+			dlg.updateStatus()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idBlkBtnApply:
+			dlg.applyBulkExpression()
+			return 0
+		case idBlkBtnClose:
+			fnDestroyWindow.Call(uintptr(hwnd))
+			return 0
+		}
+	case gWMClose:
+		fnDestroyWindow.Call(uintptr(hwnd))
+		return 0
+	case gWMDestroy:
+		activeBulkEditDlg = nil
+		return 0
+	}
+	r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+	return r
+}
+
+// ==================== 3. PHYSICAL NUMERIC VALUE SEARCH ====================
+
+type valueSearchDialogState struct {
+	parent     *guiAppState
+	hwnd       syscall.Handle
+	fmtIdx     int // 0=UWORD, 1=SWORD, 2=UBYTE, 3=SBYTE, 4=ULONG, 5=SLONG, 6=FLOAT32
+	bigEndian  bool
+	hits       []binols.ValueSearchHit
+	selRow     int
+	scroll     int
+	statusText string
+
+	lblVal    syscall.Handle
+	edtVal    syscall.Handle
+	lblTol    syscall.Handle
+	edtTol    syscall.Handle
+	lblFac    syscall.Handle
+	edtFac    syscall.Handle
+	lblOff    syscall.Handle
+	edtOff    syscall.Handle
+	btnFmt    syscall.Handle
+	btnEnd    syscall.Handle
+	btnSearch syscall.Handle
+	btnJump   syscall.Handle
+	btnCreate syscall.Handle
+	btnClose  syscall.Handle
+
+	listRect gRect
+	vScroll  darkVScrollBar
+}
+
+var activeValueSearchDlg *valueSearchDialogState
+
+var valueSearchFormats = []struct {
+	Name string
+	Fmt  binols.ValueFormat
+}{
+	{"16-bit UWORD", binols.FormatUWord},
+	{"16-bit SWORD", binols.FormatSWord},
+	{"8-bit UBYTE", binols.FormatUByte},
+	{"8-bit SBYTE", binols.FormatSByte},
+	{"32-bit ULONG", binols.FormatULong},
+	{"32-bit SLONG", binols.FormatSLong},
+	{"32-bit FLOAT", binols.FormatFloat},
+}
+
+func (g *guiAppState) abrirDialogoBusquedaValores() {
+	if activeValueSearchDlg != nil && activeValueSearchDlg.hwnd != 0 {
+		fnShowWindow.Call(uintptr(activeValueSearchDlg.hwnd), 9) // SW_RESTORE
+		fnSetFocus.Call(uintptr(activeValueSearchDlg.hwnd))
+		return
+	}
+
+	cls := utf16Ptr("BinolsValueSearchDlgClass")
+	hCur, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
+	hIconBig, hIconSm := crearIconosPikachu()
+	wc := gWndClassExW{
+		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		lpfnWndProc:   syscall.NewCallback(valueSearchDlgWndProc),
+		hInstance:     g.hInst,
+		hIcon:         hIconBig,
+		hCursor:       syscall.Handle(hCur),
+		hbrBackground: g.brushBg,
+		lpszClassName: cls,
+		hIconSm:       hIconSm,
+	}
+	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	dlg := &valueSearchDialogState{
+		parent:    g,
+		fmtIdx:    0,
+		bigEndian: g.viewBigEnd,
+	}
+	activeValueSearchDlg = dlg
+
+	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
+	dlgW, dlgH := ajustarTamanoVentanaCliente(920, 540, style, 0)
+	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
+
+	hwnd, _, _ := fnCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("vs_dlg_title", "Physical / Raw Numeric Value Search (±Tolerance)")))),
+		uintptr(style),
+		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
+		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
+	)
+	if hwnd == 0 {
+		activeValueSearchDlg = nil
+		return
+	}
+	dlg.hwnd = syscall.Handle(hwnd)
+	activarBarraTituloOscura(dlg.hwnd)
+	aplicarIconoVentanaPikachu(dlg.hwnd, hIconBig, hIconSm)
+
+	mkLbl := func(txt string, x, y, w, h int32) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("STATIC"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|0x0080,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), 0, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+	mkEdt := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("EDIT"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gWSTabStop|gWSBorder|gESAutoHScroll,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), id, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontMono), 1)
+		return syscall.Handle(ch)
+	}
+	mkBtn := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("BUTTON"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gWSTabStop|gBSOwnerDraw,
+			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(dlg.hwnd), id, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+
+	dlg.lblVal = mkLbl(tr("vs_val_lbl", "Value:"), 16, 18, 92, 22)
+	dlg.edtVal = mkEdt("1000", 112, 14, 110, 26, idVsEdtVal)
+	dlg.lblTol = mkLbl(tr("vs_tol_lbl", "±Tolerance:"), 232, 18, 132, 22)
+	dlg.edtTol = mkEdt("5", 368, 14, 88, 26, idVsEdtTol)
+	dlg.lblFac = mkLbl(tr("vs_fac_lbl", "Factor:"), 466, 18, 86, 22)
+	dlg.edtFac = mkEdt("1.0", 556, 14, 90, 26, idVsEdtFac)
+	dlg.lblOff = mkLbl(tr("vs_off_lbl", "Offset:"), 656, 18, 86, 22)
+	dlg.edtOff = mkEdt("0", 746, 14, 158, 26, idVsEdtOff)
+
+	dlg.btnFmt = mkBtn(dlg.fmtLabel(), 16, 50, 290, 28, idVsBtnFmt)
+	dlg.btnEnd = mkBtn(dlg.endLabel(), 314, 50, 290, 28, idVsBtnEnd)
+	dlg.btnSearch = mkBtn(tr("vs_btn_search", "Search Entire ROM"), 612, 50, 292, 28, idVsBtnSearch)
+
+	dlg.btnJump = mkBtn(tr("vs_btn_jump", "Jump in Hexdump"), 16, 496, 224, 30, idVsBtnJump)
+	dlg.btnCreate = mkBtn(tr("vs_btn_create", "Create Map Here (K)"), 248, 496, 250, 30, idVsBtnCreate)
+	dlg.btnClose = mkBtn(tr("btn_close", "Close"), 784, 496, 120, 30, idVsBtnClose)
+
+	dlg.relayout()
+	fnShowWindow.Call(uintptr(dlg.hwnd), gSWShow)
+	fnUpdateWindow.Call(uintptr(dlg.hwnd))
+	fnSetFocus.Call(uintptr(dlg.edtVal))
+}
+
+func (dlg *valueSearchDialogState) fmtLabel() string {
+	return tr("vs_fmt_prefix", "Format: ") + valueSearchFormats[dlg.fmtIdx].Name
+}
+
+func (dlg *valueSearchDialogState) endLabel() string {
+	if dlg.bigEndian {
+		return "Endian: HiLo (Big Endian)"
+	}
+	return "Endian: LoHi (Little Endian)"
+}
+
+func (dlg *valueSearchDialogState) runSearch() {
+	g := dlg.parent
+	if g == nil || g.img == nil {
+		dlg.statusText = tr("st_open_bin_first", "Open a main binary (Ctrl+B) first.")
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		return
+	}
+	val, err := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtVal)), 64)
+	if err != nil {
+		dlg.statusText = "Invalid target number"
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		return
+	}
+	tol, _ := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtTol)), 64)
+	fac, errF := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtFac)), 64)
+	if errF != nil || fac == 0 {
+		fac = 1.0
+	}
+	off, _ := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtOff)), 64)
+
+	spec := binols.ValueSearchSpec{
+		Format:     valueSearchFormats[dlg.fmtIdx].Fmt,
+		BigEndian:  dlg.bigEndian,
+		Factor:     fac,
+		Offset:     off,
+		TargetPhys: val,
+		Tolerance:  math.Abs(tol),
+		MaxResults: 500,
+	}
+	dlg.hits = binols.BuscarValoresNumericos(g.img, g.ecu, spec)
+	dlg.selRow = 0
+	dlg.scroll = 0
+	dlg.statusText = fmt.Sprintf(tr("vs_hits_fmt", "Found %d match(es) for %.3f ± %.3f"), len(dlg.hits), val, math.Abs(tol))
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func (dlg *valueSearchDialogState) jumpSelected() {
+	if dlg.parent == nil || dlg.selRow < 0 || dlg.selRow >= len(dlg.hits) {
+		return
+	}
+	dlg.parent.irADireccionGUI(dlg.hits[dlg.selRow].Addr)
+}
+
+func (dlg *valueSearchDialogState) createMapHere() {
+	g := dlg.parent
+	if g == nil || dlg.selRow < 0 || dlg.selRow >= len(dlg.hits) {
+		return
+	}
+	hit := dlg.hits[dlg.selRow]
+	g.irADireccionGUI(hit.Addr)
+	g.abrirDialogoPropiedadesMapa()
+}
+
+func (dlg *valueSearchDialogState) visibleRows() int {
+	vis := int((dlg.listRect.Bottom - (dlg.listRect.Top + 26)) / 24)
+	if vis < 1 {
+		vis = 1
+	}
+	return vis
+}
+
+func (dlg *valueSearchDialogState) relayout() {
+	if dlg == nil || dlg.hwnd == 0 {
+		return
+	}
+	var rc gRect
+	fnGetClientRect.Call(uintptr(dlg.hwnd), uintptr(unsafe.Pointer(&rc)))
+	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
+	if cw < 760 || ch < 360 {
+		return
+	}
+	const pad = int32(16)
+	fnMoveWindow.Call(uintptr(dlg.lblVal), uintptr(pad), 18, 92, 22, 1)
+	fnMoveWindow.Call(uintptr(dlg.edtVal), uintptr(pad+96), 14, 110, 26, 1)
+	fnMoveWindow.Call(uintptr(dlg.lblTol), uintptr(pad+214), 18, 132, 22, 1)
+	fnMoveWindow.Call(uintptr(dlg.edtTol), uintptr(pad+350), 14, 88, 26, 1)
+	fnMoveWindow.Call(uintptr(dlg.lblFac), uintptr(pad+446), 18, 86, 22, 1)
+	fnMoveWindow.Call(uintptr(dlg.edtFac), uintptr(pad+536), 14, 90, 26, 1)
+	fnMoveWindow.Call(uintptr(dlg.lblOff), uintptr(pad+634), 18, 86, 22, 1)
+	offX := pad + 724
+	fnMoveWindow.Call(uintptr(dlg.edtOff), uintptr(offX), 14, uintptr(cw-pad-offX), 26, 1)
+
+	btnW := (cw - 2*pad - 16) / 3
+	fnMoveWindow.Call(uintptr(dlg.btnFmt), uintptr(pad), 50, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnEnd), uintptr(pad+btnW+8), 50, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnSearch), uintptr(pad+2*(btnW+8)), 50, uintptr(cw-pad-(pad+2*(btnW+8))), 28, 1)
+
+	footY := ch - 44
+	fnMoveWindow.Call(uintptr(dlg.btnJump), uintptr(pad), uintptr(footY), 224, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnCreate), uintptr(pad+232), uintptr(footY), 250, 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-120), uintptr(footY), 120, 30, 1)
+
+	listBot := footY - 28
+	if listBot < 180 {
+		listBot = 180
+	}
+	dlg.listRect = gRect{Left: pad, Top: 90, Right: cw - pad, Bottom: listBot}
+	dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.hits))
+	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+}
+
+func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
+	dlg := activeValueSearchDlg
+	if dlg == nil || dlg.hwnd != hwnd {
+		r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+		return r
+	}
+	g := dlg.parent
+	switch msg {
+	case gWMGetMinMaxInfo:
+		if lParam != 0 {
+			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
+			mmi.MinTrackSize.X = 840
+			mmi.MinTrackSize.Y = 420
+			return 0
+		}
+	case gWMSize:
+		dlg.relayout()
+		return 0
+	case gWMEraseBkgnd:
+		return 1
+	case gWMCtlColorStatic:
+		th := currentTheme()
+		fnSetTextColor.Call(wParam, gRGB(th.Text.r, th.Text.g, th.Text.b))
+		fnSetBkColor.Call(wParam, gRGB(th.Bg.r, th.Bg.g, th.Bg.b))
+		return uintptr(g.brushBg)
+	case gWMCtlColorEdit:
+		th := currentTheme()
+		edBg := darkenRGB(th.Bg, 0.12)
+		fnSetTextColor.Call(wParam, gRGB(th.Text.r, th.Text.g, th.Text.b))
+		fnSetBkColor.Call(wParam, gRGB(edBg.r, edBg.g, edBg.b))
+		return uintptr(g.brushEditor)
+	case gWMDrawItem:
+		if lParam != 0 {
+			dis := (*drawItemStruct)(ptrFromLParam(lParam))
+			dibujarBotonDialogoOscuro(dis, dis.ctlID == idVsBtnSearch || dis.ctlID == idVsBtnCreate, false, g.fontUI)
+			return 1
+		}
+	case gWMPaint:
+		var ps gPaintStruct
+		hdc, _, _ := fnBeginPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 {
+			var cr gRect
+			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&cr)))
+			cw, ch := cr.Right-cr.Left, cr.Bottom-cr.Top
+			if cw > 0 && ch > 0 {
+				mdc, _, _ := fnCreateCompatibleDC.Call(hdc)
+				mbm, _, _ := fnCreateCompatibleBitmap.Call(hdc, uintptr(cw), uintptr(ch))
+				oldB, _, _ := fnSelectObject.Call(mdc, mbm)
+				dc := syscall.Handle(mdc)
+				th := currentTheme()
+				fillSolidRect(dc, 0, 0, cw, ch, th.Bg.r, th.Bg.g, th.Bg.b)
+
+				lr := dlg.listRect
+				listBg := darkenRGB(th.Bg, 0.16)
+				fillSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, listBg.r, listBg.g, listBg.b)
+				frameSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, th.Border.r, th.Border.g, th.Border.b)
+				fillSolidRect(dc, lr.Left+1, lr.Top+1, lr.Right-1, lr.Top+26, th.Panel.r, th.Panel.g, th.Panel.b)
+				drawTextAt(dc, g.fontMono, tr("vs_list_hdr", "Address  | Hex      | Raw        | Physical   | Delta    | Known Map"),
+					lr.Left+10, lr.Top+1, lr.Right-20, lr.Top+26, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+
+				total := len(dlg.hits)
+				vis := dlg.visibleRows()
+				rightLim := lr.Right - 16
+				for i := 0; i < vis && dlg.scroll+i < total; i++ {
+					idx := dlg.scroll + i
+					h := dlg.hits[idx]
+					ry := lr.Top + 26 + int32(i)*24
+					if idx == dlg.selRow {
+						selBg := blendRGB(th.Panel, th.Accent, 0.28)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+24, selBg.r, selBg.g, selBg.b)
+					} else if i%2 == 1 {
+						altBg := blendRGB(listBg, th.Panel, 0.25)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+24, altBg.r, altBg.g, altBg.b)
+					}
+					mn := h.MapName
+					if mn == "" {
+						mn = "-"
+					}
+					line := fmt.Sprintf("0x%06X | %-8s | %10.2f | %10.3f | %+8.3f | %s",
+						h.Addr, h.HexBytes, h.RawValue, h.PhysValue, h.Delta, mn)
+					drawTextAt(dc, g.fontMono, line, lr.Left+10, ry, rightLim-4, ry+24,
+						th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+				}
+				if total > vis {
+					dlg.vScroll.Draw(dc, lr.Right-15, lr.Top+26, lr.Right-1, lr.Bottom-1, dlg.scroll, vis, total)
+				} else {
+					dlg.vScroll.visible = false
+				}
+				drawTextAt(dc, g.fontUI, dlg.statusText, 16, lr.Bottom+4, cw-16, lr.Bottom+24,
+					th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+
+				fnBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), mdc, 0, 0, gSRCCOPY)
+				fnSelectObject.Call(mdc, oldB)
+				fnDeleteObject.Call(mbm)
+				fnDeleteDC.Call(mdc)
+			}
+			fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
+		}
+		return 0
+	case 0x020A:
+		delta := int16((wParam >> 16) & 0xFFFF)
+		if delta > 0 {
+			dlg.scroll -= 3
+		} else {
+			dlg.scroll += 3
+		}
+		dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.hits))
+		fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+		return 0
+	case gWMLButtonDown:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if handled, newPos := dlg.vScroll.OnLButtonDown(hwnd, x, y); handled {
+			dlg.scroll = newPos
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+26 && y < dlg.listRect.Bottom {
+			row := dlg.scroll + int((y-(dlg.listRect.Top+26))/24)
+			if row >= 0 && row < len(dlg.hits) {
+				dlg.selRow = row
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+		}
+		return 0
+	case 0x0203:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+26 && y < dlg.listRect.Bottom {
+			row := dlg.scroll + int((y-(dlg.listRect.Top+26))/24)
+			if row >= 0 && row < len(dlg.hits) {
+				dlg.selRow = row
+				dlg.jumpSelected()
+			}
+		}
+		return 0
+	case gWMMouseMove:
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if handled, newPos := dlg.vScroll.OnMouseMove(y); handled && newPos != dlg.scroll {
+			dlg.scroll = newPos
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+	case gWMLButtonUp:
+		if dlg.vScroll.OnLButtonUp() {
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+	case gWMCommand:
+		switch uint32(wParam & 0xFFFF) {
+		case idVsBtnFmt:
+			dlg.fmtIdx = (dlg.fmtIdx + 1) % len(valueSearchFormats)
+			setCtrlText(dlg.btnFmt, dlg.fmtLabel())
+			fnInvalidateRect.Call(uintptr(dlg.btnFmt), 0, 1)
+			return 0
+		case idVsBtnEnd:
+			dlg.bigEndian = !dlg.bigEndian
+			setCtrlText(dlg.btnEnd, dlg.endLabel())
+			fnInvalidateRect.Call(uintptr(dlg.btnEnd), 0, 1)
+			return 0
+		case idVsBtnSearch:
+			dlg.runSearch()
+			return 0
+		case idVsBtnJump:
+			dlg.jumpSelected()
+			return 0
+		case idVsBtnCreate:
+			dlg.createMapHere()
+			return 0
+		case idVsBtnClose:
+			fnDestroyWindow.Call(uintptr(hwnd))
+			return 0
+		}
+	case gWMClose:
+		fnDestroyWindow.Call(uintptr(hwnd))
+		return 0
+	case gWMDestroy:
+		activeValueSearchDlg = nil
+		return 0
+	}
+	r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+	return r
+}

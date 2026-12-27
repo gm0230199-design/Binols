@@ -1,0 +1,17 @@
+# Caddyfile para VPS Linux (HTTPS automático Let's Encrypt + proxy hacia binols-hub)
+# Reemplaza hub.tudominio.com por tu dominio real (opcional: Cloudflare Proxy delante).
+
+hub.tudominio.com {
+	encode gzip
+
+	# Bloquear acceso externo a endpoints administrativos (solo localhost en el VPS)
+	@admin path /v1/admin/*
+	respond @admin "Forbidden" 403
+
+	# Limitar tamaño máximo de subida (contribuciones anónimas LoRA v3 <= 512 KiB)
+	request_body {
+		max_size 600KB
+	}
+
+	reverse_proxy 127.0.0.1:8787
+}

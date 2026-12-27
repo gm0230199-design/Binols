@@ -1,0 +1,28 @@
+[Unit]
+Description=Binols Neural Mesh & Signed Compatibility Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=binols
+Group=binols
+WorkingDirectory=/var/lib/binols-hub
+ExecStart=/usr/local/bin/binols-hub serve \
+  --data-dir /var/lib/binols-hub \
+  --listen 127.0.0.1:8787 \
+  --quorum-mode auto \
+  --quorum-min 2 \
+  --quorum-max 10 \
+  --consolidate-interval 6h \
+  --quarantine-ttl-days 30
+# Opcional para auto-firma en VPS: añadir --key /var/lib/binols-hub/keys/signing_private.hex
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/binols-hub
+
+[Install]
+WantedBy=multi-user.target

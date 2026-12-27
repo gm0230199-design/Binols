@@ -1,0 +1,100 @@
+# Binols 7.2.2 — Native ECU Calibration & Map Editor
+
+**Co-Developer:** `pucho`  
+**License:** [PolyForm Noncommercial 1.0.0](LICENSE) *(Noncommercial only — commercial use and resale prohibited)*  
+**Stack:** Pure Go (`CGO_ENABLED=0`, zero external dependencies, 100% offline desktop GUI & CLI for Windows 10/11 x64 plus pure-Go BGRA cross-platform builds for Linux x64 and macOS arm64).
+
+**Binols** is a high-performance, native ECU calibration editor and CLI toolkit designed to inspect, visualize, verify, and safely modify automotive ECU binary images (`.bin`, `.hex`, `.s19`, `.ori`, `.mod`, `.frf`/`.sgo`/`.odx`) paired with ASAM ASAP2 (`.a2l`), TunerPro (`.xdf`), WinOLS (`.ols` / `.olsx` / `.kp` / `.olc`), `.bproj v2` multi-version workspaces, and in-memory `.zip` containers.
+
+---
+
+## Key Features
+
+### Native Win32 Dark Desktop GUI & Free IDE Docking
+* **Per-Monitor V2 DPI & Embedded Typography**: Native Windows 10/11 DWM Dark Title Bar, embedded `Geist` / `Geist Mono` fonts, dark modal dialogs (`gui_dialog_windows.go`), **18 dark themes** + **Granular Per-View Color Editor** (`.btheme v2`: 5 map bands, 8 2D curves, Diff/Axes/Hex tokens) with customizable `Surface`, `Corners`, `Icons`, `Blur`, and `Opacity`.
+* **Multi-Project Workspace Tabs (`Ctrl+T`/`Ctrl+W`/`Ctrl+Tab`)**: Up to 12 isolated document sessions in a single window with live **Cross-Tab Compare** from the inline project context bar (`Ver ▾`, `+ Ver`, `Cmp ▾`, `Ir a`).
+* **Free Drag-and-Drop IDE Panel Docking & Multi-Monitor Views**: Drag the Map Explorer (`Left`/`Right`) or live `Differences` panel (`Right`/`Left`/`Bottom`/Floating) with a translucent theme-accented drop-zone overlay, detach synchronized multi-monitor views, and save/restore full layouts in `perspectives.json`.
+* **36-Language Live UI (`i18n`)**: Instant switching across **36 languages** (24 official EU languages + 10 Asian languages + `ru`/`ar`) via multi-column menu with zero restart and automated zero-leak regression tests.
+* **Left Explorer Pro & Welcome Hub**: 6 quick filter chips (`All`, `Maps 2D/3D`, `Curves 1D`, `Values`, `Modified`, `Marked`), list zoom (`-/+`), MRU strip, offline **2,121-profile Vehicle/ECU Catalog**, and an automotive-styled Welcome Hub synced to the active theme.
+* **Tri-View (`Ctrl+3`), 2D Table, 2D Bin HD AA, 2D Chart HD AA, 3D Surface Pro & Hexdump Pro**:
+  * Synchronized **Tri-View** (2D Table + 3D/2D + Hexdump), **Mapas Paralelos** (`Ctrl+Alt+P`), `Row Bar` sparkline, `SliderEdit` (`Ctrl+Alt+S`), `Bulk Edit`, and WinOLS math expressions (`+10%`, `0%..+10%`, `=2200`).
+  * **2D Bin HD AA**: 32-bit BGRA anti-aliased waveform, panoramic horizontal minimap + zoom slider, shaded 3D preview, and 5-stage mathematical analyzer + `E` Snap-to-Map.
+  * **3D Surface Engine Pro**: SDF anti-aliased Z-buffer renderer, 60 Hz inertia, picking + `Shift+Drag` Z-editing, 3D Ghost Diff, interactive **X/Y Slice Planes**, optional OpenGL (`opengl32.dll`), and workshop background (`B`).
+  * **Hexdump Pro**: Dynamic column width (`M`/`W`), 8-category interactive vertical minimap, relative origin (`Ctrl+J`), 16/32-bit pointer jump (`J`/`Alt+←`), cell bargraph (`B`), and persistent bookmarks (`Ctrl+F5`).
+
+### Offline Automotive Suite, Neural v3, AI & Lua 5.4 (100% Local & Zero-Trust)
+* **Neural Engine v3 (`INT8`, 96 2D features, `2×Res128`, live LoRA + `[OOD]`)** + opt-in federated learning hub (`binols-hub.exe`, Ed25519 + PoW SHA-256 — never uploads raw ECU binaries).
+* **Offline DTC Manager (`Ctrl+Alt+D`)**: Dual-path A2L + structural SAE J2012 scanner with 10 subsystem pills and atomic rollback.
+* **17 ECU OFF Modules & 1-Click Recipes (`Ctrl+Alt+E`)**: 3-layer hybrid scanner (A2L + binary heuristics + Neural v3), OBD Unlock, Porsche/Continental BCM decoder, and legal 32-bit BYO-DLL bridge (`binols-chk32.exe`).
+* **1-Click Offline Bosch DAMOS Translator (`Ctrl+Alt+T`)**: `<5 ms` local translation across 36 languages.
+* **Datalog Viewer, PullDetector & Live Cell Tracing (`Ctrl+Alt+L`)**: Pure-Go parser (`VehiCAL`, `Autotuner`, `VCDS`, `ME7Logger`, OBD CSV) with 2D/3D live RPM×Load trace overlay and Neural v3 ingestion.
+* **TwinFinder (MinHash) & LEGION Consensus Miner (`Ctrl+Alt+M`)**: Cross-ROM twin search and consensus mining feeding LoRA updates.
+* **Multi-Turn AI Assistant (`Ctrl+Shift+A`)**: 56 deterministic read/propose tools, isolated DPAPI provider keys (Local Ollama + Gemini, Groq, OpenRouter, OpenAI, DeepSeek, Anthropic, Custom), explicit apply confirmation, and persistent AI Undo.
+* **Pure-Go Lua 5.4 Scripting Sandbox (`Ctrl+Alt+U`)**: 108 WinOLS-compatible API functions, SHA-256 script trust store, deny-all network policy, `<1 ms` cancellation, and auto-snapshot rollback.
+
+### Formats, Containers, Checksums & Cross-Platform CLI
+* **ASAM ASAP2 1.61 (`.a2l`)** selective import (group filter + honest ROM/EPK check) & standard export, **TunerPro `.xdf`**, **WinOLS `.ols`/`.olsx`/`.kp`/`.olc`** (including `.ols` v800 export), **VAG `.frf`/`.sgo`/`.odx`** BYO-key extractor, **Portable Patches (`.bpatch`/`.rxpatch`)**, **`.bproj v2`** multi-version delta branches (`Ctrl+Alt+B`), **`.zip` Auto-Diff**, **Excel `.xlsx`**, and **HTML Print Reports**.
+* **90 Checksum Profiles + Structural Family Engines** (Bosch ME7.1/7.5, EDC15, EDC16/MED9, Siemens, EDC17/MED17 TriCore RSA-1024) + automatic checksum update on atomic `Ctrl+S`.
+* **Scriptable CLI (`111/111` extended `--help-474` commands)**: Full batch editing, diff, search, MDI session, and offline Hardware (`BDM`/`BSL`/`EPROM`, address/data pin permutation, OLS simulator & visualizer) commands.
+* **Cross-Platform Pure-Go (`CGO_ENABLED=0`)**: Interactive 32-bit BGRA GUI workspace (`ui/crossplatform_gui.go`) with pure-Go X11 wire protocol over Unix sockets on Linux (`linux/amd64`) and headless/portable BGRA surface on macOS (`darwin/arm64`).
+
+---
+
+## Building from Source
+
+Requires Go 1.22+ (`CGO_ENABLED=0`, no C compiler or external packages needed):
+
+```powershell
+# Static analysis & full unit/UI test suite
+$env:CGO_ENABLED = "0"
+go vet ./...
+go test -count=1 ./...
+
+# Reproducible Windows production binaries
+go build -trimpath -ldflags="-s -w" -o binols.exe ./cmd/binols
+go build -trimpath -ldflags="-s -w -H windowsgui" -o binols-gui.exe ./cmd/binols-gui
+go build -trimpath -ldflags="-s -w" -o binols-hub.exe ./cmd/binols-hub
+go build -trimpath -ldflags="-s -w -H windowsgui" -o binols-setup.exe ./cmd/binols-setup
+$env:GOARCH = "386"; go build -trimpath -ldflags="-s -w" -o binols-chk32.exe ./cmd/binols-chk32
+
+# Cross-platform pure-Go builds (Linux x64 & macOS arm64)
+$env:GOOS = "linux";  $env:GOARCH = "amd64"; go build -trimpath -ldflags="-s -w" -o binols-linux-amd64 ./cmd/binols
+$env:GOOS = "darwin"; $env:GOARCH = "arm64"; go build -trimpath -ldflags="-s -w" -o binols-darwin-arm64 ./cmd/binols
+```
+
+---
+
+## Quick Usage
+
+### Desktop GUI & CLI
+Launch `binols-gui.exe` (or install via `binols-setup.exe`), or run directly from the terminal:
+
+```powershell
+.\binols.exe ui path\to\calibration.a2l path\to\ecu_flash.bin
+.\binols.exe --help-474
+```
+
+### Key Shortcuts
+* `Ctrl+O` / `Ctrl+B` — Open definition/project or binary image
+* `Ctrl+T` / `Ctrl+W` / `Ctrl+Tab` — New / Close / Next workspace project tab
+* `Ctrl+K` — Fuzzy Command Palette
+* `Ctrl+S` / `Ctrl+Shift+S` — Atomic save / Save Binary As (`.bin`, `.hex`, `.s19`)
+* `Ctrl+1..4` — 2D Table / 2D Chart / Tri-View / Hexdump
+* `Ctrl+Alt+B` / `Ctrl+Alt+H` — Delta Branches / Universal 64-bit Hex Compare
+* `Ctrl+Alt+D` / `Ctrl+Alt+E` — Offline DTC Manager / 1-Click ECU OFF Recipes
+* `Ctrl+Alt+L` / `Ctrl+Alt+T` / `Ctrl+Alt+M` — Datalog Viewer / DAMOS Translator / LEGION Consensus
+* `Ctrl+Shift+A` / `Ctrl+Alt+U` — Multi-Turn AI Assistant / Lua 5.4 Scripting Sandbox
+
+### Documentation
+* User Manual (Spanish): [MANUAL_DE_USO.md](MANUAL_DE_USO.md)
+* Architecture & Extensibility: [ARCHITECTURE.md](ARCHITECTURE.md)
+* Checksum & Plugin Catalog (90 profiles): [docs/PLUGINS.md](docs/PLUGINS.md)
+* Contributing Guide: [CONTRIBUTING.md](CONTRIBUTING.md)
+* Security Policy: [SECURITY.md](SECURITY.md)
+* Changelog: [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## License
+
+Released under the **PolyForm Noncommercial License 1.0.0** (`Copyright (c) 2026 pucho`) — free for personal, educational, and noncommercial use; **commercial use and resale are strictly prohibited** without written permission. See [LICENSE](LICENSE) for full details.

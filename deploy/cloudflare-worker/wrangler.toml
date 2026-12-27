@@ -1,0 +1,13 @@
+name = "binols-hub"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+ACTIVE_PACK_VERSION = "3"
+POW_DIFFICULTY = "12"
+LATEST_PACK_URL = "https://github.com/gm0230199-design/BinECU/releases/latest/download/latest.bpack"
+
+[[kv_namespaces]]
+binding = "INBOX"
+id = "a3bb03c244694fa69098cecb246529a9"

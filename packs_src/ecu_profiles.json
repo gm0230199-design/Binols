@@ -1,0 +1,39 @@
+[
+  {
+    "id": "ecu-bosch-md1cs003",
+    "any_patterns": ["MD1CS003", "MD1CS004", "MD1CS006"],
+    "fabricante": "Bosch",
+    "familia": "MD1CS",
+    "combustible": "DSL",
+    "big_endian": false,
+    "confianza": 95
+  },
+  {
+    "id": "ecu-bosch-mg1cs001",
+    "any_patterns": ["MG1CS001", "MG1CS002", "MG1CS011", "MG1CS024"],
+    "fabricante": "Bosch",
+    "familia": "MG1CS",
+    "combustible": "GAS",
+    "big_endian": false,
+    "confianza": 95
+  },
+  {
+    "id": "ecu-continental-sid321",
+    "any_patterns": ["SID321", "SID212", "SID211"],
+    "fabricante": "Continental",
+    "familia": "SID2xx/3xx",
+    "combustible": "DSL",
+    "big_endian": false,
+    "confianza": 93
+  },
+  {
+    "id": "ecu-kefico-cpegd2",
+    "all_patterns": ["KEFICO"],
+    "any_patterns": ["CPEGD2", "CPEGP2", "CPGDSH"],
+    "fabricante": "Hyundai/Kefico",
+    "familia": "CPEGD/CPGDSH",
+    "combustible": "GAS",
+    "big_endian": false,
+    "confianza": 92
+  }
+]

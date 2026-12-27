@@ -1,0 +1,37 @@
+# Compiled binaries & build artifacts
+/*.exe
+/*.dll
+/*.so
+/*.dylib
+/*.test
+/*.out
+/dist/
+
+# Temporary, backup, and editor files
+*.bak
+*.tmp
+*.binols.tmp
+*.log
+*.swp
+*~
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local development scripts, captures & private parity references
+/scratch/
+/watch_buzon.ps1
+/INFORME-OP-*.md
+/PARIDAD-TURNO-C.md
+/PRUEBA-REAL-SCRIPT.md
+/TABLA-FUNCIONES.md
+/MANUAL_DE_USO.html
+/ui/REFERENCIAS/
+/ui/CAPTURAS/
+/ui/prueba_gui_persona_tanda4.py
+node_modules/
+.wrangler/
+*credentials*
+signing_private.hex
+*.key

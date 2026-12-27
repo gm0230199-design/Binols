@@ -1,0 +1,15 @@
+[
+  {
+    "nombre": "BinECU-Starter-CRC32-Template",
+    "autor": "gm0230199-design",
+    "reglas": [
+      {
+        "nombre": "Header-Sample-CRC32",
+        "inicio": 0,
+        "fin": 256,
+        "offset_cs": 256,
+        "algoritmo": "crc32_le"
+      }
+    ]
+  }
+]

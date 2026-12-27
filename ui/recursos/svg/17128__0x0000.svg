@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="31" height="30" viewBox="0 0 31 30">
+  <defs>
+    <linearGradient id="linear-gradient" x1="64" y1="53.99" x2="35" y2="53.99" gradientTransform="translate(69.5 -34.5) rotate(90)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d8d8d8"/>
+      <stop offset="0.29" stop-color="#e8e8e8"/>
+      <stop offset="0.69" stop-color="#f8f8f8"/>
+      <stop offset="1" stop-color="#fefefe"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="8.5" y1="29.52" x2="37.53" y2="29.52" gradientTransform="translate(-7.5 -7.5)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d8d8d8"/>
+      <stop offset="1" stop-color="#e5e5e5"/>
+    </linearGradient>
+  </defs>
+  <g id="SD2008">
+    <g>
+      <g>
+        <g>
+          <path d="M1,29.5A.49.49,0,0,1,.53,29V1A.49.49,0,0,1,1,.5H30a.5.5,0,0,1,.5.5V24a6.58,6.58,0,0,1-1.84,4.66A2.5,2.5,0,0,1,27,29.5Z" style="fill: url(#linear-gradient)"/>
+          <path d="M30,1V24a6.14,6.14,0,0,1-1.69,4.31A2.16,2.16,0,0,1,27,29H1V1H30m0-1H1A1,1,0,0,0,0,1V29a1,1,0,0,0,1,1H27a3,3,0,0,0,2-1,7.08,7.08,0,0,0,2-5V1a1,1,0,0,0-1-1Z" style="fill: #8e8f8f"/>
+        </g>
+        <path d="M27,29H1l0,0V15s0,0,0,0H30a0,0,0,0,1,0,0V26Z" style="fill: url(#linear-gradient-2)"/>
+        <g style="opacity: 0.30000000000000004">
+          <path d="M29,2h0V26.4L27.4,28H2V2H29m0-1H2A1,1,0,0,0,1,2V29H27.82L30,26.82V2a1,1,0,0,0-1-1Z" style="fill: #fff"/>
+        </g>
+      </g>
+      <g>
+        <path d="M11.81,29.49,13,27.15a1.2,1.2,0,0,1,1.08-.66H28a2.58,2.58,0,0,0,2.48-2h0a7.38,7.38,0,0,1-.83,3.3,3.45,3.45,0,0,1-3,1.73Z" style="fill: #fcfcfc"/>
+        <path d="M29.66,26.48a5.46,5.46,0,0,1-.44,1A3,3,0,0,1,26.63,29h-14l.8-1.61a.7.7,0,0,1,.63-.39H28a3,3,0,0,0,1.66-.51M31,24H30a2.06,2.06,0,0,1-2,2H14.05a1.69,1.69,0,0,0-1.52.94L11,30H26.63a4,4,0,0,0,3.47-2,8.26,8.26,0,0,0,.9-4Z" style="fill: #8e8f8f"/>
+      </g>
+      <rect x="19.31" y="27.76" width="3.39" height="1" transform="translate(-13.67 34.41) rotate(-63.43)" style="fill: #8e8f8f"/>
+    </g>
+  </g>
+</svg>

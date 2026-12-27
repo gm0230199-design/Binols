@@ -1,0 +1,146 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+const (
+	gWMDropFiles     = 0x0233
+	idMenuRecentBase = 1950
+	maxRecentFiles   = 6
+)
+
+var (
+	shell32Drop      = syscall.NewLazyDLL("shell32.dll")
+	fnDragAcceptFile = shell32Drop.NewProc("DragAcceptFiles")
+	fnDragQueryFileW = shell32Drop.NewProc("DragQueryFileW")
+	fnDragFinish     = shell32Drop.NewProc("DragFinish")
+)
+
+func activarDragAndDrop(hwnd uintptr) {
+	if hwnd != 0 {
+		fnDragAcceptFile.Call(hwnd, 1)
+	}
+}
+
+// procesarDropFiles extrae las rutas de archivos soltados en la ventana principal
+// (WM_DROPFILES) y los abre según su extensión (.ols/.olsx/.a2l/.xdf/.kp/.olc/.zip/.bin/.hex/.s19).
+func (g *guiAppState) procesarDropFiles(hDrop uintptr) {
+	if hDrop == 0 {
+		return
+	}
+	defer fnDragFinish.Call(hDrop)
+	cnt, _, _ := fnDragQueryFileW.Call(hDrop, 0xFFFFFFFF, 0, 0)
+	if cnt == 0 || cnt > 16 {
+		return
+	}
+	var buf [1024]uint16
+	for i := uintptr(0); i < cnt; i++ {
+		n, _, _ := fnDragQueryFileW.Call(hDrop, i, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n == 0 {
+			continue
+		}
+		ruta := syscall.UTF16ToString(buf[:n])
+		if ruta == "" {
+			continue
+		}
+		g.abrirArchivoPorExtension(ruta)
+	}
+}
+
+func (g *guiAppState) abrirArchivoPorExtension(ruta string) {
+	ext := strings.ToLower(filepath.Ext(ruta))
+	switch ext {
+	case ".bproj":
+		g.cargarProyectoBProj(ruta)
+	case ".frf", ".sgo", ".odx", ".odx-f":
+		g.abrirDialogoImportarVAG(ruta)
+	case ".bpatch", ".rxpatch", ".rxpack":
+		g.abrirDialogoParchesYFormatos()
+	case ".csv", ".log", ".dl":
+		g.abrirDialogoDatalogViewer(ruta)
+	case ".a2l", ".xdf", ".kp", ".olc", ".ols", ".olsx", ".zip":
+		g.cargarA2L(ruta)
+	default:
+		g.cargarBinario(ruta)
+	}
+}
+
+func rutaRecientesBinols() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "binols", "recent.txt")
+}
+
+func cargarArchivosRecientes() []string {
+	p := rutaRecientesBinols()
+	if p == "" {
+		return nil
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, ln := range strings.Split(string(b), "\n") {
+		t := strings.TrimSpace(ln)
+		if t == "" {
+			continue
+		}
+		lo := strings.ToLower(t)
+		if seen[lo] {
+			continue
+		}
+		if _, err := os.Stat(t); err != nil {
+			continue
+		}
+		seen[lo] = true
+		out = append(out, t)
+		if len(out) >= maxRecentFiles {
+			break
+		}
+	}
+	return out
+}
+
+func registrarArchivoReciente(ruta string) {
+	ruta = strings.TrimSpace(ruta)
+	if ruta == "" || strings.Contains(ruta, "::") {
+		return
+	}
+	tmpDir := strings.ToLower(os.TempDir())
+	if tmpDir != "" && strings.HasPrefix(strings.ToLower(ruta), tmpDir) {
+		return
+	}
+	abs, err := filepath.Abs(ruta)
+	if err == nil {
+		ruta = abs
+	}
+	p := rutaRecientesBinols()
+	if p == "" {
+		return
+	}
+	cur := cargarArchivosRecientes()
+	out := []string{ruta}
+	loNew := strings.ToLower(ruta)
+	for _, r := range cur {
+		if strings.ToLower(r) == loNew {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= maxRecentFiles {
+			break
+		}
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0700)
+	_ = os.WriteFile(p, []byte(strings.Join(out, "\n")+"\n"), 0600)
+}
