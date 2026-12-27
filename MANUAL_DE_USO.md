@@ -264,7 +264,16 @@ Pulsa el icono **`⚙`** en la esquina superior derecha (o desde `Vista / Varios
 
 ---
 
-## 11. Ayuda integrada y licencia
+## 11. Aprendizaje federado diario (24 h), actualizaciones OTA y estándares
+
+- **Subida diaria automática (24 h, 100 % anónima):** al guardar proyectos o confirmar mapas (`K` / `F2`), el adaptador LoRA local (`%APPDATA%\Binols\packs\user_adapter.json`) aprende al instante y encola hallazgos anónimos sin archivos `.bin` ni datos personales. Cada **24 horas** (`DailyAutoShareInterval`), Binols envía deltas firmados con **Ed25519 + Proof-of-Work SHA-256 (12 bits)** al Hub oficial (`gm0230199-design/BinECU` → Cloudflare Workers + KV). Puede activarse/desactivarse en cualquier momento desde **`Varios → Motor Neuronal / Packs de Compatibilidad`**.
+- **Consolidación diaria en la nube y descarga OTA automática (24 h):** el Hub consolida diariamente (04:00 UTC) mediante defensa bizantina (**Trimmed Mean + clipping L2 + Quórum + Golden Gatekeeper INT8**) y publica el nuevo paquete firmado `latest.bpack` en GitHub Releases (`gm0230199-design/BinECU`). Al abrir Binols, comprueba automáticamente **1 vez cada 24 horas** usando `ETag` (`304 Not Modified`, 0 bytes si no hay cambios); si hay una versión más reciente válida, la verifica con la clave pública Ed25519 embebida, guarda `previous.bpack` para rollback automático y la aplica en caliente conservando tu LoRA local.
+- **Estándares verificados:** ASAM MCD-2 MC (ASAP2 1.61), Intel HEX (`IHEX32`) y Motorola S-Record (`S19/S28/S37`), IEEE 754 `Float32`/`Float64`, SAE J2012 DTC, CRC-32 IEEE y Bosch TriCore `0x04C11DB7` + RSA-1024, endurecimiento OWASP/CWE (anti Zip-Slip CWE-22, anti Zip-Bomb CWE-409, anti-SSRF y Open-Redirect CWE-918, sandbox Lua 5.4 Zero-Trust), 0 data races (`go test -race`) y contraste **WCAG 2.1 AA/AAA** en los 18 temas oficiales.
+
+---
+
+## 12. Ayuda integrada, apoyo al proyecto y licencia
 
 - Dentro de **Binols**, abre **`? → Guía rápida`** para consultar un resumen en el idioma activo.
+- **Widget de inicio y apoyo al desarrollo (Ko-fi):** al abrir Binols, el widget de licencia/bienvenida incluye el botón **`Support on Ko-fi`** (el contador se pausa automáticamente al pasar el ratón por encima) que abre la página oficial de donaciones: **[https://ko-fi.com/vsg402036](https://ko-fi.com/vsg402036)** — *Please support the continued development of the Binols project — every little bit helps keep the effort going.*
 - **Licencia**: **PolyForm Noncommercial 1.0.0** (`Copyright (c) 2026 pucho`) — código abierto visible y gratuito para uso personal o educativo; **prohibida su venta o uso comercial** sin permiso escrito. Consulta [LICENSE](LICENSE).

@@ -110,3 +110,30 @@ func TestIndustryStandard_I18N_36Languages(t *testing.T) {
 		}
 	}
 }
+
+func TestToastDonateWidget_GeometryAndWCAG(t *testing.T) {
+	if toastDonateURL != "https://ko-fi.com/vsg402036" {
+		t.Fatalf("toastDonateURL=%q, want https://ko-fi.com/vsg402036", toastDonateURL)
+	}
+	rcClose := toastCloseRect(toastWidth)
+	rcMsg := toastDonateMsgRect(toastWidth)
+	rcBtn := toastDonateRect(toastWidth)
+
+	if rcMsg.Right >= rcBtn.Left {
+		t.Fatalf("donate message (%v) overlaps or touches donate button (%v)", rcMsg, rcBtn)
+	}
+	if rcBtn.Right > toastWidth-12 || rcBtn.Bottom >= toastHeight-20 {
+		t.Fatalf("donate button out of safe bounds: %v in %dx%d", rcBtn, toastWidth, toastHeight)
+	}
+	if rcClose.Bottom >= rcMsg.Top {
+		t.Fatalf("close button (%v) overlaps donate message (%v)", rcClose, rcMsg)
+	}
+	// Contraste WCAG AA (>=4.5:1) del texto del botón Support on Ko-fi en los 18 temas
+	for _, th := range supportedThemes {
+		ink := toastAccentInk(th.Accent)
+		ratio := wcagContrastRatio(ink, th.Accent)
+		if ratio < 4.5 {
+			t.Errorf("WCAG AA FAIL on donate button [%s]: ratio=%.2f (<4.5)", th.ID, ratio)
+		}
+	}
+}

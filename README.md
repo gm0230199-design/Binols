@@ -93,6 +93,14 @@ Launch `binols-gui.exe` (or install via `binols-setup.exe`), or run directly fro
 * Security Policy: [SECURITY.md](SECURITY.md)
 * Changelog: [CHANGELOG.md](CHANGELOG.md)
 
+### Daily Autonomous Neural Mesh & OTA Updates
+* **24 h Federated Upload & Download:** Binols anonymously uploads Ed25519 + SHA-256 PoW signed LoRA v3 deltas (never raw ROMs) once per 24 h to the Cloudflare Workers + KV Mesh Hub (`gm0230199-design/BinECU`) and automatically checks once per 24 h for new Ed25519-signed `latest.bpack` releases via `ETag` (`304 Not Modified`) with hot-apply and atomic rollback (`previous.bpack`).
+* **Verified Standards:** ASAM ASAP2 1.61, Intel HEX (`IHEX32`), Motorola S-Record (`S37`), IEEE 754 `Float32`/`Float64`, SAE J2012 DTC, CRC-32 IEEE & TriCore `0x04C11DB7` + RSA-1024, OWASP/CWE hardening (CWE-22 Zip-Slip, CWE-409 Zip-Bomb, CWE-918 Anti-SSRF/Open-Redirect, Zero-Trust Lua 5.4 sandbox), Go `-race` clean, and WCAG 2.1 AA/AAA across all 18 dark themes.
+
+### Support the Project
+Please support the continued development of the Binols project — every little bit helps keep the effort going:
+* **Ko-fi:** [https://ko-fi.com/vsg402036](https://ko-fi.com/vsg402036) (also accessible directly from the startup widget's **Support on Ko-fi** button).
+
 ---
 
 ## License

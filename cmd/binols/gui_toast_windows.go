@@ -16,6 +16,10 @@ import (
 )
 
 var (
+	toastShell32                 = syscall.NewLazyDLL("shell32.dll")
+	fnToastShellExecuteW         = toastShell32.NewProc("ShellExecuteW")
+	fnToastTrackMouseEvent       = u32.NewProc("TrackMouseEvent")
+	fnToastSetCursor             = u32.NewProc("SetCursor")
 	fnSetLayeredWindowAttributes = u32.NewProc("SetLayeredWindowAttributes")
 	fnKillTimer                  = u32.NewProc("KillTimer")
 	fnDrawIconEx                 = u32.NewProc("DrawIconEx")
@@ -23,39 +27,56 @@ var (
 	fnRoundRect                  = g32.NewProc("RoundRect")
 )
 
+type toastTrackMouseEvent struct {
+	cbSize      uint32
+	dwFlags     uint32
+	hwndTrack   syscall.Handle
+	dwHoverTime uint32
+}
+
 const (
 	gWSExToolWindow    = 0x00000080
 	gWSExLayered       = 0x00080000
 	gWSExNoActivate    = 0x08000000
 	gSWShowNoActivate  = 4
+	gSWShowNormalToast = 1
 	gLWAAlpha          = 0x00000002
 	gDINormal          = 0x0003
 	gWMMouseLeave      = 0x02A3
+	gTmeLeave          = 0x00000002
+	gDTWordBreakToast  = 0x00000010
+	gDTNoPrefixToast   = 0x00000800
+	gIDCHandToast      = 32649
+	toastDonateURL     = "https://ko-fi.com/vsg402036"
+	toastDonateMessage = "Please support the continued development of the Binols project — every little bit helps keep the effort going."
+	toastDonateBtnText = "Support on Ko-fi"
 	toastTimerID       = 42
 	toastTickMs        = 40
-	toastHoldTicks     = 135 // ~5.4 s visible before smooth fade-out
+	toastHoldTicks     = 185 // ~7.4 s visible before smooth fade-out (paused while hovered)
 	toastFadeTicks     = 15  // ~0.60 s smooth fade-out
-	toastBaseAlpha     = 218 // ~85% opacity (smooth smoked-glass translucency)
-	toastWidth         = int32(468)
-	toastHeight        = int32(146)
+	toastBaseAlpha     = 226 // ~89% opacity (smooth smoked-glass translucency)
+	toastWidth         = int32(476)
+	toastHeight        = int32(204)
 	toastCloseSize     = int32(24)
 	toastClosePadRight = int32(11)
 	toastClosePadTop   = int32(11)
 )
 
 type startupToastState struct {
-	hwnd       syscall.Handle
-	owner      syscall.Handle
-	hIconLogo  syscall.Handle
-	tick       int
-	alpha      byte
-	hoverClose bool
-	hoverCard  bool
-	closing    bool
-	fontTitle  syscall.Handle
-	fontSub    syscall.Handle
-	fontBadge  syscall.Handle
-	fontSmall  syscall.Handle
+	hwnd        syscall.Handle
+	owner       syscall.Handle
+	hIconLogo   syscall.Handle
+	tick        int
+	alpha       byte
+	hoverClose  bool
+	hoverDonate bool
+	hoverCard   bool
+	tracking    bool
+	closing     bool
+	fontTitle   syscall.Handle
+	fontSub     syscall.Handle
+	fontBadge   syscall.Handle
+	fontSmall   syscall.Handle
 }
 
 var startupToast *startupToastState
@@ -66,6 +87,36 @@ func toastCloseRect(w int32) gRect {
 	y1 := toastClosePadTop
 	y2 := y1 + toastCloseSize
 	return gRect{Left: x1, Top: y1, Right: x2, Bottom: y2}
+}
+
+func toastDonateRect(w int32) gRect {
+	return gRect{Left: w - 146, Top: 120, Right: w - 16, Bottom: 150}
+}
+
+func toastDonateMsgRect(w int32) gRect {
+	return gRect{Left: 16, Top: 114, Right: w - 156, Bottom: 162}
+}
+
+func toastAccentInk(bg rgbColor) rgbColor {
+	lum := 0.2126*float64(bg.r) + 0.7152*float64(bg.g) + 0.0722*float64(bg.b)
+	if lum >= 135.0 {
+		return rgbColor{0x11, 0x13, 0x18}
+	}
+	return rgbColor{0xF8, 0xFA, 0xFC}
+}
+
+func abrirURLDonacionToast(urlStr string) {
+	if urlStr == "" {
+		return
+	}
+	fnToastShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(utf16Ptr("open"))),
+		uintptr(unsafe.Pointer(utf16Ptr(urlStr))),
+		0,
+		0,
+		gSWShowNormalToast,
+	)
 }
 
 func pointInRect(x, y int32, r gRect) bool {
@@ -180,16 +231,38 @@ func (t *startupToastState) pintar(hwnd syscall.Handle) {
 	drawLine(mdc, 16, 74, w-16, 74, 1, th.Border.r, th.Border.g, th.Border.b)
 
 	// 6) License text & author pill
-	drawTextAt(mdc, t.fontBadge, "PolyForm-Noncommercial-1.0.0", 16, 84, 304, 108, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine)
+	drawTextAt(mdc, t.fontBadge, "PolyForm-Noncommercial-1.0.0", 16, 81, 304, 103, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine)
 
-	drawRoundedBox(mdc, 310, 84, w-16, 108, th.Radius+2, th.Surface.r, th.Surface.g, th.Surface.b, th.Border.r, th.Border.g, th.Border.b)
-	drawTextAt(mdc, t.fontBadge, "© 2026 pucho", 310, 84, w-16, 108, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+	drawRoundedBox(mdc, 314, 81, w-16, 103, th.Radius+2, th.Surface.r, th.Surface.g, th.Surface.b, th.Border.r, th.Border.g, th.Border.b)
+	drawTextAt(mdc, t.fontBadge, "© 2026 pucho", 314, 81, w-16, 103, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
 
-	// 7) Subtle footer hint
+	// Hairline divider 2 (donation section)
+	drawLine(mdc, 16, 109, w-16, 109, 1, th.Border.r, th.Border.g, th.Border.b)
+
+	// 7) English donation message + Ko-fi CTA button
+	rcMsg := toastDonateMsgRect(w)
+	drawTextAt(mdc, t.fontSmall, toastDonateMessage,
+		rcMsg.Left, rcMsg.Top, rcMsg.Right, rcMsg.Bottom,
+		th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTWordBreakToast|gDTNoPrefixToast)
+
+	rcBtn := toastDonateRect(w)
+	btnBg := th.Accent
+	btnBrd := lightenRGB(th.Accent, 0.16)
+	if t.hoverDonate {
+		btnBg = lightenRGB(th.Accent, 0.14)
+		btnBrd = th.Text
+	}
+	ink := toastAccentInk(btnBg)
+	drawRoundedBox(mdc, rcBtn.Left, rcBtn.Top, rcBtn.Right, rcBtn.Bottom, th.Radius+3, btnBg.r, btnBg.g, btnBg.b, btnBrd.r, btnBrd.g, btnBrd.b)
+	drawTextAt(mdc, t.fontBadge, toastDonateBtnText,
+		rcBtn.Left+4, rcBtn.Top, rcBtn.Right-4, rcBtn.Bottom,
+		ink.r, ink.g, ink.b, gDTCenter|gDTVCenter|gDTSingleLine|gDTNoPrefixToast)
+
+	// 8) Subtle footer hint
 	drawTextAt(mdc, t.fontSmall, "Free for non-commercial use  •  Click × to close",
-		16, 114, w-16, 132, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
+		16, 170, w-16, 188, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
 
-	// 8) Countdown bar in theme accent
+	// 9) Countdown bar in theme accent
 	rem := float64(toastHoldTicks-t.tick) / float64(toastHoldTicks)
 	if rem < 0 {
 		rem = 0
@@ -215,14 +288,37 @@ func guiToastWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) ui
 		}
 	case gWMMouseMove:
 		if startupToast != nil && startupToast.hwnd == hwnd {
+			if !startupToast.tracking {
+				tme := toastTrackMouseEvent{
+					cbSize:    uint32(unsafe.Sizeof(toastTrackMouseEvent{})),
+					dwFlags:   gTmeLeave,
+					hwndTrack: hwnd,
+				}
+				fnToastTrackMouseEvent.Call(uintptr(unsafe.Pointer(&tme)))
+				startupToast.tracking = true
+			}
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
 			var rc gRect
 			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&rc)))
-			overX := pointInRect(x, y, toastCloseRect(rc.Right-rc.Left))
+			w := rc.Right - rc.Left
+			overX := pointInRect(x, y, toastCloseRect(w))
+			overDonate := pointInRect(x, y, toastDonateRect(w))
 			startupToast.hoverCard = true
-			if overX != startupToast.hoverClose {
+			if overX || overDonate {
+				hHand, _, _ := fnLoadCursorW.Call(0, gIDCHandToast)
+				if hHand != 0 {
+					fnToastSetCursor.Call(hHand)
+				}
+			} else {
+				hArr, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
+				if hArr != 0 {
+					fnToastSetCursor.Call(hArr)
+				}
+			}
+			if overX != startupToast.hoverClose || overDonate != startupToast.hoverDonate {
 				startupToast.hoverClose = overX
+				startupToast.hoverDonate = overDonate
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			}
 			return 0
@@ -230,8 +326,10 @@ func guiToastWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) ui
 	case gWMMouseLeave:
 		if startupToast != nil && startupToast.hwnd == hwnd {
 			startupToast.hoverCard = false
-			if startupToast.hoverClose {
+			startupToast.tracking = false
+			if startupToast.hoverClose || startupToast.hoverDonate {
 				startupToast.hoverClose = false
+				startupToast.hoverDonate = false
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			}
 			return 0
@@ -242,13 +340,20 @@ func guiToastWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) ui
 			y := int32(int16((lParam >> 16) & 0xFFFF))
 			var rc gRect
 			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&rc)))
-			if pointInRect(x, y, toastCloseRect(rc.Right-rc.Left)) {
+			w := rc.Right - rc.Left
+			if pointInRect(x, y, toastCloseRect(w)) {
+				startupToast.cerrarInmediato()
+			} else if pointInRect(x, y, toastDonateRect(w)) {
+				abrirURLDonacionToast(toastDonateURL)
 				startupToast.cerrarInmediato()
 			}
 			return 0
 		}
 	case gWMTimer:
 		if startupToast != nil && startupToast.hwnd == hwnd && wParam == toastTimerID {
+			if startupToast.hoverCard && startupToast.tick < toastHoldTicks {
+				return 0
+			}
 			startupToast.tick++
 			if startupToast.tick <= toastHoldTicks {
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
