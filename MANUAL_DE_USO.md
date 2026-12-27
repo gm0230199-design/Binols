@@ -4,11 +4,19 @@
 
 ---
 
-## 1. Descarga, instalación y arranque
+## 1. Descarga, instalación y arranque (todas las plataformas)
 
-- **Instalador todo-en-uno para Windows 10 / 11 x64 (Recomendado):** descarga **`Binols-7.2.2-Windows-Setup.exe`** desde la sección **Releases** del repositorio y haz doble clic. Es un **único archivo `.exe` autocontenido** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes embebidas, Motor Neuronal v3 y documentación dentro — **cero dependencias externas** (no requiere Go, Python, .NET extra ni Visual C++ Redistributable, ni permisos de administrador). Instala en `%LOCALAPPDATA%\binols`, crea accesos directos en **Escritorio** y **Menú Inicio** y registra el desinstalador nativo de Windows.
-- **Modo portátil (sin instalar):** descomprime `binols-7.2.2-win64.zip` en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). También disponibles `binols-7.2.2-linux-amd64.zip` (Linux x64) y `binols-7.2.2-darwin-arm64.zip` (macOS Apple Silicon), todos verificables con `SHA256SUMS.txt`.
-- **Modo consola (CLI):** ejecuta `binols.exe --help` o `binols.exe --help-474` desde PowerShell o CMD para automatización, scripting y los **111 subcomandos** WinOLS de consola.
+Todos los paquetes son **100 % autocontenidos (`CGO_ENABLED=0`, cero dependencias externas)** y se descargan directamente desde **Releases**:
+
+| Paquete (descarga directa) | Sistema | Cómo usarlo |
+|---|---|---|
+| [**`Binols-7.2.2-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.2-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v3 y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
+| [**`binols-7.2.2-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.2-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
+| [**`binols-7.2.2-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.2-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
+| [**`binols-7.2.2-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.2-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
+| [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **Todos** | Sumas criptográficas SHA-256 para comprobar la integridad de cualquier descarga. |
+
+- **Modo consola (CLI):** ejecuta `binols.exe --help` o `binols.exe --help-474` (`./binols` en Linux/macOS) para automatización, scripting y los **111 subcomandos** WinOLS de consola.
 
 ---
 

@@ -121,3 +121,25 @@ func TestStandaloneEmbeddedPayload_RealInstallAndOracle(t *testing.T) {
 		t.Fatalf("extracted binols.exe oracle mismatch: len=%d sha16=%s", len(out), sha16)
 	}
 }
+
+func TestCrossPlatformInstallScripts_ValidAndLF(t *testing.T) {
+	scripts := []string{
+		filepath.Join("..", "..", "deploy", "installers", "install-linux.sh"),
+		filepath.Join("..", "..", "deploy", "installers", "install-macos.sh"),
+	}
+	for _, p := range scripts {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("missing installer script %s: %v", p, err)
+		}
+		if bytes.Contains(b, []byte("\r\n")) {
+			t.Errorf("installer script %s contains CRLF (must be LF for Linux/macOS)", p)
+		}
+		if !bytes.HasPrefix(b, []byte("#!/usr/bin/env bash\n")) {
+			t.Errorf("installer script %s missing bash shebang", p)
+		}
+		if !bytes.Contains(b, []byte("set -euo pipefail")) || !bytes.Contains(b, []byte("binols")) {
+			t.Errorf("installer script %s missing strict mode or binols install steps", p)
+		}
+	}
+}
