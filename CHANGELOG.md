@@ -2,6 +2,23 @@
 
 All notable changes to **Binols** are documented in this file.
 
+## [7.2.3] — 2026-12-28
+
+### Added
+- **HiDPI Per-Monitor V2 Auto-Scaling + Live Text Size (`90%–200%`)**: Automatic Windows DPI detection (`GetDpiForWindow` / `WM_DPICHANGED`) plus live Text Size presets (`Auto`, `90%`, `100%`, `115%`, `125%`, `150%`, `175%`, `200%`) in `⚙ UI / Theme` for compact 13.3" laptops (Dell XPS, Surface) and 4K monitors without restarting, persisted in `ui_config.json`.
+- **Daily Auto-Updater (Binols + Neural Engine v3 Integrated)**: Checks GitHub Releases every 24h (and manually via `? → Check for Updates`) alongside the automatic Ed25519-signed Neural Engine v3 OTA `.bpack`. Displays a dark resizable **Update Available** dialog with version diff, Neural Engine status banner, scrollable release notes, and user choice (`Update Now` with SHA-256 verification against `SHA256SUMS.txt` + anti-SSRF validation, `Skip Version`, `GitHub`, or `Later`).
+- **Full WinOLS `.kp` Binary Parser & Exporter (`kp_binary.go`)**: Pure-Go structural Kennfeld parser supporting ALL WinOLS generations (`v1xx` inline, `v2xx`/`v3xx`, `v5xx` WinOLS 4, `v8xx` WinOLS 5 embedded ZIP `"intern"` map databases) with real ROM addresses, WinOLS `DataOrg` endianness, `Signed`, `Reciprocal (F/X+O)`, folder hierarchy, and X/Y EPROM axes, plus `.kp` v292 round-trip export.
+- **Hexdump Pro UX & `Ctrl+F` Search**: Leading-zero unsigned decimal alignment (`00515`, `000` pill ON by default), adjustable row density (`Rows` pill), `C-`/`C+` column width pills, and `Ctrl+F` in Hexdump supporting Hex byte sequences (`FA 00 70`), ASCII (`ascii:BOSCH`), and 8/16/32-bit/Float numeric search.
+- **Clean Binary Workflow**: Optional Auto-Detect Potential Maps (OFF by default on `.bin` open, toggleable in `ECU` menu) and 1-click **Import file as version to compare** (`Ver ▾`, `Cmp ▾`, `Project`).
+- **Interactive Full User Manual Viewer (`? → Full User Manual`)**: Dark resizable Win32 viewer with live search, dark vertical scrollbar, and topic jump buttons (HiDPI, Formats, Diff & Offsets, Hexdump & `Ctrl+F`, Auto-Update & AI).
+
+### Fixed
+- **WinOLS `.ols`/`.olsx` Format Compatibility**: Fixed inverted WinOLS `DataOrg` LoHi/HiLo endianness, preserved `Signed` (`0x80`) flags in v800 export/import, expanded dimension limit to `4096` (e.g. `MLHFM` 1×512), bounded axis scanning so neighboring maps are never skipped, and routed `.olsx` embedded `.kp` through `ParsearEcuDesdeKpBinario`.
+- **TunerPro `.xdf` & ASAM `.a2l` Real-World Compatibility**: Added legacy text **XDF v1.11** (`%%HEADER%%`/`%%TABLE%%`/`%%CONSTANT%%`) parser, XML `<DEFAULTS>`/`<BASEOFFSET>`/Latin-1 sanitization, single-line `/begin ... /end ...` A2L blocks, and ASAP2 `""` escaped quotes.
+- **Diff & Virtual Flash Offset Engine (`diff.go`)**: `CompararValores` now resolves virtual `MEMORY_SEGMENT` flash bases (`0x800000`, shifted ROMs) via `ResolverDireccion` and scans inner cells of 1D/2D maps. Added `.bak`, `.s37`, and `.mot` support in `carga.go`.
+- **Win32 Dialog Painting & Compact Layout**: Added `WS_CLIPCHILDREN` to dark dialogs (`Settings`, `Manual Viewer`, `Update Available`), `DT_NOPREFIX` on `&` labels, and non-overlapping compact edit/context bars when the docked Diff panel is open.
+- **Cross-Platform CI (`windows-latest`)**: Added `.gitattributes` enforcing LF endings for `*.sh`/`*.command` installers and disabled unused `go.sum` cache in `.github/workflows/ci.yml`.
+
 ## [7.2.2] — 2026-12-09
 
 ### Added

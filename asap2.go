@@ -224,6 +224,10 @@ func tokenizarLineaASAP2(linea string, enComentario *bool) []string {
 					continue
 				}
 				if linea[i] == '"' {
+					if i+1 < n && linea[i+1] == '"' {
+						i += 2
+						continue
+					}
 					i++
 					break
 				}

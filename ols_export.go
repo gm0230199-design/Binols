@@ -162,35 +162,9 @@ func ExportarProyectoOLS(proy *ProyectoBinols, imgOrig []byte, imgMod *MemoryIma
 				cols = 1
 			}
 
-			var dataOrg uint32
-			isBig := c.ByteOrder == "MSB_LAST"
-			switch bpc {
-			case 1:
-				if c.Format == FormatSByte {
-					dataOrg = 0x80
-				} else {
-					dataOrg = 0
-				}
-			case 2:
-				if isBig {
-					dataOrg = 3
-				} else {
-					dataOrg = 2
-				}
-			case 4:
-				if c.Format == FormatFloat {
-					if isBig {
-						dataOrg = 7
-					} else {
-						dataOrg = 6
-					}
-				} else {
-					if isBig {
-						dataOrg = 5
-					} else {
-						dataOrg = 4
-					}
-				}
+			dataOrg := formatToWinolsDataOrg(c.Format, c.ByteOrder)
+			if c.Format == FormatSByte || c.Format == FormatSWord || c.Format == FormatSLong {
+				dataOrg |= 0x80
 			}
 
 			factor, offset := 1.0, 0.0

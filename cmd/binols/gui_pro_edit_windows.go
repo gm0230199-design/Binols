@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"strconv"
@@ -1088,9 +1089,28 @@ func (g *guiAppState) abrirDialogoBusquedaValores() {
 	}
 	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
+	// Sincronizar formato inicial con el modo actual del Hexdump
+	initFmt := 0
+	if g.viewFloat {
+		initFmt = 6
+	} else if g.viewBits == 16 {
+		if g.viewSigned {
+			initFmt = 3
+		} else {
+			initFmt = 2
+		}
+	} else if g.viewBits == 32 {
+		if g.viewSigned {
+			initFmt = 5
+		} else {
+			initFmt = 4
+		}
+	} else if g.viewSigned {
+		initFmt = 1
+	}
 	dlg := &valueSearchDialogState{
 		parent:    g,
-		fmtIdx:    0,
+		fmtIdx:    initFmt,
 		bigEndian: g.viewBigEnd,
 	}
 	activeValueSearchDlg = dlg
@@ -1180,6 +1200,61 @@ func (dlg *valueSearchDialogState) endLabel() string {
 	return "Endian: LoHi (Little Endian)"
 }
 
+func parseHexBytePatternSearch(raw string) ([]byte, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, false
+	}
+	low := strings.ToLower(s)
+	explicitHex := false
+	if strings.HasPrefix(low, "hex:") {
+		s = strings.TrimSpace(s[4:])
+		explicitHex = true
+	} else if strings.HasPrefix(low, "0x") && !strings.ContainsAny(s, " .") {
+		s = s[2:]
+		explicitHex = true
+	} else if strings.Contains(s, " ") {
+		// Secuencia tipo "FA 00 70 6E"
+		parts := strings.Fields(s)
+		if len(parts) >= 2 {
+			allHex := true
+			out := make([]byte, 0, len(parts))
+			for _, p := range parts {
+				p = strings.TrimPrefix(strings.TrimPrefix(p, "0x"), "0X")
+				if len(p) != 2 {
+					allHex = false
+					break
+				}
+				v, err := strconv.ParseUint(p, 16, 8)
+				if err != nil {
+					allHex = false
+					break
+				}
+				out = append(out, byte(v))
+			}
+			if allHex && len(out) > 0 {
+				return out, true
+			}
+		}
+	}
+	if !explicitHex {
+		return nil, false
+	}
+	clean := strings.NewReplacer(" ", "", "-", "", ":", "").Replace(s)
+	if len(clean) == 0 || len(clean)%2 != 0 {
+		return nil, false
+	}
+	out := make([]byte, len(clean)/2)
+	for i := 0; i < len(out); i++ {
+		v, err := strconv.ParseUint(clean[i*2:i*2+2], 16, 8)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = byte(v)
+	}
+	return out, true
+}
+
 func (dlg *valueSearchDialogState) runSearch() {
 	g := dlg.parent
 	if g == nil || g.img == nil {
@@ -1187,9 +1262,51 @@ func (dlg *valueSearchDialogState) runSearch() {
 		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
 		return
 	}
-	val, err := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtVal)), 64)
+	qRaw := strings.TrimSpace(getCtrlText(dlg.edtVal))
+	// 1) Búsqueda directa de secuencia de bytes Hex ("FA 00 70", "hex:FA0070", "0x1D8EE") o ASCII ("ascii:BOSCH")
+	var seq []byte
+	seqLabel := ""
+	if strings.HasPrefix(strings.ToLower(qRaw), "ascii:") {
+		seq = []byte(qRaw[6:])
+		seqLabel = qRaw
+	} else if len(qRaw) >= 2 && qRaw[0] == '"' && qRaw[len(qRaw)-1] == '"' {
+		seq = []byte(qRaw[1 : len(qRaw)-1])
+		seqLabel = qRaw
+	} else if pat, okH := parseHexBytePatternSearch(qRaw); okH {
+		seq = pat
+		seqLabel = strings.ToUpper(qRaw)
+	}
+	if len(seq) > 0 {
+		var hits []binols.ValueSearchHit
+		for _, seg := range g.img.Segmentos {
+			b := seg.Bytes
+			for off := 0; off+len(seq) <= len(b) && len(hits) < 500; off++ {
+				if bytes.Equal(b[off:off+len(seq)], seq) {
+					hexParts := make([]string, len(seq))
+					for k, sb := range seq {
+						hexParts[k] = fmt.Sprintf("%02X", sb)
+					}
+					hits = append(hits, binols.ValueSearchHit{
+						Addr:      seg.Inicio + uint64(off),
+						RawValue:  float64(b[off]),
+						PhysValue: float64(b[off]),
+						HexBytes:  strings.Join(hexParts, " "),
+						MapName:   fmt.Sprintf("HEX (%d B)", len(seq)),
+					})
+				}
+			}
+		}
+		dlg.hits = hits
+		dlg.selRow = 0
+		dlg.scroll = 0
+		dlg.statusText = fmt.Sprintf(tr("vs_hits_seq", "Encontradas %d coincidencias para '%s'"), len(hits), seqLabel)
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		return
+	}
+
+	val, err := strconv.ParseFloat(qRaw, 64)
 	if err != nil {
-		dlg.statusText = "Invalid target number"
+		dlg.statusText = tr("vs_invalid_hint", "Número inválido (o usa Hex 'FA 00 70' / 'ascii:TEXTO')")
 		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
 		return
 	}

@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"binols"
@@ -291,25 +290,8 @@ func (g *guiAppState) inicializarMotorNeuronalYConfig() {
 		}
 		g.neuralMu.Unlock()
 
-		// 3) Comprobación automática diaria (24 h) de actualizaciones OTA firmadas en segundo plano (ETag 304)
-		if compatStore != nil {
-			go func(st *binols.CompatStore, e *binols.NeuralEngine) {
-				res, attempted, errU := st.TryAutoUpdate(context.Background(), binols.CompatUpdateConfig{
-					Enabled: true,
-					PackURL: binols.DefaultCompatPackURL,
-					Timeout: 15 * time.Second,
-				}, binols.DailyAutoUpdateInterval)
-				if errU == nil && attempted && res.Updated && res.Pack != nil {
-					binols.ApplyCompatPackHot(res.Pack, e)
-					g.neuralMu.Lock()
-					g.activePackVer = res.Pack.Manifest.PackVersion
-					g.neuralMu.Unlock()
-					if dlg := activeNeuralPacksDlg; dlg != nil && dlg.hwnd != 0 {
-						fnPostMessageW.Call(uintptr(dlg.hwnd), gWMAppNeuralStatus, 0, 0)
-					}
-				}
-			}(compatStore, eng)
-		}
+		// 3) Comprobación automática diaria (24 h) integrada: Motor Neuronal OTA (.bpack) + Binols Releases (GitHub)
+		g.iniciarComprobacionDiariaActualizaciones(compatStore, eng)
 
 		// Si el usuario aún no guardó configuración manual y está en proveedor local, autodetectar motor real instalado
 		if statErr != nil {

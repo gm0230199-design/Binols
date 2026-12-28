@@ -117,76 +117,95 @@ func (g *guiAppState) actualizarTextosBarraContexto() {
 	g.sincronizarBarraContextoInline()
 }
 
-// posicionarBarraContextoInline coloca los controles de la barra inline en y=ctxY (alto 28px)
+// posicionarBarraContextoInline coloca los controles de la barra inline en y=ctxY (alto escalado por DPI)
 // garantizando cero solapamientos incluso con el panel derecho de Diferencias abierto.
 func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 	if g.btnCtxVer == 0 {
 		return
 	}
-	compact := rightW < 620
-	verW := 168
-	newW := 56
-	cmpW := 156
-	lblW := 38
-	edtW := 104
-	goW := 36
+	ctrlH := uiPx(26)
+	lblH := uiPx(20)
+	compact := rightW < uiPx(620)
+	verW := uiPx(168)
+	newW := uiPx(56)
+	cmpW := uiPx(156)
+	lblW := uiPx(38)
+	edtW := uiPx(104)
+	goW := uiPx(36)
 	gap := 4
 
 	if compact {
-		verW = 128
-		newW = 48
-		cmpW = 118
-		lblW = 34
-		edtW = 78
-		goW = 32
+		verW = uiPx(128)
+		newW = uiPx(48)
+		cmpW = uiPx(118)
+		lblW = uiPx(34)
+		edtW = uiPx(78)
+		goW = uiPx(32)
 	}
 	// Ajuste proporcional si el ancho sigue apretado
 	need := verW + newW + cmpW + lblW + edtW + goW + gap*5
 	if need > rightW {
 		excess := need - rightW
+		minVer := uiPx(88)
 		takeVer := excess / 2
-		if verW-takeVer < 88 {
-			takeVer = verW - 88
+		if verW-takeVer < minVer {
+			takeVer = verW - minVer
+		}
+		if takeVer < 0 {
+			takeVer = 0
 		}
 		verW -= takeVer
 		excess -= takeVer
 		if excess > 0 {
+			minCmp := uiPx(84)
 			takeCmp := excess
-			if cmpW-takeCmp < 84 {
-				takeCmp = cmpW - 84
+			if cmpW-takeCmp < minCmp {
+				takeCmp = cmpW - minCmp
+			}
+			if takeCmp < 0 {
+				takeCmp = 0
 			}
 			cmpW -= takeCmp
 			excess -= takeCmp
 		}
-		if excess > 0 && edtW-excess >= 52 {
+		if excess > 0 && edtW-excess >= uiPx(52) {
 			edtW -= excess
 		}
 	}
 
 	x := rightX
-	fnMoveWindow.Call(uintptr(g.btnCtxVer), uintptr(x), uintptr(ctxY), uintptr(verW), 26, 1)
+	fnMoveWindow.Call(uintptr(g.btnCtxVer), uintptr(x), uintptr(ctxY), uintptr(verW), uintptr(ctrlH), 1)
 	x += verW + gap
-	fnMoveWindow.Call(uintptr(g.btnCtxNewVer), uintptr(x), uintptr(ctxY), uintptr(newW), 26, 1)
+	fnMoveWindow.Call(uintptr(g.btnCtxNewVer), uintptr(x), uintptr(ctxY), uintptr(newW), uintptr(ctrlH), 1)
 	x += newW + gap*2
-	fnMoveWindow.Call(uintptr(g.btnCtxCmp), uintptr(x), uintptr(ctxY), uintptr(cmpW), 26, 1)
+	fnMoveWindow.Call(uintptr(g.btnCtxCmp), uintptr(x), uintptr(ctxY), uintptr(cmpW), uintptr(ctrlH), 1)
 	x += cmpW + gap*2
 
-	// Colocar "Ir a:" a la derecha o inmediatamente después si hay espacio
+	// Colocar "Ir a:" a la derecha o inmediatamente después si hay espacio (nunca desbordar sobre Diff Panel)
+	maxRight := rightX + rightW
 	gotoGroupW := lblW + gap + edtW + gap + goW
-	gx := rightX + rightW - gotoGroupW
+	gx := maxRight - gotoGroupW
 	if gx < x {
 		gx = x
 	}
-	if gx+gotoGroupW > rightX+rightW {
-		avail := rightX + rightW - gx - lblW - goW - gap*2
-		if avail < 44 {
-			avail = 44
+	if gx+gotoGroupW > maxRight {
+		avail := maxRight - gx - lblW - goW - gap*2
+		if avail >= uiPx(42) {
+			edtW = avail
+		} else {
+			// Sin espacio suficiente en ancho ultra-compacto: ocultar grupo "Ir a:" limpiamente (sigue en Ctrl+G)
+			fnShowWindow.Call(uintptr(g.lblCtxGoto), gSWHide)
+			fnShowWindow.Call(uintptr(g.edtCtxGoto), gSWHide)
+			fnShowWindow.Call(uintptr(g.btnCtxGoto), gSWHide)
+			return
 		}
-		edtW = avail
 	}
-	fnMoveWindow.Call(uintptr(g.lblCtxGoto), uintptr(gx), uintptr(ctxY+4), uintptr(lblW), 20, 1)
-	fnMoveWindow.Call(uintptr(g.edtCtxGoto), uintptr(gx+lblW+gap), uintptr(ctxY), uintptr(edtW), 26, 1)
-	fnMoveWindow.Call(uintptr(g.btnCtxGoto), uintptr(gx+lblW+gap+edtW+gap), uintptr(ctxY), uintptr(goW), 26, 1)
+	fnShowWindow.Call(uintptr(g.lblCtxGoto), gSWShow)
+	fnShowWindow.Call(uintptr(g.edtCtxGoto), gSWShow)
+	fnShowWindow.Call(uintptr(g.btnCtxGoto), gSWShow)
+	fnMoveWindow.Call(uintptr(g.lblCtxGoto), uintptr(gx), uintptr(ctxY+(ctrlH-lblH)/2), uintptr(lblW), uintptr(lblH), 1)
+	fnMoveWindow.Call(uintptr(g.edtCtxGoto), uintptr(gx+lblW+gap), uintptr(ctxY), uintptr(edtW), uintptr(ctrlH), 1)
+	fnMoveWindow.Call(uintptr(g.btnCtxGoto), uintptr(gx+lblW+gap+edtW+gap), uintptr(ctxY), uintptr(goW), uintptr(ctrlH), 1)
 }
 
 func (g *guiAppState) abrirPopupVersionInline() {
@@ -211,6 +230,7 @@ func (g *guiAppState) abrirPopupVersionInline() {
 	}
 	items = append(items,
 		darkMenuItem{isSep: true},
+		darkMenuItem{id: idMenuImportBinAsVersion, label: tr("m_imp_bin_ver", "Importar archivo como nueva versión para comparar...")},
 		darkMenuItem{id: idMenuNewVer, label: tr("m_new_ver", "Nueva versión (snapshot actual)")},
 		darkMenuItem{id: idMenuBranches, label: tr("ctx_manage_branch", "Gestionar ramas y versiones (Ctrl+Alt+B)...")},
 	)
@@ -255,6 +275,7 @@ func (g *guiAppState) abrirPopupCompararInline() {
 	}
 	items = append(items,
 		darkMenuItem{isSep: true},
+		darkMenuItem{id: idMenuImportBinAsVersion, label: tr("m_imp_bin_ver", "Importar archivo como nueva versión para comparar...")},
 		darkMenuItem{id: idCmpLoadFile, label: tr("ctx_cmp_file", "Cargar binario de comparación...")},
 	)
 	g.mostrarPopupOscuroAnchor(g.btnCtxCmp, idCtxBtnCmp, items)
@@ -438,21 +459,21 @@ func (g *guiAppState) ajustarZoomLista(delta int) {
 }
 
 func (g *guiAppState) listRowHeightPx() int32 {
-	h := int32(listRowH + g.listZoomDelta*2)
-	if h < 22 {
-		return 22
+	base := int32(listRowH + g.listZoomDelta*2)
+	if base < 22 {
+		base = 22
 	}
-	if h > 34 {
-		return 34
+	if base > 34 {
+		base = 34
 	}
-	return h
+	return uiPx32(base)
 }
 
 func (g *guiAppState) listRecentStripHeightPx() int32 {
 	if g.ecu == nil || len(g.recentMapIdxs) == 0 {
 		return 0
 	}
-	return 26
+	return uiPx32(26)
 }
 
 func (g *guiAppState) listUIFont() syscall.Handle {

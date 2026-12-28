@@ -122,7 +122,7 @@ func crearFuenteUI(heightPx uint32, weight int32) syscall.Handle {
 		}
 	}
 	h, _, _ := fnCreateFontW.Call(
-		uintptr(^heightPx), 0, 0, 0, uintptr(w),
+		uintptr(^uiFontPx(heightPx)), 0, 0, 0, uintptr(w),
 		0, 0, 0, 1, 0, 0, 5, 0,
 		uintptr(unsafe.Pointer(utf16Ptr(face))),
 	)
@@ -138,7 +138,7 @@ func crearFuenteMono(heightPx uint32, weight int32) syscall.Handle {
 		face = "Geist Mono"
 	}
 	h, _, _ := fnCreateFontW.Call(
-		uintptr(^heightPx), 0, 0, 0, uintptr(weight),
+		uintptr(^uiFontPx(heightPx)), 0, 0, 0, uintptr(weight),
 		0, 0, 0, 1, 0, 0, 5, 0x31,
 		uintptr(unsafe.Pointer(utf16Ptr(face))),
 	)

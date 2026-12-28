@@ -384,7 +384,7 @@ func (g *guiAppState) dockUpdateDrag() {
 	fnGetClientRect.Call(uintptr(g.hwnd), uintptr(unsafe.Pointer(&rc)))
 	clPt := pt
 	fnDockScreenToCli.Call(uintptr(g.hwnd), uintptr(unsafe.Pointer(&clPt)))
-	bodyY := menuBarH + 74 + wsTabBarH + 2
+	bodyY := uiWorkspaceBodyY()
 	zone := dockHitTestZone(int(rc.Right), int(rc.Bottom), bodyY, int(clPt.X), int(clPt.Y), dockDrag.panel)
 	dockDrag.targetZone = zone
 	dockDrag.overlayLbl = dockZoneLabel(zone)

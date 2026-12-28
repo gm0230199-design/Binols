@@ -306,6 +306,7 @@ type Kp struct {
 	Cadenas []string
 	Mapas   []string
 	Cuerpo  []byte
+	Raw     []byte
 }
 
 func bloqueReservadoCero(data []byte, pos int) bool {
@@ -428,8 +429,8 @@ func LeerKp(data []byte) (*Kp, error) {
 	}
 
 	pMarcas := 4 + len(magicKp)
-	if !bloqueReservadoCero(data, 4+len(magicKp)+4) && bloqueReservadoCero(data, 4+len(magicKp)+5) {
-		pMarcas = 4 + len(magicKp) + 1
+	if pMarcas < len(data) && data[pMarcas] == 0 {
+		pMarcas++
 	}
 
 	if pMarcas+4 > len(data) {
@@ -438,6 +439,10 @@ func LeerKp(data []byte) (*Kp, error) {
 	flags := binary.LittleEndian.Uint32(data[pMarcas : pMarcas+4])
 
 	pReservado := pMarcas + 4
+	// En .kp v292 / v503 / v597 / v8xx hay 4 bytes extra (file length) antes del bloque reservado de 73 ceros.
+	if !bloqueReservadoCero(data, pReservado) && bloqueReservadoCero(data, pReservado+4) {
+		pReservado += 4
+	}
 	if pReservado+reservadoKp > len(data) {
 		return nil, &PropietarioError{Kind: PropErrTruncado, Mensaje: "falta el bloque reservado de la cabecera del .kp"}
 	}
@@ -454,6 +459,8 @@ func LeerKp(data []byte) (*Kp, error) {
 
 	cuerpo := make([]byte, len(data)-p)
 	copy(cuerpo, data[p:])
+	rawCopy := make([]byte, len(data))
+	copy(rawCopy, data)
 	cadenas := extraerCadenasKp(cuerpo)
 	mapas := mapasDeNegocio(cadenas)
 
@@ -464,6 +471,7 @@ func LeerKp(data []byte) (*Kp, error) {
 		Cadenas: cadenas,
 		Mapas:   mapas,
 		Cuerpo:  cuerpo,
+		Raw:     rawCopy,
 	}, nil
 }
 

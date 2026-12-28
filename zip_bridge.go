@@ -353,9 +353,20 @@ func extraerMetaMapaKp(cuerpo []byte, nombre string) (addr *uint64, dims []int, 
 }
 
 // EcuDesdeKp convierte un Map Pack WinOLS (.kp) analizado por LeerKp en un
-// modelo Ecu navegable dentro de la interfaz de binols, extrayendo direcciones,
-// dimensiones y unidades cuando están presentes en el cuerpo sin cifrar.
+// modelo Ecu navegable dentro de la interfaz de binols. Prioriza el parser binario
+// estructural (ParsearEcuDesdeKpBinario: v1xx inline, v2xx/3xx/5xx/8xx ZIP "intern")
+// y solo usa el fallback textual para archivos sintéticos antiguos sin bloques Kennfeld.
 func EcuDesdeKp(kp *Kp, nombreArchivo string) *Ecu {
+	if kp != nil && len(kp.Cuerpo) > 0 {
+		// Reconstruir slice completo si kp.Raw está presente o buscar 0x11883377 en Cuerpo
+		src := kp.Raw
+		if len(src) == 0 {
+			src = kp.Cuerpo
+		}
+		if ecuBin, ok := ParsearEcuDesdeKpBinario(src, nombreArchivo); ok && len(ecuBin.Caracteristicas) > 0 {
+			return ecuBin
+		}
+	}
 	nombre := strings.TrimSpace(kp.Nombre)
 	if nombre == "" {
 		nombre = strings.TrimSuffix(filepath.Base(nombreArchivo), filepath.Ext(nombreArchivo))
@@ -396,6 +407,13 @@ func LeerArchivoPropietario(ruta string, dataOpt []byte) (ecu *Ecu, resumen stri
 		}
 		return nil, ResumenOlc(olc), nil
 	case ".kp":
+		if ecuBin, ok := ParsearEcuDesdeKpBinario(data, ruta); ok {
+			res := fmt.Sprintf("Map Pack WinOLS (.kp): %s — %d mapas binarios extraídos", ecuBin.Nombre, len(ecuBin.Caracteristicas))
+			if kp, errK := LeerKp(data); errK == nil {
+				res = fmt.Sprintf("Proyecto WinOLS (.kp): %s (v%s) — %d mapas con dirección real", kp.Nombre, kp.Version, len(ecuBin.Caracteristicas))
+			}
+			return ecuBin, res, nil
+		}
 		kp, err := LeerKp(data)
 		if err != nil {
 			return nil, "", err

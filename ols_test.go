@@ -187,7 +187,7 @@ func TestLeerOLSv834WinOLS5KennfeldYEjes(t *testing.T) {
 	writeU32(4) // kind
 	writeU32(0) // u1
 	writeU32(0) // u2
-	writeU32(2) // dataOrg = 16-bit LoHi
+	writeU32(3) // dataOrg = 16-bit LoHi (eLoHi en WinOLS)
 	writeU32(2) // bpc = 2 bytes/celda
 	writeU32(0)
 	writeU32(16) // cols = 16

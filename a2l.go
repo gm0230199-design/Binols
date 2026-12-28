@@ -83,6 +83,32 @@ func ParseA2l(texto string) (*A2l, error) {
 	return a, nil
 }
 
+// buscarEndEnMismaLinea detecta un "/end <KW>" fuera de comillas en la misma línea de un "/begin".
+func buscarEndEnMismaLinea(rest string) (string, bool) {
+	inQuotes := false
+	low := strings.ToLower(rest)
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '"' {
+			if inQuotes && i+1 < len(rest) && rest[i+1] == '"' {
+				i++
+				continue
+			}
+			inQuotes = !inQuotes
+			continue
+		}
+		if inQuotes {
+			continue
+		}
+		if i > 0 && isASCIIWhitespace(rest[i-1]) && strings.HasPrefix(low[i:], "/end") {
+			after := i + 4
+			if after == len(rest) || isASCIIWhitespace(rest[after]) {
+				return strings.TrimSpace(rest[:i]), true
+			}
+		}
+	}
+	return rest, false
+}
+
 func (a *A2l) validar() error {
 	var pila []string
 	pendiente := ""
@@ -108,6 +134,9 @@ func (a *A2l) validar() error {
 			continue
 		}
 		if rest, ok := QuitarMarca(t, "/begin"); ok {
+			if _, inlineEnd := buscarEndEnMismaLinea(rest); inlineEnd {
+				continue
+			}
 			pila = append(pila, claveDe(rest))
 			continue
 		}
@@ -212,6 +241,18 @@ func (a *A2l) Blocks() []Block {
 		}
 
 		if rest, ok := QuitarMarca(t, "/begin"); ok {
+			if bodyBeforeEnd, inlineEnd := buscarEndEnMismaLinea(rest); inlineEnd {
+				kw, params := claveYParams(bodyBeforeEnd)
+				out = append(out, Block{
+					Keyword:     kw,
+					Start:       i,
+					End:         i + 1,
+					Params:      params,
+					TieneCuerpo: true,
+					KeyLine:     i,
+				})
+				continue
+			}
 			kw, params := claveYParams(rest)
 			pila = append(pila, pilaBloque{
 				kw:      kw,

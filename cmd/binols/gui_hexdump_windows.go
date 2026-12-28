@@ -198,11 +198,63 @@ func (g *guiAppState) hexSaltarPorMinimapa(y int32) bool {
 func (g *guiAppState) hexCellWidth(step int) int32 {
 	switch step {
 	case 2:
-		return 58
+		return uiPx32(62)
 	case 4:
-		return 104
+		return uiPx32(108)
 	default:
-		return 30
+		return uiPx32(34)
+	}
+}
+
+// hexEffectiveRowH calcula la altura de fila de Hexdump combinando la escala DPI/Texto
+// y la densidad elegida por el usuario (Compacto / Normal / Amplio / Grande).
+func (g *guiAppState) hexEffectiveRowH() int32 {
+	base := hexLayoutRowH
+	switch activeUIConfig.HexRowDensity {
+	case -1:
+		base = 18
+	case 1:
+		base = 30
+	case 2:
+		base = 38
+	default:
+		base = 22
+	}
+	return uiPx32(base)
+}
+
+func (g *guiAppState) hexCycleRowDensity() {
+	nxt := activeUIConfig.HexRowDensity + 1
+	if nxt > 2 {
+		nxt = -1
+	}
+	activeUIConfig.HexRowDensity = nxt
+	saveUIConfig()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	lbl := tr("hex_dens_norm", "Normal")
+	switch nxt {
+	case -1:
+		lbl = tr("hex_dens_comp", "Compacto")
+	case 1:
+		lbl = tr("hex_dens_spacious", "Amplio")
+	case 2:
+		lbl = tr("hex_dens_large", "Grande")
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_density", "Hexdump: densidad de filas -> %s"), lbl))
+}
+
+func (g *guiAppState) hexTogglePadZeros() {
+	activeUIConfig.HexNoPadZeros = !activeUIConfig.HexNoPadZeros
+	saveUIConfig()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	if !activeUIConfig.HexNoPadZeros {
+		g.actualizarTituloYEstado(tr("st_hex_pad_on", "Hexdump: ceros a la izquierda (00515) activados"))
+	} else {
+		g.actualizarTituloYEstado(tr("st_hex_pad_off", "Hexdump: ceros a la izquierda desactivados"))
 	}
 }
 
@@ -303,7 +355,7 @@ func (g *guiAppState) hexSelRange() (lo, hi uint64, count int, step int, ok bool
 
 func (g *guiAppState) hexCellX(col, step int) int32 {
 	cellW := g.hexCellWidth(step)
-	x := hexLayoutStartX + int32(col)*(cellW+2)
+	x := uiHexStartX() + int32(col)*(cellW+2)
 	if step == 1 && g.hexColsPerRow(step) == 16 && col >= 8 {
 		x += 8
 	}
@@ -323,19 +375,20 @@ func (g *guiAppState) hexHitTest(x, y int32, clampDrag bool) (uint64, bool) {
 	}
 	rowH := g.hexViewRowH
 	if rowH <= 0 {
-		rowH = hexLayoutRowH
+		rowH = uiHexRowH()
 	}
 	perRow := g.hexColsPerRow(step)
 	rowBytes := perRow * step
 	cellW := g.hexCellWidth(step)
+	topY := uiHexTopY()
 
-	if y < hexLayoutTopY {
+	if y < topY {
 		if !clampDrag {
 			return 0, false
 		}
-		y = hexLayoutTopY
+		y = topY
 	}
-	row := int((y - hexLayoutTopY) / rowH)
+	row := int((y - topY) / rowH)
 	if row < 0 {
 		if !clampDrag {
 			return 0, false
@@ -460,6 +513,16 @@ func (g *guiAppState) hexFormatValue(val uint64, step int) string {
 				return strconv.FormatInt(int64(int16(val)), 10)
 			case 4:
 				return strconv.FormatInt(int64(int32(val)), 10)
+			}
+		}
+		if !activeUIConfig.HexNoPadZeros {
+			switch step {
+			case 1:
+				return fmt.Sprintf("%03d", val)
+			case 2:
+				return fmt.Sprintf("%05d", val)
+			case 4:
+				return fmt.Sprintf("%010d", val)
 			}
 		}
 		return strconv.FormatUint(val, 10)

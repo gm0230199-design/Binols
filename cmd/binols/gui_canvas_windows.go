@@ -1009,13 +1009,13 @@ func (g *guiAppState) pintarCanvas(hwnd syscall.Handle) {
 	if g.ecu != nil && g.selCharIdx >= 0 && g.selCharIdx < len(g.ecu.Caracteristicas) {
 		ci := binols.ClasificarMapa(g.ecu.Caracteristicas[g.selCharIdx])
 		pillTxt := fmt.Sprintf("%s  %s", ci.Tag, ci.Nombre)
-		pillW := int32(len(pillTxt)*8 + 20)
-		if pillW > 260 {
-			pillW = 260
+		pillW := medirAnchoTextoPx(mdc, g.fontMono, pillTxt) + uiPx32(20)
+		if pillW > uiPx32(280) {
+			pillW = uiPx32(280)
 		}
 		catBd := rgbColor{ci.BdR, ci.BdG, ci.BdB}
 		drawEdgeGlowPill(mdc, hdrX, 4, hdrX+pillW, 26, 6, catBd)
-		drawTextAt(mdc, g.fontMono, pillTxt, hdrX+8, 4, hdrX+pillW-8, 26, ci.FgR, ci.FgG, ci.FgB, gDTCenter|gDTVCenter|gDTSingleLine)
+		drawTextAt(mdc, g.fontMono, pillTxt, hdrX+6, 4, hdrX+pillW-6, 26, ci.FgR, ci.FgG, ci.FgB, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000)
 		hdrX += pillW + 10
 	}
 	hdrRight := w - 10
@@ -1086,14 +1086,15 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 		}
 		bx := int32(10)
 		if d.combustible != "" {
+			fW := uiPx32(42)
 			if d.combustible == "DSL" {
-				drawEdgeGlowPill(hdc, bx, 34, bx+38, 48, 4, rgbColor{0xF5, 0x9E, 0x0B})
-				drawTextAt(hdc, g.fontMono, "DSL", bx, 34, bx+38, 48, 0xFE, 0xF3, 0xC7, gDTCenter|gDTVCenter|gDTSingleLine)
+				drawEdgeGlowPill(hdc, bx, 34, bx+fW, 48, 4, rgbColor{0xF5, 0x9E, 0x0B})
+				drawTextAt(hdc, g.fontMono, "DSL", bx, 34, bx+fW, 48, 0xFE, 0xF3, 0xC7, gDTCenter|gDTVCenter|gDTSingleLine)
 			} else {
-				drawEdgeGlowPill(hdc, bx, 34, bx+38, 48, 4, rgbColor{0x38, 0xBD, 0xF8})
-				drawTextAt(hdc, g.fontMono, "GAS", bx, 34, bx+38, 48, 0xE0, 0xF2, 0xFE, gDTCenter|gDTVCenter|gDTSingleLine)
+				drawEdgeGlowPill(hdc, bx, 34, bx+fW, 48, 4, rgbColor{0x38, 0xBD, 0xF8})
+				drawTextAt(hdc, g.fontMono, "GAS", bx, 34, bx+fW, 48, 0xE0, 0xF2, 0xFE, gDTCenter|gDTVCenter|gDTSingleLine)
 			}
-			bx += 46
+			bx += fW + uiPx32(8)
 		}
 		banner := fmt.Sprintf("%s: %s", tr("z_cells", "Z (celdas)"), zInfo)
 		if g.viewDiffMode == 1 {
@@ -1120,19 +1121,19 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 	// en curvas 1D (1xN) y escalares (1x1) no existe Eje Y, así que eliminamos el espacio vacío.
 	axisYBandW := int32(0)
 	if d.filas >= 2 {
-		axisYBandW = 22
+		axisYBandW = uiPx32(22)
 	}
-	axisXBandH := int32(18)
+	axisXBandH := uiPx32(18)
 	rowHdrLeft := int32(6)
 	if axisYBandW > 0 {
 		rowHdrLeft = axisYBandW + 4
 	}
-	leftX := rowHdrLeft + 62
+	leftX := rowHdrLeft + uiPx32(62)
 	colHdrTop := topY + axisXBandH + 2
-	sparkW := int32(68) // columna de mini-barras por fila (estilo WinOLS 5)
-	legendW := int32(34)
+	sparkW := uiPx32(68) // columna de mini-barras por fila (estilo WinOLS 5)
+	legendW := uiPx32(34)
 	availW := w - leftX - sparkW - legendW - 20
-	availH := h - colHdrTop - 28
+	availH := h - colHdrTop - uiPx32(28)
 	if availW < 80 || availH < 60 {
 		return
 	}
@@ -1142,7 +1143,7 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 	}
 	// Ancho mínimo dinámico basado en el texto real más largo de las celdas y cabeceras
 	// para que ningún dígito se recorte en modo Raw, Phys, % o Δ (activando scroll horizontal si hace falta).
-	minCellW := int32(42)
+	minCellW := uiPx32(42)
 	sampleTxt := func(s string) {
 		if s == "" {
 			return
@@ -1180,22 +1181,23 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 			}
 		}
 	}
-	if minCellW > 96 {
-		minCellW = 96
+	maxMinW := uiPx32(96)
+	if minCellW > maxMinW {
+		minCellW = maxMinW
 	}
 	cellW := int32(float64(availW/int32(d.cols)) * z2)
 	if cellW < minCellW {
 		cellW = minCellW
 	}
-	if cellW > 110 {
-		cellW = 110
+	if cellW > uiPx32(110) {
+		cellW = uiPx32(110)
 	}
 	cellH := int32(float64(availH/int32(d.filas)) * z2)
-	if cellH < 22 {
-		cellH = 22
+	if cellH < uiPx32(22) {
+		cellH = uiPx32(22)
 	}
-	if cellH > 48 {
-		cellH = 48
+	if cellH > uiPx32(48) {
+		cellH = uiPx32(48)
 	}
 
 	g.gridOriginX = leftX
@@ -2337,6 +2339,26 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						guiApp.hexToggleCellBars()
 						return 0
 					}
+					if ptInGRect(x, y, guiApp.hexPillPadZeros) {
+						guiApp.hexTogglePadZeros()
+						return 0
+					}
+					if ptInGRect(x, y, guiApp.hexPillRows) {
+						guiApp.hexCycleRowDensity()
+						return 0
+					}
+					if ptInGRect(x, y, guiApp.hexPillColsDec) {
+						guiApp.hexAdjustCols(-1)
+						return 0
+					}
+					if ptInGRect(x, y, guiApp.hexPillColsInc) {
+						guiApp.hexAdjustCols(1)
+						return 0
+					}
+					if ptInGRect(x, y, guiApp.hexPillFind) {
+						guiApp.abrirDialogoBusquedaValores()
+						return 0
+					}
 				}
 			}
 			if guiApp.tabActiva == 4 && guiApp.ecu == nil && guiApp.img == nil && guiApp.dash.infoTitulo == "" {
@@ -3225,13 +3247,18 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 	g.hexPillOrig = gRect{}
 	g.hexPillPtr = gRect{}
 	g.hexPillLeg = gRect{}
+	g.hexPillPadZeros = gRect{}
+	g.hexPillRows = gRect{}
+	g.hexPillColsDec = gRect{}
+	g.hexPillColsInc = gRect{}
+	g.hexPillFind = gRect{}
 	hdrRight := w - 10
 	if w >= 480 {
 		px := w - 10
 		drawHexPill := func(txt string, active bool, actCol rgbColor) gRect {
-			pw := medirAnchoTextoPx(hdc, g.fontUI, txt) + 14
-			if pw < 38 {
-				pw = 38
+			pw := medirAnchoTextoPx(hdc, g.fontUI, txt) + 12
+			if pw < 30 {
+				pw = 30
 			}
 			if px-pw < 140 {
 				return gRect{}
@@ -3243,19 +3270,32 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 			}
 			drawEdgeGlowPill(hdc, rc.Left, rc.Top, rc.Right, rc.Bottom, 5, bd)
 			drawTextAt(hdc, g.fontUI, txt, rc.Left+3, rc.Top, rc.Right-3, rc.Bottom, th.Text.r, th.Text.g, th.Text.b, gDTCenter|gDTVCenter|gDTSingleLine)
-			px = rc.Left - 5
+			px = rc.Left - 4
 			return rc
 		}
 		g.hexPillLeg = drawHexPill(tr("ctx_hex_leg", "Leyenda"), g.hexShowLegend, rgbColor{0x38, 0xBD, 0xF8})
 		g.hexPillPtr = drawHexPill(tr("ctx_hex_ptr", "Ptr"), len(g.hexJumpStack) > 0, rgbColor{0xA8, 0x55, 0xF7})
 		g.hexPillOrig = drawHexPill(tr("ctx_hex_orig", "Origen"), g.hexRelOriginActive, rgbColor{0x10, 0xB9, 0x81})
 		g.hexPillBar = drawHexPill(tr("ctx_hex_bar", "Bargraph"), g.hexCellBars, rgbColor{0xF5, 0x9E, 0x0B})
+		g.hexPillPadZeros = drawHexPill("000", !activeUIConfig.HexNoPadZeros, rgbColor{0x22, 0xC5, 0x5E})
+		rowsLbl := tr("hex_pill_rows", "Filas")
+		if activeUIConfig.HexRowDensity > 0 {
+			rowsLbl = fmt.Sprintf("%s+%d", rowsLbl, activeUIConfig.HexRowDensity)
+		} else if activeUIConfig.HexRowDensity < 0 {
+			rowsLbl = rowsLbl + "-"
+		}
+		g.hexPillRows = drawHexPill(rowsLbl, activeUIConfig.HexRowDensity != 0, rgbColor{0x38, 0xBD, 0xF8})
+		g.hexPillColsInc = drawHexPill("C+", false, th.Accent)
+		g.hexPillColsDec = drawHexPill("C-", false, th.Accent)
+		g.hexPillFind = drawHexPill(tr("hex_pill_find", "Buscar"), false, th.Accent)
 		hdrRight = px - 6
 	}
 	drawTextAt(hdc, g.fontMono, hdr, 10, 0, hdrRight, 30, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 
-	rowH := hexLayoutRowH
-	maxRows := int((h - 40) / rowH)
+	rowH := g.hexEffectiveRowH()
+	topHexY := uiHexTopY()
+	startHexX := uiHexStartX()
+	maxRows := int((h - topHexY - 2) / rowH)
 	if maxRows < 1 {
 		maxRows = 1
 	}
@@ -3290,7 +3330,7 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 	g.hexViewRowH = rowH
 
 	for r := 0; r < maxRows; r++ {
-		y := hexLayoutTopY + int32(r)*rowH
+		y := topHexY + int32(r)*rowH
 		rowAddr := addr + uint64(r*rowBytes)
 		chunk, err := g.img.Read(rowAddr, rowBytes)
 		if err != nil || len(chunk) == 0 {
@@ -3306,9 +3346,9 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 		if g.hexRelOriginActive {
 			addrC = rgbColor{0x34, 0xD3, 0x99}
 		}
-		drawTextAt(hdc, g.fontMono, g.hexFormatRowAddr(rowAddr), 8, y, 92, y+rowH, addrC.r, addrC.g, addrC.b, gDTLeft|gDTVCenter|gDTSingleLine)
+		drawTextAt(hdc, g.fontMono, g.hexFormatRowAddr(rowAddr), 8, y, startHexX-4, y+rowH, addrC.r, addrC.g, addrC.b, gDTLeft|gDTVCenter|gDTSingleLine)
 
-		x := hexLayoutStartX
+		x := startHexX
 		asc := make([]byte, 0, rowBytes)
 		ascSel := make([]bool, 0, rowBytes)
 		rowBarVals := make([]float64, 0, perRow)

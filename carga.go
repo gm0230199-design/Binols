@@ -43,8 +43,8 @@ func (f Formato) Escribir(img *MemoryImage) []byte {
 }
 
 var (
-	extPlano   = map[string]bool{"bin": true, "dump": true, "mod": true, "ori": true, "orig": true, "abs": true, "frf": true, "ecuflash": true, "ecu": true}
-	extSRecord = map[string]bool{"s19": true, "s28": true, "s29": true, "srec": true}
+	extPlano   = map[string]bool{"bin": true, "bak": true, "dump": true, "mod": true, "ori": true, "orig": true, "abs": true, "frf": true, "ecuflash": true, "ecu": true}
+	extSRecord = map[string]bool{"s19": true, "s28": true, "s29": true, "s37": true, "mot": true, "srec": true}
 	extHex     = map[string]bool{"hex": true, "ihex": true, "ihx": true, "h16": true, "intel": true}
 )
 

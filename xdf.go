@@ -7,6 +7,7 @@
 package binols
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type xdfFile struct {
@@ -24,12 +26,35 @@ type xdfFile struct {
 }
 
 type xdfHeader struct {
-	Title string `xml:"deftitle"`
+	Title          string          `xml:"deftitle"`
+	Description    string          `xml:"description"`
+	BaseOffsetText string          `xml:"baseoffset"`
+	BaseOffsetElem *xdfBaseOffset  `xml:"BASEOFFSET"`
+	Defaults       *xdfDefaults    `xml:"DEFAULTS"`
+	Categories     []xdfCategory   `xml:"CATEGORY"`
+}
+
+type xdfBaseOffset struct {
+	Offset   string `xml:"offset,attr"`
+	Subtract int    `xml:"subtract,attr"`
+}
+
+type xdfDefaults struct {
+	DataSizeBits int `xml:"datasizeinbits,attr"`
+	Signed       int `xml:"signed,attr"`
+	LSBFirst     int `xml:"lsbfirst,attr"`
+	Float        int `xml:"float,attr"`
+}
+
+type xdfCategory struct {
+	Index string `xml:"index,attr"`
+	Name  string `xml:"name,attr"`
 }
 
 type xdfTable struct {
-	Title string    `xml:"title"`
-	Axes  []xdfAxis `xml:"XDFAXIS"`
+	Title       string    `xml:"title"`
+	Description string    `xml:"description"`
+	Axes        []xdfAxis `xml:"XDFAXIS"`
 }
 
 type xdfAxis struct {
@@ -42,10 +67,11 @@ type xdfAxis struct {
 }
 
 type xdfConstant struct {
-	Title    string          `xml:"title"`
-	Units    string          `xml:"units"`
-	Embedded xdfEmbeddedData `xml:"EMBEDDEDDATA"`
-	Math     xdfMath         `xml:"MATH"`
+	Title       string          `xml:"title"`
+	Description string          `xml:"description"`
+	Units       string          `xml:"units"`
+	Embedded    xdfEmbeddedData `xml:"EMBEDDEDDATA"`
+	Math        xdfMath         `xml:"MATH"`
 }
 
 type xdfMath struct {
@@ -61,6 +87,8 @@ type xdfEmbeddedData struct {
 	Address   string `xml:"mmedaddress,attr"`
 	Bits      int    `xml:"mmedelementsizebits,attr"`
 	TypeFlags string `xml:"mmedtypeflags,attr"`
+	RowCount  int    `xml:"mmedrowcount,attr"`
+	ColCount  int    `xml:"mmedcolcount,attr"`
 }
 
 func parseXDFHexUint(s string) (uint64, bool) {
@@ -413,15 +441,330 @@ func LeerXDF(ruta string) (*Ecu, error) {
 	return LeerXDFBytes(raw, ruta)
 }
 
-// LeerXDFBytes parses a TunerPro .xdf definition directly from in-memory bytes.
+func xdfSanitizeUTF8(raw []byte) []byte {
+	if utf8.Valid(raw) {
+		return raw
+	}
+	var out bytes.Buffer
+	out.Grow(len(raw) + 64)
+	for len(raw) > 0 {
+		r, sz := utf8.DecodeRune(raw)
+		if r == utf8.RuneError && sz == 1 {
+			out.WriteRune(rune(raw[0]))
+			raw = raw[1:]
+		} else {
+			out.WriteRune(r)
+			raw = raw[sz:]
+		}
+	}
+	return out.Bytes()
+}
+
+func xdfApplyBaseOffset(addr uint64, baseOff int64) uint64 {
+	res := int64(addr) + baseOff
+	if res < 0 {
+		return addr
+	}
+	return uint64(res)
+}
+
+func xdfParseIntOrHex(s string) (int64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	neg := false
+	if strings.HasPrefix(s, "-") {
+		neg = true
+		s = strings.TrimSpace(s[1:])
+	} else if strings.HasPrefix(s, "+") {
+		s = strings.TrimSpace(s[1:])
+	}
+	var v int64
+	var err error
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		var u uint64
+		u, err = strconv.ParseUint(s[2:], 16, 64)
+		v = int64(u)
+	} else {
+		v, err = strconv.ParseInt(s, 10, 64)
+	}
+	if err != nil {
+		return 0, false
+	}
+	if neg {
+		v = -v
+	}
+	return v, true
+}
+
+func xdfDefaultTypeFlags(def *xdfDefaults) uint64 {
+	if def == nil {
+		return 0
+	}
+	var f uint64
+	if def.Signed != 0 {
+		f |= 0x01
+	}
+	if def.LSBFirst != 0 {
+		f |= 0x02
+	}
+	if def.Float != 0 {
+		f |= 0x10000
+	}
+	return f
+}
+
+// leerXDFLegacyV111 parsea archivos TunerPro XDF v1.11 en formato texto (%%HEADER%% / %%TABLE%% / %%CONSTANT%%).
+func leerXDFLegacyV111(raw []byte, ruta string) (*Ecu, error) {
+	txt := string(xdfSanitizeUTF8(raw))
+	txt = strings.ReplaceAll(txt, "\r\n", "\n")
+	lines := strings.Split(txt, "\n")
+
+	ecu := &Ecu{
+		Nombre:        strings.TrimSuffix(filepath.Base(ruta), filepath.Ext(ruta)),
+		CompuMethods:  map[string]CompuMethod{},
+		RecordLayouts: map[string]RecordLayout{},
+	}
+	seen := map[string]bool{}
+	uniqueName := func(rawTitle string) string {
+		base := cleanXDFIdent(rawTitle)
+		nm := base
+		for k := 2; seen[nm]; k++ {
+			nm = fmt.Sprintf("%s_%d", base, k)
+		}
+		seen[nm] = true
+		return nm
+	}
+	registerMath := func(cmName, eqRaw, unit string) string {
+		eq := strings.TrimSpace(eqRaw)
+		if idx := strings.IndexByte(eq, ','); idx >= 0 {
+			eq = strings.TrimSpace(eq[:idx])
+		}
+		if f, off, ok := parseXDFMathLinear(eq); ok {
+			ecu.CompuMethods[cmName] = CompuMethod{
+				Nombre:         cmName,
+				ConversionType: "LINEAR",
+				Unit:           strings.TrimSpace(unit),
+				CoeffsLinear:   [2]float64{f, off},
+				TieneLinear:    true,
+			}
+			return cmName
+		}
+		if f, off, ok := parseXDFMathReciprocal(eq); ok {
+			ecu.CompuMethods[cmName] = CompuMethod{
+				Nombre:         cmName,
+				ConversionType: "RECIPROCAL",
+				Unit:           strings.TrimSpace(unit),
+				CoeffsLinear:   [2]float64{f, off},
+				TieneLinear:    true,
+				Reciprocal:     true,
+			}
+			return cmName
+		}
+		return ""
+	}
+
+	var baseOff int64
+	section := ""
+	kv := map[string]string{}
+
+	flushSection := func() {
+		if section == "HEADER" {
+			if t := strings.Trim(kv["DefTitle"], `"`); strings.TrimSpace(t) != "" {
+				ecu.Nombre = strings.TrimSpace(t)
+			}
+			if bo, ok := xdfParseIntOrHex(kv["BaseOffset"]); ok {
+				baseOff = bo
+			}
+			return
+		}
+		if section != "TABLE" && section != "CONSTANT" {
+			return
+		}
+		addrStr := strings.TrimSpace(kv["Address"])
+		addrRaw, ok := parseXDFHexUint(addrStr)
+		if !ok {
+			if dec, okD := xdfParseIntOrHex(addrStr); okD && dec >= 0 {
+				addrRaw = uint64(dec)
+				ok = true
+			}
+		}
+		if !ok {
+			return
+		}
+		addr := xdfApplyBaseOffset(addrRaw, baseOff)
+
+		bits := 8
+		if b, okB := xdfParseIntOrHex(kv["SizeInBits"]); okB && b > 0 {
+			bits = int(b)
+		}
+		flags := parseXDFFlags(kv["Flags"])
+		// En XDF v1.11: bit 0 (0x1)=Signed, bit 1 (0x2)=LSBFirst (Intel/LoHi)
+		vf, bo := xdfFormatAndOrder(bits, flags)
+
+		title := strings.Trim(kv["Title"], `"`)
+		desc := strings.Trim(kv["Desc"], `"`)
+		if title == "" {
+			title = fmt.Sprintf("XDF_%06X", addr)
+		}
+		mapName := uniqueName(title)
+		zUnit := strings.Trim(kv["ZUnits"], `"`)
+		if zUnit == "" {
+			zUnit = strings.Trim(kv["Units"], `"`)
+		}
+		zEq := kv["ZEq"]
+		if zEq == "" {
+			zEq = kv["Equation"]
+		}
+		conv := registerMath("CM_XDF_"+mapName, zEq, zUnit)
+
+		var dims []int
+		if section == "TABLE" {
+			rows, cols := 1, 1
+			if r, okR := xdfParseIntOrHex(kv["Rows"]); okR && r > 0 {
+				rows = int(r)
+			}
+			if c, okC := xdfParseIntOrHex(kv["Cols"]); okC && c > 0 {
+				cols = int(c)
+			}
+			if rows > 1 && cols > 1 {
+				dims = []int{rows, cols}
+			} else if rows > 1 || cols > 1 {
+				n := rows
+				if cols > n {
+					n = cols
+				}
+				dims = []int{n}
+			}
+		}
+
+		aCopy := addr
+		ch := Characteristic{
+			Nombre:      mapName,
+			Descripcion: desc,
+			Address:     &aCopy,
+			Format:      vf,
+			ByteOrder:   bo,
+			Unit:        strings.TrimSpace(zUnit),
+			Dims:        dims,
+			Conversion:  conv,
+			Deposit:     "XDF111_" + vf.Nombre(),
+		}
+
+		if section == "TABLE" {
+			if xaRaw, okX := parseXDFHexUint(kv["XAddress"]); okX {
+				xa := xdfApplyBaseOffset(xaRaw, baseOff)
+				ch.AxisXAddr = &xa
+				xb := 16
+				if ds, okD := xdfParseIntOrHex(kv["XDataSize"]); okD && (ds == 1 || ds == 2 || ds == 4) {
+					xb = int(ds * 8)
+				} else if st, okS := xdfParseIntOrHex(kv["XAddrStep"]); okS && (st == 1 || st == 2 || st == 4) {
+					xb = int(st * 8)
+				}
+				ch.AxisXFormat, ch.AxisXByteOrder = xdfFormatAndOrder(xb, flags)
+			}
+			ch.AxisXUnit = strings.Trim(kv["XUnits"], `"`)
+			ch.AxisXConv = registerMath("CM_XDF_"+mapName+"_X", kv["XEq"], ch.AxisXUnit)
+
+			if yaRaw, okY := parseXDFHexUint(kv["YAddress"]); okY {
+				ya := xdfApplyBaseOffset(yaRaw, baseOff)
+				ch.AxisYAddr = &ya
+				yb := 16
+				if ds, okD := xdfParseIntOrHex(kv["YDataSize"]); okD && (ds == 1 || ds == 2 || ds == 4) {
+					yb = int(ds * 8)
+				} else if st, okS := xdfParseIntOrHex(kv["YAddrStep"]); okS && (st == 1 || st == 2 || st == 4) {
+					yb = int(st * 8)
+				}
+				ch.AxisYFormat, ch.AxisYByteOrder = xdfFormatAndOrder(yb, flags)
+			}
+			ch.AxisYUnit = strings.Trim(kv["YUnits"], `"`)
+			ch.AxisYConv = registerMath("CM_XDF_"+mapName+"_Y", kv["YEq"], ch.AxisYUnit)
+		}
+		ecu.Caracteristicas = append(ecu.Caracteristicas, ch)
+	}
+
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln)
+		switch t {
+		case "%%HEADER%%":
+			section = "HEADER"
+			kv = map[string]string{}
+			continue
+		case "%%TABLE%%":
+			section = "TABLE"
+			kv = map[string]string{}
+			continue
+		case "%%CONSTANT%%":
+			section = "CONSTANT"
+			kv = map[string]string{}
+			continue
+		case "%%END%%":
+			flushSection()
+			section = ""
+			kv = map[string]string{}
+			continue
+		}
+		if section == "" || t == "" {
+			continue
+		}
+		eqIdx := strings.IndexByte(t, '=')
+		if eqIdx <= 0 {
+			continue
+		}
+		leftFields := strings.Fields(t[:eqIdx])
+		if len(leftFields) == 0 {
+			continue
+		}
+		key := leftFields[len(leftFields)-1]
+		val := strings.TrimSpace(t[eqIdx+1:])
+		kv[key] = val
+	}
+
+	if len(ecu.Caracteristicas) == 0 {
+		return nil, fmt.Errorf("el archivo XDF v1.11 '%s' no contiene tablas ni constantes con dirección válida", filepath.Base(ruta))
+	}
+	return ecu, nil
+}
+
+// LeerXDFBytes parses a TunerPro .xdf definition directly from in-memory bytes
+// (supports both modern XML <XDFFORMAT> v1.50-1.70 and legacy text XDF v1.11).
 func LeerXDFBytes(raw []byte, ruta string) (*Ecu, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.HasPrefix(trimmed, []byte("XDF")) || bytes.Contains(trimmed[:minIntOLS(len(trimmed), 1024)], []byte("%%HEADER%%")) {
+		return leerXDFLegacyV111(raw, ruta)
+	}
+	cleanXML := xdfSanitizeUTF8(raw)
 	var doc xdfFile
-	if err := xml.Unmarshal(raw, &doc); err != nil {
+	if err := xml.Unmarshal(cleanXML, &doc); err != nil {
 		return nil, fmt.Errorf("error parseando XDF '%s': %w", filepath.Base(ruta), err)
 	}
 	nombre := strings.TrimSpace(doc.Header.Title)
 	if nombre == "" {
 		nombre = strings.TrimSuffix(filepath.Base(ruta), filepath.Ext(ruta))
+	}
+	var baseOff int64
+	if doc.Header.BaseOffsetElem != nil {
+		if v, ok := xdfParseIntOrHex(doc.Header.BaseOffsetElem.Offset); ok {
+			if doc.Header.BaseOffsetElem.Subtract != 0 {
+				baseOff = -v
+			} else {
+				baseOff = v
+			}
+		}
+	} else if v, ok := xdfParseIntOrHex(doc.Header.BaseOffsetText); ok {
+		baseOff = v
+	}
+	defFlags := xdfDefaultTypeFlags(doc.Header.Defaults)
+	defBits := 8
+	if doc.Header.Defaults != nil && doc.Header.Defaults.DataSizeBits > 0 {
+		defBits = doc.Header.Defaults.DataSizeBits
+	}
+	resolveFlags := func(rawFlags string) uint64 {
+		if strings.TrimSpace(rawFlags) == "" {
+			return defFlags
+		}
+		return parseXDFFlags(rawFlags)
 	}
 	ecu := &Ecu{
 		Nombre:        nombre,
@@ -505,15 +848,22 @@ func LeerXDFBytes(raw []byte, ruta string) (*Ecu, error) {
 		if zAxis == nil {
 			continue
 		}
-		addr, ok := parseXDFHexUint(zAxis.Embedded.Address)
+		if rows <= 1 && zAxis.Embedded.RowCount > 1 {
+			rows = zAxis.Embedded.RowCount
+		}
+		if cols <= 1 && zAxis.Embedded.ColCount > 1 {
+			cols = zAxis.Embedded.ColCount
+		}
+		addrRaw, ok := parseXDFHexUint(zAxis.Embedded.Address)
 		if !ok {
 			continue
 		}
+		addr := xdfApplyBaseOffset(addrRaw, baseOff)
 		bits := zAxis.Embedded.Bits
 		if bits <= 0 {
-			bits = 8
+			bits = defBits
 		}
-		vf, bo := xdfFormatAndOrder(bits, parseXDFFlags(zAxis.Embedded.TypeFlags))
+		vf, bo := xdfFormatAndOrder(bits, resolveFlags(zAxis.Embedded.TypeFlags))
 		aCopy := addr
 		var dims []int
 		if rows > 1 && cols > 1 {
@@ -528,25 +878,26 @@ func LeerXDFBytes(raw []byte, ruta string) (*Ecu, error) {
 		mapName := uniqueName(tbl.Title)
 		conv := registerMath("CM_XDF_"+mapName, zAxis.Math.Equation, zAxis.Units)
 		ch := Characteristic{
-			Nombre:     mapName,
-			Address:    &aCopy,
-			Format:     vf,
-			ByteOrder:  bo,
-			Unit:       strings.TrimSpace(zAxis.Units),
-			Dims:       dims,
-			Conversion: conv,
-			Deposit:    "XDF_" + vf.Nombre(),
+			Nombre:      mapName,
+			Descripcion: strings.TrimSpace(tbl.Description),
+			Address:     &aCopy,
+			Format:      vf,
+			ByteOrder:   bo,
+			Unit:        strings.TrimSpace(zAxis.Units),
+			Dims:        dims,
+			Conversion:  conv,
+			Deposit:     "XDF_" + vf.Nombre(),
 		}
 		if xAxis != nil {
 			ch.AxisXUnit = strings.TrimSpace(xAxis.Units)
-			if xa, ok := parseXDFHexUint(xAxis.Embedded.Address); ok {
-				xCopy := xa
+			if xaRaw, ok := parseXDFHexUint(xAxis.Embedded.Address); ok {
+				xCopy := xdfApplyBaseOffset(xaRaw, baseOff)
 				ch.AxisXAddr = &xCopy
 				xb := xAxis.Embedded.Bits
 				if xb <= 0 {
 					xb = 16
 				}
-				ch.AxisXFormat, ch.AxisXByteOrder = xdfFormatAndOrder(xb, parseXDFFlags(xAxis.Embedded.TypeFlags))
+				ch.AxisXFormat, ch.AxisXByteOrder = xdfFormatAndOrder(xb, resolveFlags(xAxis.Embedded.TypeFlags))
 			}
 			ch.AxisXConv = registerMath("CM_XDF_"+mapName+"_X", xAxis.Math.Equation, xAxis.Units)
 			if pts := parseAxisLabels(xAxis.Labels, cols); len(pts) > 0 {
@@ -555,14 +906,14 @@ func LeerXDFBytes(raw []byte, ruta string) (*Ecu, error) {
 		}
 		if yAxis != nil {
 			ch.AxisYUnit = strings.TrimSpace(yAxis.Units)
-			if ya, ok := parseXDFHexUint(yAxis.Embedded.Address); ok {
-				yCopy := ya
+			if yaRaw, ok := parseXDFHexUint(yAxis.Embedded.Address); ok {
+				yCopy := xdfApplyBaseOffset(yaRaw, baseOff)
 				ch.AxisYAddr = &yCopy
 				yb := yAxis.Embedded.Bits
 				if yb <= 0 {
 					yb = 16
 				}
-				ch.AxisYFormat, ch.AxisYByteOrder = xdfFormatAndOrder(yb, parseXDFFlags(yAxis.Embedded.TypeFlags))
+				ch.AxisYFormat, ch.AxisYByteOrder = xdfFormatAndOrder(yb, resolveFlags(yAxis.Embedded.TypeFlags))
 			}
 			ch.AxisYConv = registerMath("CM_XDF_"+mapName+"_Y", yAxis.Math.Equation, yAxis.Units)
 			if pts := parseAxisLabels(yAxis.Labels, rows); len(pts) > 0 {
@@ -573,26 +924,28 @@ func LeerXDFBytes(raw []byte, ruta string) (*Ecu, error) {
 	}
 
 	for _, cst := range doc.Constants {
-		addr, ok := parseXDFHexUint(cst.Embedded.Address)
+		addrRaw, ok := parseXDFHexUint(cst.Embedded.Address)
 		if !ok {
 			continue
 		}
+		addr := xdfApplyBaseOffset(addrRaw, baseOff)
 		bits := cst.Embedded.Bits
 		if bits <= 0 {
-			bits = 8
+			bits = defBits
 		}
-		vf, bo := xdfFormatAndOrder(bits, parseXDFFlags(cst.Embedded.TypeFlags))
+		vf, bo := xdfFormatAndOrder(bits, resolveFlags(cst.Embedded.TypeFlags))
 		aCopy := addr
 		cstName := uniqueName(cst.Title)
 		conv := registerMath("CM_XDF_"+cstName, cst.Math.Equation, cst.Units)
 		ecu.Caracteristicas = append(ecu.Caracteristicas, Characteristic{
-			Nombre:     cstName,
-			Address:    &aCopy,
-			Format:     vf,
-			ByteOrder:  bo,
-			Unit:       strings.TrimSpace(cst.Units),
-			Conversion: conv,
-			Deposit:    "XDF_" + vf.Nombre(),
+			Nombre:      cstName,
+			Descripcion: strings.TrimSpace(cst.Description),
+			Address:     &aCopy,
+			Format:      vf,
+			ByteOrder:   bo,
+			Unit:        strings.TrimSpace(cst.Units),
+			Conversion:  conv,
+			Deposit:     "XDF_" + vf.Nombre(),
 		})
 	}
 

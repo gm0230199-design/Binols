@@ -156,14 +156,14 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 	fillSolidRect(mdc, 0, hdrY, w, topOff, th.Panel.r, th.Panel.g, th.Panel.b)
 	drawLine(mdc, 0, topOff-1, w, topOff-1, 1, th.Border.r, th.Border.g, th.Border.b)
 
-	// Columnas proporcionadas al ancho real (Tipo | Dirección | Nombre | Size — estilo WinOLS 5)
-	cTipoW := int32(46)
-	cDirW := int32(82)
-	cSizeW := int32(64)
-	sbW := int32(11)
+	// Columnas proporcionadas al ancho real (Tipo | Dirección | Nombre | Size — estilo WinOLS 5, escaladas a DPI)
+	cTipoW := uiPx32(48)
+	cDirW := uiPx32(86)
+	cSizeW := uiPx32(66)
+	sbW := uiPx32(11)
 	cNomW := w - cTipoW - cDirW - cSizeW - sbW - 4
-	if cNomW < 76 {
-		cNomW = 76
+	if cNomW < uiPx32(76) {
+		cNomW = uiPx32(76)
 	}
 	x0 := int32(2)
 	x1 := x0 + cTipoW
@@ -185,10 +185,10 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 	case 3:
 		szHdr += arrow
 	}
-	drawTextAt(mdc, g.fontUI, tr("col_type", "Tipo"), x0+4, hdrY, x1-2, topOff, 0x8B, 0x95, 0xA8, gDTCenter|gDTVCenter|gDTSingleLine)
-	drawTextAt(mdc, g.fontUI, dirHdr, x1+4, hdrY, x2-2, topOff, 0x8B, 0x95, 0xA8, gDTLeft|gDTVCenter|gDTSingleLine)
-	drawTextAt(mdc, g.fontUI, nomHdr, x2+4, hdrY, x3-2, topOff, 0x8B, 0x95, 0xA8, gDTLeft|gDTVCenter|gDTSingleLine)
-	drawTextAt(mdc, g.fontUI, szHdr, x3+2, hdrY, w-sbW-2, topOff, 0x8B, 0x95, 0xA8, gDTLeft|gDTVCenter|gDTSingleLine)
+	drawTextAt(mdc, g.fontUI, tr("col_type", "Tipo"), x0+4, hdrY, x1-2, topOff, 0x8B, 0x95, 0xA8, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000)
+	drawTextAt(mdc, g.fontUI, dirHdr, x1+4, hdrY, x2-2, topOff, 0x8B, 0x95, 0xA8, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+	drawTextAt(mdc, g.fontUI, nomHdr, x2+4, hdrY, x3-2, topOff, 0x8B, 0x95, 0xA8, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+	drawTextAt(mdc, g.fontUI, szHdr, x3+2, hdrY, w-sbW-2, topOff, 0x8B, 0x95, 0xA8, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 
 	if g.ecu == nil || len(g.filtradas) == 0 {
 		msg := tr("no_items", "Sin elementos cargados")

@@ -161,8 +161,12 @@ type uiConfig struct {
 	CornerMode     string          `json:"corner_mode"`                // "auto" | "sharp" | "standard" | "pill"
 	IconMode       string          `json:"icon_mode"`                  // "auto" | "mono" | "color"
 	BackdropMode   string          `json:"backdrop_mode"`              // "off" | "blur" | "acrylic" | "mica"
-	OpacityPct     int             `json:"opacity_pct"`                // 75..100 (100 = opaco)
-	HeatmapPalette string          `json:"heatmap_palette,omitempty"`  // "classic" | "viridis" | "plasma" | "mono" | "custom"
+	OpacityPct           int             `json:"opacity_pct"`                      // 75..100 (100 = opaco)
+	TextScalePct         int             `json:"text_scale_pct,omitempty"`         // 0 = Auto (DPI) | 85..225 (%)
+	AutoDetectMapsOnOpen bool            `json:"auto_detect_maps_on_open"`         // false por defecto (opcional)
+	HexNoPadZeros        bool            `json:"hex_no_pad_zeros,omitempty"`       // false => ceros a la izquierda ON (00515)
+	HexRowDensity        int             `json:"hex_row_density,omitempty"`        // -1=Compacto, 0=Normal, 1=Amplio, 2=Grande
+	HeatmapPalette       string          `json:"heatmap_palette,omitempty"`        // "classic" | "viridis" | "plasma" | "mono" | "custom"
 	CustomHeatCold [3]uint8        `json:"custom_heat_cold,omitempty"` // RGB frío cuando heatmap_palette="custom"
 	CustomHeatMid  [3]uint8        `json:"custom_heat_mid,omitempty"`  // RGB medio cuando heatmap_palette="custom"
 	CustomHeatHot  [3]uint8        `json:"custom_heat_hot,omitempty"`  // RGB caliente cuando heatmap_palette="custom"
@@ -470,6 +474,14 @@ func applyLoadedUIConfig(cfg uiConfig) {
 		activeUIConfig.OpacityPct = cfg.OpacityPct
 	} else {
 		activeUIConfig.OpacityPct = 100
+	}
+	activeUIConfig.TextScalePct = normalizeTextScalePct(cfg.TextScalePct)
+	activeUIConfig.AutoDetectMapsOnOpen = cfg.AutoDetectMapsOnOpen
+	activeUIConfig.HexNoPadZeros = cfg.HexNoPadZeros
+	if cfg.HexRowDensity >= -1 && cfg.HexRowDensity <= 2 {
+		activeUIConfig.HexRowDensity = cfg.HexRowDensity
+	} else {
+		activeUIConfig.HexRowDensity = 0
 	}
 	switch cfg.HeatmapPalette {
 	case "classic", "viridis", "plasma", "mono", "custom":

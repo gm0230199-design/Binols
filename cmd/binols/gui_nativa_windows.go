@@ -1,6 +1,6 @@
 //go:build windows
 
-// Main Win32 native GUI controller for Binols 7.2.2:
+// Main Win32 native GUI controller for Binols 7.2.3:
 // manages window lifecycle, layout, native menus, keyboard shortcuts,
 // saturation-clamped cell editing, atomic file saving with .bak backups,
 // unsaved-changes close confirmation, and asynchronous checksum scanning.
@@ -783,12 +783,17 @@ type guiAppState struct {
 	viewRowBar         bool
 	bookmarks          []binols.ProyectoBookmark
 
-	hexPillBar     gRect
-	hexPillOrig    gRect
-	hexPillPtr     gRect
-	hexPillLeg     gRect
-	hdrPillTriView gRect
-	hdrPillDiffs   gRect
+	hexPillBar      gRect
+	hexPillOrig     gRect
+	hexPillPtr      gRect
+	hexPillLeg      gRect
+	hexPillPadZeros gRect
+	hexPillRows     gRect
+	hexPillColsDec  gRect
+	hexPillColsInc  gRect
+	hexPillFind     gRect
+	hdrPillTriView  gRect
+	hdrPillDiffs    gRect
 
 	// Fase 1: Autosave asíncrono 1.5 s (.bproj v2)
 	autosave *binols.AutosaveDebouncer
@@ -1085,7 +1090,7 @@ func (g *guiAppState) crearMenuNativo() syscall.Handle {
 
 	hAyu, _, _ := fnCreatePopupMenu.Call()
 	fnAppendMenuW.Call(hAyu, gMFString, idMenuAyuda, uintptr(unsafe.Pointer(utf16Ptr("&Guia rapida"))))
-	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.2"))))
+	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.3"))))
 
 	fnAppendMenuW.Call(hBar, gMFPopup, hProy, uintptr(unsafe.Pointer(utf16Ptr("&Proyecto"))))
 	fnAppendMenuW.Call(hBar, gMFPopup, hEdit, uintptr(unsafe.Pointer(utf16Ptr("&Editar"))))
@@ -1222,28 +1227,61 @@ func (g *guiAppState) layout() {
 		return
 	}
 	pad := 6
+	mh := uiMenuBarH()
+	b1H := uiPx(28)
+	b2H := uiPx(32)
+	wsH := uiWsTabBarH()
 
 	g.posicionarBarraMenuOscura(w)
 
-	// Banda 1 (y=36..64): Formato agrupado (Bits | Endian | Base)
-	bx := pad
-	for _, b := range []struct {
+	// Banda 1: Formato agrupado (Bits | Endian | Base) escalada dinámicamente para 0 recortes en HiDPI
+	type band1Item struct {
 		h   syscall.Handle
 		w   int
 		gap int
-	}{
-		{g.btn8Bit, 40, 4}, {g.btn16Bit, 42, 4}, {g.btn32Bit, 42, 4}, {g.btnFloat, 44, 12},
-		{g.btnLoHi, 56, 4}, {g.btnHiLo, 56, 12},
-		{g.btnHex, 44, 4}, {g.btnDec, 48, 4}, {g.btnSigned, 48, 12},
-		{g.btnPhys, 58, 4}, {g.btnDiffPct, 40, 4}, {g.btnDiffDelta, 40, 12},
-		{g.btnBin2D, 74, 4}, {g.btnPrev3D, 82, 4},
-	} {
-		fnMoveWindow.Call(uintptr(b.h), uintptr(bx), menuBarH+4, uintptr(b.w), 28, 1)
+	}
+	band1 := []band1Item{
+		{g.btn8Bit, uiPx(40), 4}, {g.btn16Bit, uiPx(42), 4}, {g.btn32Bit, uiPx(42), 4}, {g.btnFloat, uiPx(44), uiPx(10)},
+		{g.btnLoHi, uiPx(56), 4}, {g.btnHiLo, uiPx(56), uiPx(10)},
+		{g.btnHex, uiPx(44), 4}, {g.btnDec, uiPx(48), 4}, {g.btnSigned, uiPx(48), uiPx(10)},
+		{g.btnPhys, uiPx(58), 4}, {g.btnDiffPct, uiPx(40), 4}, {g.btnDiffDelta, uiPx(40), uiPx(10)},
+		{g.btnBin2D, uiPx(74), 4}, {g.btnPrev3D, uiPx(82), 4},
+	}
+	b1TotalW, b1Gaps := 0, 0
+	for i := range band1 {
+		b1TotalW += band1[i].w
+		if i < len(band1)-1 {
+			b1Gaps += band1[i].gap
+		}
+	}
+	b1Avail := w - pad*2
+	if b1TotalW+b1Gaps > b1Avail && b1Avail > 200 {
+		for i := range band1 {
+			if band1[i].gap > 2 {
+				band1[i].gap = 2
+			}
+		}
+		b1Gaps = 2 * (len(band1) - 1)
+		b1Budget := b1Avail - b1Gaps
+		if b1TotalW > b1Budget && b1Budget > 0 {
+			for i := range band1 {
+				nw := (band1[i].w * b1Budget) / b1TotalW
+				if nw < 28 {
+					nw = 28
+				}
+				band1[i].w = nw
+			}
+		}
+	}
+	bx := pad
+	b1Y := mh + uiPx(4)
+	for _, b := range band1 {
+		fnMoveWindow.Call(uintptr(b.h), uintptr(bx), uintptr(b1Y), uintptr(b.w), uintptr(b1H), 1)
 		bx += b.w + b.gap
 	}
 
-	// Banda 2 (y=68..100): Acciones agrupadas con ancho medido dinámicamente (Archivo | Vistas | Análisis | CSV | IA | Neural)
-	// para que los 13 botones quepan íntegros sin desbordar ni recortar en los 36 idiomas.
+	// Banda 2: Acciones agrupadas con ancho medido dinámicamente (Archivo | Vistas | Análisis | CSV | IA | Neural)
+	// para que los 15 botones quepan íntegros sin desbordar ni recortar en los 36 idiomas ni en HiDPI.
 	type band2Item struct {
 		h   syscall.Handle
 		gap int
@@ -1264,7 +1302,7 @@ func (g *guiAppState) layout() {
 	totalGaps := 0
 	for i := range band2 {
 		txt := getCtrlText(band2[i].h)
-		tw := len(txt) * 7
+		tw := len(txt) * uiPx(7)
 		if hdcB2 != 0 && txt != "" {
 			u16, err := syscall.UTF16FromString(txt)
 			if err == nil && len(u16) > 1 {
@@ -1275,9 +1313,13 @@ func (g *guiAppState) layout() {
 				}
 			}
 		}
-		bw := int(float64(tw)*1.16) + 42 // icono 16px (x+8) + separación + holgura DPI/auditor
-		if bw < 58 {
-			bw = 58
+		padIcon := uiPx(38)
+		if padIcon < 38 {
+			padIcon = 38
+		}
+		bw := tw + padIcon // icono + separación + holgura DPI/auditor exacta
+		if bw < uiPx(58) {
+			bw = uiPx(58)
 		}
 		band2[i].w = bw
 		totalW += bw
@@ -1291,55 +1333,33 @@ func (g *guiAppState) layout() {
 	}
 	availW := w - pad*2
 	if totalW+totalGaps > availW && availW > 200 {
-		// Comprimir primero gaps de grupo y luego escalar suavemente los anchos para evitar overflow horizontal
 		for i := range band2 {
 			if band2[i].gap > 2 {
 				band2[i].gap = 2
 			}
 		}
-		totalGaps = 0
-		for i := range band2 {
-			totalGaps += band2[i].gap
-		}
-		budget := availW - totalGaps
-		if totalW > budget && budget > 0 {
-			used := 0
-			for i := range band2 {
-				bw := (band2[i].w * budget) / totalW
-				if bw < 36 {
-					bw = 36
-				}
-				band2[i].w = bw
-				used += bw
-			}
-			// Ajuste final por redondeo para garantizar cero overflow del último botón
-			for over := used - budget; over > 0; over-- {
-				maxI := 0
-				for i := 1; i < len(band2); i++ {
-					if band2[i].w > band2[maxI].w {
-						maxI = i
-					}
-				}
-				if band2[maxI].w <= 36 {
-					break
-				}
-				band2[maxI].w--
-			}
-		}
 	}
 	bx = pad
+	b2Y := b1Y + b1H + uiPx(4)
 	for _, b := range band2 {
-		fnMoveWindow.Call(uintptr(b.h), uintptr(bx), menuBarH+36, uintptr(b.w), 32, 1)
-		bx += b.w + b.gap
+		if bx+b.w <= w-pad {
+			fnShowWindow.Call(uintptr(b.h), gSWShow)
+			fnMoveWindow.Call(uintptr(b.h), uintptr(bx), uintptr(b2Y), uintptr(b.w), uintptr(b2H), 1)
+			bx += b.w + b.gap
+		} else {
+			// Ocultar botones excedentes limpiamente en anchos estrechos / 200% DPI (accesibles en menús y Ctrl+K)
+			fnShowWindow.Call(uintptr(b.h), gSWHide)
+		}
 	}
 
-	// Barra de pestañas multiproyecto (y = menuBarH+71 .. menuBarH+99)
+	// Barra de pestañas multiproyecto
+	wsTabY := b2Y + b2H + uiPx(3)
 	if g.wsTabBar != 0 {
-		fnMoveWindow.Call(uintptr(g.wsTabBar), 0, menuBarH+71, uintptr(w), wsTabBarH, 1)
+		fnMoveWindow.Call(uintptr(g.wsTabBar), 0, uintptr(wsTabY), uintptr(w), uintptr(wsH), 1)
 	}
 
-	bodyY := menuBarH + 74 + wsTabBarH + 2
-	statusH := 28
+	bodyY := wsTabY + wsH + uiPx(3)
+	statusH := uiPx(28)
 	bodyH := h - bodyY - statusH - 4
 	if bodyH < 120 {
 		bodyH = 120
@@ -1373,30 +1393,45 @@ func (g *guiAppState) layout() {
 		for _, hc := range leftCtrls {
 			fnShowWindow.Call(uintptr(hc), gSWShow)
 		}
-		fnMoveWindow.Call(uintptr(g.lblPanelHdr), uintptr(ex), uintptr(bodyY), uintptr(ew-50), 20, 1)
-		fnMoveWindow.Call(uintptr(g.btnListZoomOut), uintptr(ex+ew-46), uintptr(bodyY), 22, 20, 1)
-		fnMoveWindow.Call(uintptr(g.btnListZoomIn), uintptr(ex+ew-22), uintptr(bodyY), 22, 20, 1)
-		fnMoveWindow.Call(uintptr(g.btnSesion), uintptr(ex), uintptr(bodyY+22), uintptr(ew), 28, 1)
+		hdrH := uiPx(20)
+		zmW := uiPx(22)
+		sesH := uiPx(28)
+		fltH := uiPx(24)
+		edtH := uiPx(26)
+		yCur := bodyY
+		fnMoveWindow.Call(uintptr(g.lblPanelHdr), uintptr(ex), uintptr(yCur), uintptr(ew-zmW*2-6), uintptr(hdrH), 1)
+		fnMoveWindow.Call(uintptr(g.btnListZoomOut), uintptr(ex+ew-zmW*2-2), uintptr(yCur), uintptr(zmW), uintptr(hdrH), 1)
+		fnMoveWindow.Call(uintptr(g.btnListZoomIn), uintptr(ex+ew-zmW), uintptr(yCur), uintptr(zmW), uintptr(hdrH), 1)
+		yCur += hdrH + 2
+		fnMoveWindow.Call(uintptr(g.btnSesion), uintptr(ex), uintptr(yCur), uintptr(ew), uintptr(sesH), 1)
+		yCur += sesH + 4
 		segAvail := ew - 6
 		w1 := segAvail * 24 / 100
 		w2 := segAvail * 42 / 100
 		w3 := segAvail - w1 - w2
-		fnMoveWindow.Call(uintptr(g.btnFltTodos), uintptr(ex), uintptr(bodyY+54), uintptr(w1), 24, 1)
-		fnMoveWindow.Call(uintptr(g.btnFltMapas), uintptr(ex+w1+3), uintptr(bodyY+54), uintptr(w2), 24, 1)
-		fnMoveWindow.Call(uintptr(g.btnFltCurvas), uintptr(ex+w1+w2+6), uintptr(bodyY+54), uintptr(w3), 24, 1)
+		fnMoveWindow.Call(uintptr(g.btnFltTodos), uintptr(ex), uintptr(yCur), uintptr(w1), uintptr(fltH), 1)
+		fnMoveWindow.Call(uintptr(g.btnFltMapas), uintptr(ex+w1+3), uintptr(yCur), uintptr(w2), uintptr(fltH), 1)
+		fnMoveWindow.Call(uintptr(g.btnFltCurvas), uintptr(ex+w1+w2+6), uintptr(yCur), uintptr(w3), uintptr(fltH), 1)
+		yCur += fltH + 4
 		w4 := segAvail * 30 / 100
 		w5 := segAvail * 37 / 100
 		w6 := segAvail - w4 - w5
-		fnMoveWindow.Call(uintptr(g.btnFltVals), uintptr(ex), uintptr(bodyY+82), uintptr(w4), 24, 1)
-		fnMoveWindow.Call(uintptr(g.btnFltModif), uintptr(ex+w4+3), uintptr(bodyY+82), uintptr(w5), 24, 1)
-		fnMoveWindow.Call(uintptr(g.btnFltMarc), uintptr(ex+w4+w5+6), uintptr(bodyY+82), uintptr(w6), 24, 1)
-		clrW := 76
-		if ew < 250 {
-			clrW = 64
+		fnMoveWindow.Call(uintptr(g.btnFltVals), uintptr(ex), uintptr(yCur), uintptr(w4), uintptr(fltH), 1)
+		fnMoveWindow.Call(uintptr(g.btnFltModif), uintptr(ex+w4+3), uintptr(yCur), uintptr(w5), uintptr(fltH), 1)
+		fnMoveWindow.Call(uintptr(g.btnFltMarc), uintptr(ex+w4+w5+6), uintptr(yCur), uintptr(w6), uintptr(fltH), 1)
+		yCur += fltH + 4
+		clrW := uiPx(76)
+		if ew < uiPx(250) {
+			clrW = uiPx(64)
 		}
-		fnMoveWindow.Call(uintptr(g.edtFiltro), uintptr(ex), uintptr(bodyY+110), uintptr(ew-clrW-4), 26, 1)
-		fnMoveWindow.Call(uintptr(g.btnFiltroOff), uintptr(ex+ew-clrW), uintptr(bodyY+110), uintptr(clrW), 26, 1)
-		fnMoveWindow.Call(uintptr(g.lvCaracts), uintptr(ex), uintptr(bodyY+140), uintptr(ew), uintptr(bodyH-140), 1)
+		fnMoveWindow.Call(uintptr(g.edtFiltro), uintptr(ex), uintptr(yCur), uintptr(ew-clrW-4), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(g.btnFiltroOff), uintptr(ex+ew-clrW), uintptr(yCur), uintptr(clrW), uintptr(edtH), 1)
+		yCur += edtH + 4
+		listH := bodyH - (yCur - bodyY)
+		if listH < 40 {
+			listH = 40
+		}
+		fnMoveWindow.Call(uintptr(g.lvCaracts), uintptr(ex), uintptr(yCur), uintptr(ew), uintptr(listH), 1)
 		fnMoveWindow.Call(uintptr(g.splitter), uintptr(dk.splitX), uintptr(dk.splitY), uintptr(dk.splitW), uintptr(dk.splitH), 1)
 	}
 
@@ -1448,41 +1483,68 @@ func (g *guiAppState) layout() {
 		if tw < 24 {
 			tw = 24
 		}
-		fnMoveWindow.Call(uintptr(g.tabBtns[i]), uintptr(tx), uintptr(bodyY), uintptr(tw), 32, 1)
+		fnMoveWindow.Call(uintptr(g.tabBtns[i]), uintptr(tx), uintptr(bodyY), uintptr(tw), uintptr(uiPx(32)), 1)
 	}
-	// Fila 2 (bodyY+36): Barra inline de contexto de proyecto (Versión | + Ver | Comparar | Ir a)
-	g.posicionarBarraContextoInline(rightX, bodyY+36, rightW)
+	// Fila 2: Barra inline de contexto de proyecto (Versión | + Ver | Comparar | Ir a)
+	ctxBarY := bodyY + uiPx(36)
+	g.posicionarBarraContextoInline(rightX, ctxBarY, rightW)
 
-	// Fila 3 (bodyY+66): Barra de edición rápida de celda
-	editRowY := bodyY + 66
-	if diffW > 0 && rightW < 640 {
-		// Compactar la fila de edición cuando el panel derecho está abierto sin recortar 'Valor celda:'
-		fnMoveWindow.Call(uintptr(g.lblValor), uintptr(rightX), uintptr(editRowY+5), 104, 20, 1)
-		fnMoveWindow.Call(uintptr(g.edtValor), uintptr(rightX+108), uintptr(editRowY+1), 82, 26, 1)
-		fnMoveWindow.Call(uintptr(g.btnAplicar), uintptr(rightX+194), uintptr(editRowY), 68, 28, 1)
-		fnMoveWindow.Call(uintptr(g.btnMasPct), uintptr(rightX+266), uintptr(editRowY), 44, 28, 1)
-		fnMoveWindow.Call(uintptr(g.btnMenosPct), uintptr(rightX+314), uintptr(editRowY), 44, 28, 1)
-		fnMoveWindow.Call(uintptr(g.btnRestaurar), uintptr(rightX+362), uintptr(editRowY), 50, 28, 1)
-		selInfoW := rightW - 418
-		if selInfoW < 20 {
-			selInfoW = 20
-		}
-		fnMoveWindow.Call(uintptr(g.lblSelInfo), uintptr(rightX+418), uintptr(editRowY+5), uintptr(selInfoW), 20, 1)
-	} else {
-		fnMoveWindow.Call(uintptr(g.lblValor), uintptr(rightX), uintptr(editRowY+5), 110, 20, 1)
-		fnMoveWindow.Call(uintptr(g.edtValor), uintptr(rightX+114), uintptr(editRowY+1), 124, 26, 1)
-		fnMoveWindow.Call(uintptr(g.btnAplicar), uintptr(rightX+244), uintptr(editRowY), 80, 28, 1)
-		fnMoveWindow.Call(uintptr(g.btnMasPct), uintptr(rightX+328), uintptr(editRowY), 48, 28, 1)
-		fnMoveWindow.Call(uintptr(g.btnMenosPct), uintptr(rightX+380), uintptr(editRowY), 48, 28, 1)
-		fnMoveWindow.Call(uintptr(g.btnRestaurar), uintptr(rightX+432), uintptr(editRowY), 60, 28, 1)
-		selInfoW := rightW - 504
-		if selInfoW < 20 {
-			selInfoW = 20
-		}
-		fnMoveWindow.Call(uintptr(g.lblSelInfo), uintptr(rightX+504), uintptr(editRowY+5), uintptr(selInfoW), 20, 1)
+	// Fila 3: Barra de edición rápida de celda
+	editRowY := ctxBarY + uiPx(30)
+	editH := uiPx(28)
+	editEdtH := uiPx(26)
+	editLblH := uiPx(20)
+	editLblOff := (editH - editLblH) / 2
+	maxEditX := rightX + rightW
+	compactEdit := diffW > 0 && rightW < uiPx(640)
+	lw, ew, aw, pw, rw := uiPx(110), uiPx(124), uiPx(80), uiPx(48), uiPx(60)
+	gapE := 6
+	if compactEdit {
+		lw, ew, aw, pw, rw = uiPx(96), uiPx(76), uiPx(68), uiPx(44), uiPx(48)
+		gapE = 4
 	}
-	fnMoveWindow.Call(uintptr(g.edtDetalle), uintptr(rightX), uintptr(bodyY+98), uintptr(rightW), uintptr(mainH-98), 1)
-	fnMoveWindow.Call(uintptr(g.canvas), uintptr(rightX), uintptr(bodyY+98), uintptr(rightW), uintptr(mainH-98), 1)
+	placeEdit := func(h syscall.Handle, x, y, cw, ch int) bool {
+		if x+cw <= maxEditX {
+			fnShowWindow.Call(uintptr(h), gSWShow)
+			fnMoveWindow.Call(uintptr(h), uintptr(x), uintptr(y), uintptr(cw), uintptr(ch), 1)
+			return true
+		}
+		fnShowWindow.Call(uintptr(h), gSWHide)
+		return false
+	}
+	cx := rightX
+	if placeEdit(g.lblValor, cx, editRowY+editLblOff, lw, editLblH) {
+		cx += lw + 4
+	}
+	if placeEdit(g.edtValor, cx, editRowY+1, ew, editEdtH) {
+		cx += ew + gapE
+	}
+	if placeEdit(g.btnAplicar, cx, editRowY, aw, editH) {
+		cx += aw + 4
+	}
+	if placeEdit(g.btnMasPct, cx, editRowY, pw, editH) {
+		cx += pw + 4
+	}
+	if placeEdit(g.btnMenosPct, cx, editRowY, pw, editH) {
+		cx += pw + 4
+	}
+	if placeEdit(g.btnRestaurar, cx, editRowY, rw, editH) {
+		cx += rw + gapE
+	}
+	selInfoW := maxEditX - cx
+	if selInfoW >= uiPx(40) {
+		fnShowWindow.Call(uintptr(g.lblSelInfo), gSWShow)
+		fnMoveWindow.Call(uintptr(g.lblSelInfo), uintptr(cx), uintptr(editRowY+editLblOff), uintptr(selInfoW), uintptr(editLblH), 1)
+	} else {
+		fnShowWindow.Call(uintptr(g.lblSelInfo), gSWHide)
+	}
+	canvasY := editRowY + editH + 4
+	canvasH := mainH - (canvasY - bodyY)
+	if canvasH < 40 {
+		canvasH = 40
+	}
+	fnMoveWindow.Call(uintptr(g.edtDetalle), uintptr(rightX), uintptr(canvasY), uintptr(rightW), uintptr(canvasH), 1)
+	fnMoveWindow.Call(uintptr(g.canvas), uintptr(rightX), uintptr(canvasY), uintptr(rightW), uintptr(canvasH), 1)
 	if dk.diffW > 0 && dk.diffH > 0 {
 		g.layoutPanelDiferencias(dk.diffX, dk.diffY, dk.diffW, dk.diffH)
 	} else {
@@ -1592,7 +1654,7 @@ func (g *guiAppState) modoVistaTexto() string {
 }
 
 func (g *guiAppState) actualizarTituloYEstado(msg string) {
-	partes := []string{"Binols 7.2.2"}
+	partes := []string{"Binols 7.2.3"}
 	if g.a2lPath != "" {
 		partes = append(partes, filepath.Base(g.a2lPath))
 	}
@@ -1896,7 +1958,7 @@ func (g *guiAppState) cargarDesdeZIP(rutaZip string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(rutaZip)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.2 — ZIP", "ZIP", msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.3 — ZIP", "ZIP", msg)
 			if !ok {
 				g.actualizarTituloYEstado("ZIP")
 				return
@@ -1965,7 +2027,7 @@ func (g *guiAppState) cargarProyectoOLS(ruta string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(ruta)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.2 — "+extUpper, extUpper, msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.3 — "+extUpper, extUpper, msg)
 			if !ok {
 				g.actualizarTituloYEstado(extUpper)
 				return
@@ -2147,8 +2209,8 @@ func (g *guiAppState) cargarBinario(ruta string) {
 		ecuTag = " | ECU: " + g.perfilECU.Resumen()
 	}
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_bin_loaded", "Binary: %s (%d B, %s)%s"), filepath.Base(ruta), img.TotalBytes(), nombreFormatoI18n(f), ecuTag))
-	// Reconocimiento automático en segundo plano (sin A2L/XDF): detecta y clasifica mapas con el Motor Neuronal
-	if g.ecu == nil && g.hwnd != 0 {
+	// Reconocimiento automático opcional (controlado por ECU -> Auto-detectar mapas al abrir .bin)
+	if g.ecu == nil && g.hwnd != 0 && activeUIConfig.AutoDetectMapsOnOpen {
 		g.iniciarDeteccionMapasPotenciales(true)
 	}
 }
@@ -2182,7 +2244,7 @@ func (g *guiAppState) origByteAt(rel int) (byte, bool) {
 
 func (g *guiAppState) mostrarResumenProyecto() {
 	var sb strings.Builder
-	sb.WriteString("=== PROYECTO BINOLS 7.2.2 ===\n")
+	sb.WriteString("=== PROYECTO BINOLS 7.2.3 ===\n")
 	if g.ecu == nil {
 		sb.WriteString("Ningún archivo A2L cargado.\nPulsa 'Abrir A2L' y 'Abrir Bin' en la barra superior para trabajar con tu ECU.\n")
 	} else {
@@ -3760,9 +3822,10 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&rc)))
 				dc := syscall.Handle(hdc)
 				// Pintar barra superior y toda la superficie de fondo oscura para cero fantasmas al redimensionar
-				fillSolidRect(dc, 0, 0, rc.Right, menuBarH, 0x15, 0x18, 0x20)
-				drawLine(dc, 0, menuBarH-1, rc.Right, menuBarH-1, 1, 0x26, 0x2C, 0x38)
-				fillSolidRect(dc, 0, menuBarH, rc.Right, rc.Bottom, 0x11, 0x13, 0x18)
+				mh := int32(uiMenuBarH())
+				fillSolidRect(dc, 0, 0, rc.Right, mh, 0x15, 0x18, 0x20)
+				drawLine(dc, 0, mh-1, rc.Right, mh-1, 1, 0x26, 0x2C, 0x38)
+				fillSolidRect(dc, 0, mh, rc.Right, rc.Bottom, 0x11, 0x13, 0x18)
 				fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
 				return 0
 			}
@@ -3814,11 +3877,21 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 	case gWMMove:
 		reposicionarWidgetLicencia(hwnd)
 		return 0
+	case gWMDpiChanged:
+		if guiApp != nil {
+			guiApp.handleDpiChanged(wParam, lParam)
+		}
+		return 0
 	case gWMSize:
 		if guiApp != nil {
 			guiApp.layout()
 		}
 		reposicionarWidgetLicencia(hwnd)
+		return 0
+	case gWMAppUpdateAvail:
+		if guiApp != nil {
+			guiApp.mostrarResultadoActualizacionPendiente()
+		}
 		return 0
 	case gWMTimer:
 		fnDestroyWindow.Call(uintptr(hwnd))
@@ -4099,6 +4172,45 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			} else {
 				guiApp.actualizarTituloYEstado(tr("dock_st_loaded", "Workspace dock layout restored"))
 			}
+			return 0
+		case idMenuTextScaleUp:
+			guiApp.ajustarEscalaTextoPaso(1)
+			return 0
+		case idMenuTextScaleDown:
+			guiApp.ajustarEscalaTextoPaso(-1)
+			return 0
+		case idMenuTextScaleAuto:
+			guiApp.aplicarEscalaTextoEnVivo(0)
+			return 0
+		case idMenuTextScale100:
+			guiApp.aplicarEscalaTextoEnVivo(100)
+			return 0
+		case idMenuTextScale125:
+			guiApp.aplicarEscalaTextoEnVivo(125)
+			return 0
+		case idMenuTextScale150:
+			guiApp.aplicarEscalaTextoEnVivo(150)
+			return 0
+		case idMenuTextScale175:
+			guiApp.aplicarEscalaTextoEnVivo(175)
+			return 0
+		case idMenuTextScale200:
+			guiApp.aplicarEscalaTextoEnVivo(200)
+			return 0
+		case idMenuCheckUpdates:
+			guiApp.iniciarBusquedaActualizacionesManual()
+			return 0
+		case idMenuImportBinAsVersion:
+			guiApp.importarArchivoComoVersionComparar()
+			return 0
+		case idMenuToggleAutoDetect:
+			guiApp.toggleAutoDetectMapasAlAbrir()
+			return 0
+		case idMenuFullManual:
+			guiApp.abrirVisorManualCompleto()
+			return 0
+		case idMenuExportKP:
+			guiApp.exportarMapaPackKP()
 			return 0
 		case idMenuDockReset:
 			guiApp.restablecerLayoutDockPorDefecto()
@@ -4514,8 +4626,8 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuAcercaDe:
 			mostrarDialogoOscuro(
 				hwnd,
-				tr("about_title", "Acerca de Binols 7.2.2"),
-				"Binols 7.2.2 — Native ECU Map Editor",
+				tr("about_title", "Acerca de Binols 7.2.3"),
+				"Binols 7.2.3 — Native ECU Map Editor",
 				tr("about_body", "Editor nativo de mapas ECU para Windows x64 (Win32 oscuro, 36 idiomas, licencia PolyForm-NC 1.0 — pucho)."),
 				false,
 				false,
@@ -4530,7 +4642,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			}
 			res := mostrarDialogoOscuro(
 				hwnd,
-				tr("unsaved_title", "Binols 7.2.2 — Cambios sin guardar"),
+				tr("unsaved_title", "Binols 7.2.3 — Cambios sin guardar"),
 				tr("unsaved_heading", "Hay cambios sin guardar"),
 				fmt.Sprintf(tr("unsaved_body", "El archivo '%s' tiene modificaciones pendientes.\n¿Deseas guardar los cambios antes de salir?"), bn),
 				true,
@@ -4554,7 +4666,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			if hasDirtyTab, dirtyName := guiApp.hayOtrasPestanasSucias(); hasDirtyTab && !guiApp.dirty {
 				res := mostrarDialogoOscuro(
 					hwnd,
-					tr("unsaved_title", "Binols 7.2.2 — Cambios sin guardar"),
+					tr("unsaved_title", "Binols 7.2.3 — Cambios sin guardar"),
 					tr("unsaved_heading", "Hay cambios sin guardar"),
 					fmt.Sprintf(tr("ws_exit_dirty_tabs", "La pestaña '%s' tiene cambios sin guardar.\n¿Salir igualmente descartando cambios?"), dirtyName),
 					true,
@@ -4621,6 +4733,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	loadActiveLang()
 	loadActiveTheme()
 	activarDPIAwareness()
+	actualizarMonitorDPI(0)
 	activarModoOscuroWin32Proceso()
 	ocultarConsolaSiPropia(autoCloseMs)
 
@@ -4644,9 +4757,22 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	fUI := uintptr(crearFuenteUI(14, 500))
 	fMono := uintptr(crearFuenteMono(13, 400))
 	defer func() {
-		for _, h := range []uintptr{bBg, bPanel, bBtn, bBtnDown, bAccent, bBorder, bBlack, bEd, fUI, fMono} {
+		for _, h := range []uintptr{bBg, bPanel, bBtn, bBtnDown, bAccent, bBorder, bBlack, bEd} {
 			if h != 0 {
 				fnDeleteObject.Call(h)
+			}
+		}
+		if guiApp != nil {
+			for _, fh := range []syscall.Handle{guiApp.fontUI, guiApp.fontMono, guiApp.fontListUI, guiApp.fontListMono} {
+				if fh != 0 {
+					fnDeleteObject.Call(uintptr(fh))
+				}
+			}
+		} else {
+			for _, fh := range []uintptr{fUI, fMono} {
+				if fh != 0 {
+					fnDeleteObject.Call(fh)
+				}
 			}
 		}
 	}()
@@ -4741,7 +4867,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 		selCharIdx:   -1,
 		rot3DYaw:     0.65,
 		rot3DPitch:   0.58,
-		leftPanelW:   defaultLeftW,
+		leftPanelW:   uiPx(defaultLeftW),
 		zoom2D:          1.0,
 		zoom3D:          1.0,
 		autoFixCSOnSave: true,
@@ -4753,17 +4879,17 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 
 	scrW, _, _ := fnGetSystemMetrics.Call(gSMCXScreen)
 	scrH, _, _ := fnGetSystemMetrics.Call(gSMCYScreen)
-	initW, initH := int32(1640), int32(840)
-	if int32(scrW) > 640 && initW > int32(scrW)-60 {
-		initW = int32(scrW) - 60
+	initW, initH := uiPx32(1640), uiPx32(860)
+	if int32(scrW) > 640 && initW > int32(scrW)-40 {
+		initW = int32(scrW) - 40
 	}
-	if int32(scrH) > 480 && initH > int32(scrH)-80 {
-		initH = int32(scrH) - 80
+	if int32(scrH) > 480 && initH > int32(scrH)-60 {
+		initH = int32(scrH) - 60
 	}
 	hwnd, _, errCreate := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2"))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.3"))),
 		gWSOverlappedWindow|gWSClipChildren,
 		40, 36, uintptr(initW), uintptr(initH),
 		0, 0, hInst, 0,
@@ -4799,6 +4925,34 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	fnUpdateWindow.Call(hwnd)
 	guiApp.mostrarWidgetLicenciaInicio()
 	guiApp.verificarRecuperacionAutosaveInicio()
+	if os.Getenv("BINOLS_PREVIEW_UPDATE_DLG") == "1" {
+		guiApp.abrirDialogoActualizacionDisponible(binols.AppUpdateInfo{
+			CurrentVersion:    binols.AppVersion,
+			LatestVersion:     "7.2.3",
+			TagName:           "v7.2.3",
+			ReleaseName:       "Binols 7.2.3",
+			PublishedAt:       "2026-12-28",
+			InstallerName:     "Binols-7.2.3-Windows-Setup.exe",
+			InstallerSize:     16859136,
+			HTMLURL:           binols.DefaultAppReleasesPageURL,
+			UpdateAvailable:   true,
+			NeuralUpdated:     true,
+			NeuralPackVersion: 4,
+			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.2.3\n" +
+				"- **HiDPI & Adjustable Text Size (90%–200%)**: Automatic Per-Monitor V2 DPI scaling plus live text/UI scale presets for compact 13.3\" laptops (Dell XPS, ThinkPad, Surface) without restarting.\n" +
+				"- **Daily Auto-Updater**: Automatic 24h update checks for Binols releases alongside the automatic Neural Engine v3 OTA compatibility pack.\n" +
+				"- **SHA-256 Verified Downloads**: Official installer downloads are verified against SHA256SUMS.txt before launch.\n\n" +
+				"### Improvements & Fixes\n" +
+				"- Fixed cross-platform LF line endings for Linux and macOS 1-step installer scripts via .gitattributes.\n" +
+				"- Live font reflow across top menu bar, popup menus, toolbars, Map Explorer, 2D Table, Hexdump, Dashboard, and Appearance dialog.\n" +
+				"- Added Text Size controls to Appearance Settings, View menu, and Command Palette (Ctrl+K).\n" +
+				"- Improved WM_DPICHANGED handling when moving Binols across monitors with different DPI scaling.\n" +
+				"- Added manual Check for Updates command in the Help (?) menu and Command Palette.\n" +
+				"- Scrollable release notes viewer with dark Win32 scrollbar for long changelogs.\n" +
+				"- Full 36-language localization coverage with zero missing keys.\n" +
+				"- Zero external dependencies (Pure Go, CGO_ENABLED=0)."),
+		})
+	}
 
 	var m gMsg
 	for {
@@ -4893,10 +5047,20 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 				(activeDatalogDlg != nil && activeDatalogDlg.hwnd != 0) ||
 				(activeConsensusDlg != nil && activeConsensusDlg.hwnd != 0) ||
 				(activeAIToolsDlg != nil && activeAIToolsDlg.hwnd != 0) ||
-				(activeLuaSandboxDlg != nil && activeLuaSandboxDlg.hwnd != 0) {
+				(activeLuaSandboxDlg != nil && activeLuaSandboxDlg.hwnd != 0) ||
+				(activeAppUpdateDlg != nil && activeAppUpdateDlg.hwnd != 0) ||
+				(activeManualDlg != nil && activeManualDlg.hwnd != 0) {
 				if m.wParam == 0x1B {
 					if activeDarkMenu != nil && activeDarkMenu.hwnd != 0 {
 						cerrarPopupOscuro()
+						continue
+					}
+					if activeManualDlg != nil && activeManualDlg.hwnd != 0 {
+						fnDestroyWindow.Call(uintptr(activeManualDlg.hwnd))
+						continue
+					}
+					if activeAppUpdateDlg != nil && activeAppUpdateDlg.hwnd != 0 {
+						fnDestroyWindow.Call(uintptr(activeAppUpdateDlg.hwnd))
 						continue
 					}
 					if activeLuaSandboxDlg != nil && activeLuaSandboxDlg.hwnd != 0 {
@@ -5085,7 +5249,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 					handled = true
 				case 'F':
 					altDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(0x12); return r }()) < 0
-					if altDown {
+					if altDown || (guiApp.tabActiva == 3 && guiApp.img != nil) {
 						guiApp.abrirDialogoBusquedaValores()
 					} else {
 						fnSetFocus.Call(uintptr(guiApp.edtFiltro))

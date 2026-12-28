@@ -59,17 +59,33 @@ func (d *Diff) HayCambiosEstructurales() bool {
 }
 
 // CompararValores compara dos imagenes usando las definiciones de ecu.
+// Resuelve direcciones virtuales FLASH/A2L (vía ResolverDireccion) e inspecciona
+// tanto escalares como cualquier celda modificada dentro de curvas 1D o mapas 2D.
 func CompararValores(ecu *Ecu, imgA, imgB *MemoryImage) *Diff {
 	d := &Diff{}
+	if ecu == nil {
+		return d
+	}
 	for i := range ecu.Caracteristicas {
 		c := &ecu.Caracteristicas[i]
 		if c.Address == nil {
 			continue
 		}
-		dir := *c.Address
+		rawDir := *c.Address
+		dirA := rawDir
+		if rA, ok := ecu.ResolverDireccion(imgA, rawDir); ok {
+			dirA = rA
+		}
+		dirB := rawDir
+		if rB, ok := ecu.ResolverDireccion(imgB, rawDir); ok {
+			dirB = rB
+		}
 		n := c.Format.Tamano()
-		antes, errA := LeerValor(imgA, dir, c.Format, c.ByteOrder, n)
-		despues, errB := LeerValor(imgB, dir, c.Format, c.ByteOrder, n)
+		if n <= 0 {
+			n = 1
+		}
+		antes, errA := LeerValor(imgA, dirA, c.Format, c.ByteOrder, n)
+		despues, errB := LeerValor(imgB, dirB, c.Format, c.ByteOrder, n)
 		if errA == nil && errB == nil {
 			if !antes.Equal(despues) {
 				d.Cambios = append(d.Cambios, Cambio{
@@ -78,6 +94,44 @@ func CompararValores(ecu *Ecu, imgA, imgB *MemoryImage) *Diff {
 					AntesVal:   antes,
 					DespuesVal: despues,
 				})
+				continue
+			}
+			// Para curvas 1D y mapas 2D, comprobar también celdas internas si la celda (0,0) no cambió
+			rows, cols := 1, 1
+			if len(c.Dims) == 1 && c.Dims[0] > 1 {
+				cols = c.Dims[0]
+			} else if len(c.Dims) >= 2 {
+				if c.Dims[0] > 0 {
+					rows = c.Dims[0]
+				}
+				if c.Dims[1] > 0 {
+					cols = c.Dims[1]
+				}
+			}
+			total := rows * cols
+			if total > 1 && total <= 65536 {
+				foundDiff := false
+				for r := 0; r < rows && !foundDiff; r++ {
+					for col := 0; col < cols; col++ {
+						if r == 0 && col == 0 {
+							continue
+						}
+						offA := CellByteOffset(dirA, r, col, rows, cols, n, c.SkipBytes, c.RowSkipBytes, false, false)
+						offB := CellByteOffset(dirB, r, col, rows, cols, n, c.SkipBytes, c.RowSkipBytes, false, false)
+						vA, eA := LeerValor(imgA, offA, c.Format, c.ByteOrder, n)
+						vB, eB := LeerValor(imgB, offB, c.Format, c.ByteOrder, n)
+						if eA == nil && eB == nil && !vA.Equal(vB) {
+							d.Cambios = append(d.Cambios, Cambio{
+								Kind:       CambioValor,
+								Nombre:     c.Nombre,
+								AntesVal:   vA,
+								DespuesVal: vB,
+							})
+							foundDiff = true
+							break
+						}
+					}
+				}
 			}
 		} else if (errA == nil) != (errB == nil) {
 			d.Cambios = append(d.Cambios, Cambio{

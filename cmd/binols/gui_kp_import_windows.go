@@ -74,8 +74,9 @@ type kpImportDialogState struct {
 
 var activeKPImportDlg *kpImportDialogState
 
-// estimarAutoOffsetKP busca el desplazamiento óptimo (múltiplos de 16 B hasta ±32 KiB)
-// que coloca el máximo número de mapas candidatos dentro del rango ROM activo y en zonas no-FF/00.
+// estimarAutoOffsetKP busca el desplazamiento óptimo probando bases de flash típicas
+// (0x800000, 0x80000, 0x100000, 0x40000, 0x80000000), barrido grueso (±64 KiB paso 256 B)
+// y refinamiento fino (±256 B paso 2 B) premiando zonas de datos reales con variación suave.
 func estimarAutoOffsetKP(items []kpImportCandidate, rom []byte, romBase uint64) int64 {
 	if len(items) == 0 || len(rom) == 0 {
 		return 0
@@ -93,7 +94,7 @@ func estimarAutoOffsetKP(items []kpImportCandidate, rom []byte, romBase uint64) 
 			}
 			sc += 10
 			rel := int(uint64(a) - romBase)
-			// Premiar regiones con entropía/variación de datos reales (no bloque 0x00/0xFF vacío)
+			// Premiar regiones con datos reales (no bloque vacío 0x00/0xFF) y continuidad local
 			if rel+4 <= len(rom) {
 				b0 := rom[rel]
 				if b0 != 0x00 && b0 != 0xFF && (rom[rel+1] != b0 || rom[rel+2] != b0) {
@@ -106,11 +107,20 @@ func estimarAutoOffsetKP(items []kpImportCandidate, rom []byte, romBase uint64) 
 
 	bestOff := int64(0)
 	bestSc := scoreAt(0)
-	// Probar offset directo para llevar el mapa mínimo al inicio si todos desbordan
+
+	// 1. Probar bases de flash habituales de ECU (ME7/EDC15/EDC16/MED9/TriCore)
 	var minA uint64 = ^uint64(0)
 	for _, it := range items {
 		if it.HasAddr && it.BaseAddr < minA {
 			minA = it.BaseAddr
+		}
+	}
+	for _, flashBase := range []int64{0x40000, 0x80000, 0x100000, 0x200000, 0x400000, 0x800000, 0x80000000} {
+		for _, cand := range []int64{-flashBase, flashBase} {
+			if s := scoreAt(cand); s > bestSc {
+				bestSc = s
+				bestOff = cand
+			}
 		}
 	}
 	if minA != ^uint64(0) && minA > romBase+romSize {
@@ -121,10 +131,20 @@ func estimarAutoOffsetKP(items []kpImportCandidate, rom []byte, romBase uint64) 
 			bestOff = aligned
 		}
 	}
-	for off := int64(-32768); off <= 32768; off += 256 {
-		if s := scoreAt(off); s > bestSc {
+	// 2. Barrido grueso alrededor del mejor candidato (±64 KiB, paso 256 B)
+	center := bestOff
+	for d := int64(-65536); d <= 65536; d += 256 {
+		if s := scoreAt(center + d); s > bestSc {
 			bestSc = s
-			bestOff = off
+			bestOff = center + d
+		}
+	}
+	// 3. Refinamiento fino (±256 B, paso 2 B)
+	center = bestOff
+	for d := int64(-256); d <= 256; d += 2 {
+		if s := scoreAt(center + d); s > bestSc {
+			bestSc = s
+			bestOff = center + d
 		}
 	}
 	return bestOff

@@ -135,7 +135,19 @@ func (g *guiAppState) construirCatalogoPaletaComandos() []cmdPaletteItem {
 	addCmd(idMenuAIAssistant, tr("ai_menu_agent", "Asistente IA (Analizar / Proponer)..."), "Multi-turn AI", "Ctrl+Shift+A")
 	addCmd(idMenuAIConfig, tr("ai_menu_cfg", "Configuración IA (Local / BYOK)..."), "DPAPI keys", "")
 	addCmd(idMenuNeuralPacks, tr("ai_menu_neural", "Motor Neuronal & Packs (.bpack)..."), "INT8 + LoRA", "")
-	addCmd(idTopMenuTheme, tr("m_themes", "Temas / Apariencia..."), "18+ Dark themes", "")
+	addCmd(idMenuFullManual, tr("m_full_manual", "Manual completo de uso (Formatos, Diffs, Offsets, Hexdump)..."), "Offline Manual (?)", "")
+	addCmd(idMenuImportBinAsVersion, tr("m_imp_bin_ver", "Importar archivo como nueva versión para comparar..."), "Version Diff", "")
+	addCmd(idMenuExportKP, tr("m_export_kp", "Exportar Map Pack WinOLS (.kp)..."), "WinOLS v292 .kp", "")
+	addCmd(idMenuToggleAutoDetect, tr("m_auto_detect_maps", "Auto-detectar mapas al abrir .bin"), "Optional Auto-Detect", "")
+	addCmd(idMenuCheckUpdates, tr("m_check_updates", "Buscar actualizaciones (Binols + Motor Neuronal)..."), "Daily OTA + GitHub Releases", "")
+	addCmd(idMenuTextScaleUp, tr("m_text_scale_up", "Tamaño de texto: Aumentar (+)"), "HiDPI / 13.3\" UI Scale", "")
+	addCmd(idMenuTextScaleDown, tr("m_text_scale_down", "Tamaño de texto: Reducir (-)"), "HiDPI / 13.3\" UI Scale", "")
+	addCmd(idMenuTextScaleAuto, tr("m_text_scale_auto", "Tamaño de texto: Auto (DPI)"), "Per-Monitor V2 Auto DPI", "")
+	addCmd(idMenuTextScale125, tr("ui_text_size_lbl", "Tamaño de texto")+" 125%", "UI Scale 125%", "")
+	addCmd(idMenuTextScale150, tr("ui_text_size_lbl", "Tamaño de texto")+" 150%", "UI Scale 150%", "")
+	addCmd(idMenuTextScale175, tr("ui_text_size_lbl", "Tamaño de texto")+" 175%", "UI Scale 175%", "")
+	addCmd(idMenuTextScale200, tr("ui_text_size_lbl", "Tamaño de texto")+" 200%", "UI Scale 200%", "")
+	addCmd(idTopMenuTheme, tr("m_themes", "Temas / Apariencia..."), "18+ Dark themes + Text Size", "")
 
 	// 2. Mapas definidos en el ECU actual
 	if g != nil && g.ecu != nil {

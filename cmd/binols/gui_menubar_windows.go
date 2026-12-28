@@ -109,31 +109,36 @@ func (g *guiAppState) crearBarraMenuOscura() {
 }
 
 func (g *guiAppState) posicionarBarraMenuOscura(w int) {
-	x := 6
+	mh := uiMenuBarH()
+	x := uiPx(6)
 	hdc, _, _ := fnMenuGetDC.Call(uintptr(g.hwnd))
 	var oldF uintptr
 	if hdc != 0 && g.fontUI != 0 {
 		oldF, _, _ = fnSelectObject.Call(hdc, uintptr(g.fontUI))
 	}
+	padBtn := uiPx(36)
+	minBtn := uiPx(42)
+	gapBtn := uiPx(4)
+	gearW := uiPx(34)
 	for i := 0; i < 8; i++ {
-		bw := 76
+		bw := uiPx(76)
 		if hdc != 0 && g.menuBtns[i] != 0 {
 			txt := getCtrlText(g.menuBtns[i])
 			u16 := syscall.StringToUTF16(txt)
 			if len(u16) > 1 {
 				var sz gSize
 				fnGetTextExtentPoint32.Call(hdc, uintptr(unsafe.Pointer(&u16[0])), uintptr(len(u16)-1), uintptr(unsafe.Pointer(&sz)))
-				bw = int(sz.CX) + 38
+				bw = int(sz.CX) + padBtn
 			}
 		}
-		if bw < 42 {
-			bw = 42
+		if bw < minBtn {
+			bw = minBtn
 		}
-		fnMoveWindow.Call(uintptr(g.menuBtns[i]), uintptr(x), 2, uintptr(bw), menuBarH-4, 1)
-		x += bw + 4
+		fnMoveWindow.Call(uintptr(g.menuBtns[i]), uintptr(x), 2, uintptr(bw), uintptr(mh-4), 1)
+		x += bw + gapBtn
 	}
-	if g.btnThemeCfg != 0 && w > 60 {
-		fnMoveWindow.Call(uintptr(g.btnThemeCfg), uintptr(w-40), 2, 34, menuBarH-4, 1)
+	if g.btnThemeCfg != 0 && w > gearW+uiPx(24) {
+		fnMoveWindow.Call(uintptr(g.btnThemeCfg), uintptr(w-gearW-uiPx(6)), 2, uintptr(gearW), uintptr(mh-4), 1)
 	}
 	if hdc != 0 {
 		if oldF != 0 {
@@ -268,6 +273,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		add(idMenuOpenProj, tr("m_open_proj", "Abrir proyecto (.bproj)..."))
 		add(idMenuSaveProj, tr("m_save_proj", "Guardar proyecto (.bproj)..."))
 		add(idMenuNewVer, tr("m_new_ver", "Nueva versión (snapshot actual)"))
+		add(idMenuImportBinAsVersion, tr("m_imp_bin_ver", "Importar archivo como nueva versión para comparar..."))
 		add(idMenuSwitchVer, tr("m_switch_ver", "Versiones del proyecto..."))
 		add(idMenuBranches, tr("m_branches", "Ramas rápidas por deltas...")+"\tCtrl+Alt+B")
 		add(idMenuHexCompare, tr("m_hex_compare", "Comparador Hex Universal & ROM Linking...")+"\tCtrl+Alt+H")
@@ -283,6 +289,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		add(idMenuGuardarBin, tr("save", "Guardar binario (.bak)")+"\tCtrl+S")
 		add(idMenuGuardarComo, tr("save_as", "Guardar binario como (.bin/.hex/.s19)...")+"\tCtrl+Shift+S")
 		add(idMenuExportOLS, tr("m_export_ols", "Exportar proyecto WinOLS (.ols)..."))
+		add(idMenuExportKP, tr("m_export_kp", "Exportar Map Pack WinOLS (.kp)..."))
 		add(idMenuExportCSV, tr("exp_csv", "Exportar CSV..."))
 		add(idMenuExportXLSX, tr("exp_xlsx", "Exportar Excel (.xlsx)..."))
 		add(idMenuExpXDF, tr("exp_xdf", "Exportar Map Pack (.xdf)..."))
@@ -353,6 +360,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		add(idMenuCopyProps, tr("m_copy_props", "Copiar propiedades selectivo...")+"\tCtrl+Alt+C")
 		add(idMenuMarkMap, tr("mark_map", "Marcar / Desmarcar mapa candidato")+"\tM")
 		add(idMenuDetectarMapas, tr("detect_maps", "Detectar mapas potenciales (Bosch/Estadístico)"))
+		addChk(idMenuToggleAutoDetect, tr("m_auto_detect_maps", "Auto-detectar mapas al abrir .bin"), activeUIConfig.AutoDetectMapsOnOpen)
 		sep()
 		add(idMenuPrevDiff, tr("prev_diff", "Previous Diff")+"\tF7")
 		add(idMenuNextDiff, tr("next_diff", "Next Diff")+"\tF8")
@@ -415,6 +423,10 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		addChk(idMenuViewPct, tr("view_pct_diff", "Difference % (Percent)"), g.viewDiffMode == 1)
 		addChk(idMenuViewDelta, tr("view_delta_diff", "Difference Δ (Delta)"), g.viewDiffMode == 2)
 		sep()
+		add(idMenuTextScaleUp, fmt.Sprintf("%s (%s)", tr("m_text_scale_up", "Tamaño de texto: Aumentar (+)"), formatTextScaleBadge()))
+		add(idMenuTextScaleDown, tr("m_text_scale_down", "Tamaño de texto: Reducir (-)"))
+		addChk(idMenuTextScaleAuto, fmt.Sprintf("%s (%d%%)", tr("m_text_scale_auto", "Tamaño de texto: Auto (DPI)"), autoScalePctFromDPI(activeMonitorDPI)), activeUIConfig.TextScalePct == 0)
+		sep()
 		add(idTopMenuTheme, "⚙ "+tr("m_themes", "Temas / Apariencia..."))
 		add(idMenuThemeEditor, tr("m_theme_editor", "Editor de Temas (.btheme / .rx14theme)..."))
 	case 4: // Varios
@@ -461,7 +473,11 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 			addChk(uintptr(idLangBase+i), fmt.Sprintf("%s  [%s]", l.Name, strings.ToUpper(l.Code)), l.Code == activeLang)
 		}
 	case 7: // ?
+		add(idMenuFullManual, tr("m_full_manual", "Manual completo de uso (Formatos, Diffs, Offsets, Hexdump)..."))
 		add(idMenuAyuda, tr("quick_guide", "Guía rápida"))
+		sep()
+		add(idMenuCheckUpdates, tr("m_check_updates", "Buscar actualizaciones (Binols + Motor Neuronal)..."))
+		sep()
 		add(idMenuAcercaDe, tr("about_app", "Acerca de Binols 7.2.2 (PolyForm-NC — pucho)"))
 	}
 
@@ -552,7 +568,11 @@ func (g *guiAppState) mostrarPopupOscuroCoreTarget(targetHwnd, anchor syscall.Ha
 		hoverIdx:   -1,
 	}
 
-	maxLbl := int32(140)
+	popPadX := uiDarkPopPadX()
+	popPadY := uiDarkPopPadY()
+	popItemH := uiDarkPopItemH()
+	popCheckW := uiDarkPopCheckW()
+	maxLbl := uiPx32(140)
 	maxSc := int32(0)
 	for _, it := range items {
 		if it.isSep {
@@ -567,12 +587,12 @@ func (g *guiAppState) mostrarPopupOscuroCoreTarget(targetHwnd, anchor syscall.Ha
 			}
 		}
 	}
-	colW := darkPopPadX + darkPopCheckW + maxLbl + darkPopPadX + 24
+	colW := popPadX + popCheckW + maxLbl + popPadX + uiPx32(24)
 	if maxSc > 0 {
-		colW += 24 + maxSc
+		colW += uiPx32(24) + maxSc
 	}
-	if colW < 190 {
-		colW = 190
+	if colW < uiPx32(190) {
+		colW = uiPx32(190)
 	}
 	st.colW = colW
 
@@ -584,14 +604,14 @@ func (g *guiAppState) mostrarPopupOscuroCoreTarget(targetHwnd, anchor syscall.Ha
 		st.cols = 2
 		maxPerCol = (len(items) + st.cols - 1) / st.cols
 	}
-	maxY := int32(darkPopPadY)
+	maxY := popPadY
 	for c := 0; c < st.cols; c++ {
 		start := c * maxPerCol
 		end := start + maxPerCol
 		if end > len(items) {
 			end = len(items)
 		}
-		y := int32(darkPopPadY)
+		y := popPadY
 		left := int32(c) * colW
 		for i := start; i < end; i++ {
 			st.itemLefts[i] = left
@@ -600,15 +620,15 @@ func (g *guiAppState) mostrarPopupOscuroCoreTarget(targetHwnd, anchor syscall.Ha
 				st.itemHs[i] = darkPopSepH
 				y += darkPopSepH
 			} else {
-				st.itemHs[i] = darkPopItemH
-				y += darkPopItemH
+				st.itemHs[i] = popItemH
+				y += popItemH
 			}
 		}
 		if y > maxY {
 			maxY = y
 		}
 	}
-	st.contentH = maxY + darkPopPadY
+	st.contentH = maxY + popPadY
 	st.height = st.contentH
 	st.width = int32(st.cols) * colW
 
@@ -765,17 +785,19 @@ func (st *darkPopupState) pintar(hwnd syscall.Handle) {
 			fillSolidRect(dc, left+4, top+1, right-4, top+ih-1, hvBg.r, hvBg.g, hvBg.b)
 			frameSolidRect(dc, left+4, top+1, right-4, top+ih-1, th.Accent.r, th.Accent.g, th.Accent.b)
 		}
+		popPadX := uiDarkPopPadX()
+		popCheckW := uiDarkPopCheckW()
 		if it.checked {
-			drawTextAt(dc, st.parent.fontUI, "✓", left+darkPopPadX-2, top, left+darkPopPadX+darkPopCheckW-2, top+ih, th.Accent.r, th.Accent.g, th.Accent.b, gDTCenter|gDTVCenter|gDTSingleLine)
+			drawTextAt(dc, st.parent.fontUI, "✓", left+popPadX-2, top, left+popPadX+popCheckW-2, top+ih, th.Accent.r, th.Accent.g, th.Accent.b, gDTCenter|gDTVCenter|gDTSingleLine)
 		}
-		lblX := left + int32(darkPopPadX+darkPopCheckW)
+		lblX := left + popPadX + popCheckW
 		if hovered {
-			drawTextAt(dc, st.parent.fontUI, it.label, lblX, top, right-darkPopPadX, top+ih, 0xFF, 0xFF, 0xFF, gDTLeft|gDTVCenter|gDTSingleLine|0x00000800|0x00008000)
+			drawTextAt(dc, st.parent.fontUI, it.label, lblX, top, right-popPadX, top+ih, 0xFF, 0xFF, 0xFF, gDTLeft|gDTVCenter|gDTSingleLine|0x00000800|0x00008000)
 		} else {
-			drawTextAt(dc, st.parent.fontUI, it.label, lblX, top, right-darkPopPadX, top+ih, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00000800|0x00008000)
+			drawTextAt(dc, st.parent.fontUI, it.label, lblX, top, right-popPadX, top+ih, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00000800|0x00008000)
 		}
 		if it.shortcut != "" {
-			drawTextAt(dc, st.parent.fontUI, it.shortcut, lblX, top, right-darkPopPadX-2, top+ih, th.Muted.r, th.Muted.g, th.Muted.b, gDTRight|gDTVCenter|gDTSingleLine)
+			drawTextAt(dc, st.parent.fontUI, it.shortcut, lblX, top, right-popPadX-2, top+ih, th.Muted.r, th.Muted.g, th.Muted.b, gDTRight|gDTVCenter|gDTSingleLine)
 		}
 	}
 

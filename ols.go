@@ -728,37 +728,18 @@ func extraerMapasKennfeldOLSv800(data []byte, nombreProyecto string, romSize uin
 		u2 := binary.LittleEndian.Uint32(data[afterName+8 : afterName+12])
 		dataOrg := binary.LittleEndian.Uint32(data[afterName+12 : afterName+16])
 		bpc := int(binary.LittleEndian.Uint32(data[afterName+16 : afterName+20]))
-		if kind == 0 || kind > 32 || u1 > 64 || u2 > 64 || dataOrg > 64 || (bpc != 1 && bpc != 2 && bpc != 4) {
+		baseOrg := dataOrg & 0x7F
+		if kind == 0 || kind > 32 || u1 > 64 || u2 > 64 || (dataOrg > 64 && (dataOrg&^uint32(0x80)) > 64) || (bpc != 1 && bpc != 2 && bpc != 4) {
 			continue
 		}
 
-		format := FormatUByte
-		byteOrder := "MSB_FIRST" // Little-Endian (LoHi) en convención interna
-		switch bpc {
-		case 1:
-			if (dataOrg & 0x80) != 0 {
-				format = FormatSByte
-			} else {
-				format = FormatUByte
-			}
-		case 2:
-			format = FormatUWord
-			if dataOrg == 3 || dataOrg == 5 || strings.Contains(strings.ToLower(nombre), "hilo") {
-				byteOrder = "MSB_LAST" // Big-Endian (HiLo)
-			}
-		case 4:
-			if dataOrg == 6 || dataOrg == 7 {
-				format = FormatFloat
-			} else {
-				format = FormatULong
-			}
-			if dataOrg == 5 || dataOrg == 7 || strings.Contains(strings.ToLower(nombre), "hilo") {
-				byteOrder = "MSB_LAST"
-			}
+		format, byteOrder := winolsDataOrgToFormat(baseOrg, bpc, (dataOrg&0x80) != 0)
+		if strings.Contains(strings.ToLower(nombre), "hilo") && bpc >= 2 {
+			byteOrder = "MSB_LAST"
 		}
 
 		winStart := afterName + 20
-		winEnd := minIntOLS(scanEnd, afterName+360)
+		winEnd := minIntOLS(scanEnd, afterName+520)
 		var (
 			found      bool
 			cols, rows int
@@ -778,14 +759,14 @@ func extraerMapasKennfeldOLSv800(data []byte, nombreProyecto string, romSize uin
 			if math.IsNaN(f64) || math.IsInf(f64, 0) || math.IsNaN(o64) || math.IsInf(o64, 0) {
 				continue
 			}
-			if math.Abs(f64) < 1e-7 || math.Abs(f64) > 1e7 || (o64 != 0 && (math.Abs(o64) < 1e-7 || math.Abs(o64) > 1e8)) {
+			if math.Abs(f64) < 1e-10 || math.Abs(f64) > 1e9 || (o64 != 0 && (math.Abs(o64) < 1e-10 || math.Abs(o64) > 1e9)) {
 				continue
 			}
 			if aEnd <= aStart || aStart > 0x08000000 {
 				continue
 			}
 			span := int(aEnd - aStart)
-			if span < bpc || span > 65536 || span%bpc != 0 {
+			if span < bpc || span > 524288 || span%bpc != 0 {
 				continue
 			}
 			if romSize > 0 && (uint64(aStart) >= romSize || uint64(aEnd) > romSize) {
@@ -798,7 +779,7 @@ func extraerMapasKennfeldOLSv800(data []byte, nombreProyecto string, romSize uin
 			for dPos := winStart; dPos+8 <= q; dPos++ {
 				cCand := int(binary.LittleEndian.Uint32(data[dPos : dPos+4]))
 				rCand := int(binary.LittleEndian.Uint32(data[dPos+4 : dPos+8]))
-				if cCand >= 1 && cCand <= 256 && rCand >= 1 && rCand <= 256 && cCand*rCand == cells {
+				if cCand >= 1 && cCand <= 4096 && rCand >= 1 && rCand <= 4096 && cCand*rCand == cells {
 					// Evitar falso match 1x1 si hay dimensiones mayores o si cells == 1 sin cadena previa válida
 					matchC, matchR = cCand, rCand
 					if cCand > 1 || rCand > 1 {
@@ -813,7 +794,7 @@ func extraerMapasKennfeldOLSv800(data []byte, nombreProyecto string, romSize uin
 			// Intentar recuperar cadena de unidad justo antes de q: [desc v800][unit v800] terminando en q
 			uFound := ""
 			hasStrFraming := false
-			strLookBack := q - 96
+			strLookBack := q - 300
 			if strLookBack < winStart+8 {
 				strLookBack = winStart + 8
 			}
@@ -849,10 +830,10 @@ func extraerMapasKennfeldOLSv800(data []byte, nombreProyecto string, romSize uin
 
 		// Extraer descriptores opcionales de Eje X y Eje Y inmediatamente posteriores al bloque Z:
 		// En v834 cada eje contiene [factor f64][offset f64][source u32 == 1 (EPROM)][axisAddr u32][org u32][axisBpc u32]
+		// Acotar la búsqueda antes del inicio del siguiente mapa Kennfeld para no invadir registros vecinos.
 		var axXAddr, axYAddr *uint64
 		axXUnit, axYUnit := "", ""
 		axXFmt, axYFmt := format, format
-		axSearchEnd := minIntOLS(scanEnd, afterZPos+260)
 		type axisHit struct {
 			addr uint64
 			unit string
@@ -860,58 +841,78 @@ func extraerMapasKennfeldOLSv800(data []byte, nombreProyecto string, romSize uin
 			end  int
 		}
 		var axesFound []axisHit
-		for aq := afterZPos; aq+28 <= axSearchEnd && len(axesFound) < 2; aq++ {
-			af := math.Float64frombits(binary.LittleEndian.Uint64(data[aq : aq+8]))
-			ao := math.Float64frombits(binary.LittleEndian.Uint64(data[aq+8 : aq+16]))
-			if math.IsNaN(af) || math.IsInf(af, 0) || math.IsNaN(ao) || math.IsInf(ao, 0) {
-				continue
+		if cols > 1 || rows > 1 {
+			axSearchEnd := minIntOLS(scanEnd, afterZPos+260)
+			for probe := afterZPos; probe+24 <= axSearchEnd; probe++ {
+				if pName, pAfter, okP := leerCadenaOLSv800(data, probe); okP && strings.TrimSpace(pName) != "" && pAfter+20 <= scanEnd {
+					pKind := binary.LittleEndian.Uint32(data[pAfter : pAfter+4])
+					pU1 := binary.LittleEndian.Uint32(data[pAfter+4 : pAfter+8])
+					pU2 := binary.LittleEndian.Uint32(data[pAfter+8 : pAfter+12])
+					pOrg := binary.LittleEndian.Uint32(data[pAfter+12 : pAfter+16])
+					pBpc := int(binary.LittleEndian.Uint32(data[pAfter+16 : pAfter+20]))
+					if pKind >= 1 && pKind <= 32 && pU1 <= 64 && pU2 <= 64 && (pOrg&^uint32(0x80)) <= 64 && (pBpc == 1 || pBpc == 2 || pBpc == 4) {
+						axSearchEnd = probe
+						break
+					}
+				}
 			}
-			if math.Abs(af) < 1e-7 || math.Abs(af) > 1e7 || (ao != 0 && (math.Abs(ao) < 1e-7 || math.Abs(ao) > 1e8)) {
-				continue
-			}
-			src := binary.LittleEndian.Uint32(data[aq+16 : aq+20])
-			aAddr := binary.LittleEndian.Uint32(data[aq+20 : aq+24])
-			aBpc := binary.LittleEndian.Uint32(data[aq+28-4 : aq+28])
-			if aq+32 <= axSearchEnd {
-				aBpc = binary.LittleEndian.Uint32(data[aq+28 : aq+32])
-			}
-			if src != 1 || aAddr == 0 || aAddr > 0x08000000 || uint64(aAddr) == addrStart {
-				continue
-			}
-			if romSize > 0 && uint64(aAddr) >= romSize {
-				continue
-			}
-			if aBpc != 1 && aBpc != 2 && aBpc != 4 {
-				continue
-			}
-			aFmt := format
-			switch aBpc {
-			case 1:
-				aFmt = FormatUByte
-			case 2:
-				aFmt = FormatUWord
-			case 4:
-				aFmt = FormatULong
-			}
-			aUnit := ""
-			for sPos := maxIntOLS(afterZPos, aq-64); sPos+8 <= aq; sPos++ {
-				_, s1, ok1 := leerCadenaOLSv800(data, sPos)
-				if !ok1 || s1 > aq {
+			for aq := afterZPos; aq+28 <= axSearchEnd && len(axesFound) < 2; aq++ {
+				af := math.Float64frombits(binary.LittleEndian.Uint64(data[aq : aq+8]))
+				ao := math.Float64frombits(binary.LittleEndian.Uint64(data[aq+8 : aq+16]))
+				if math.IsNaN(af) || math.IsInf(af, 0) || math.IsNaN(ao) || math.IsInf(ao, 0) {
 					continue
 				}
-				uCand, s2, ok2 := leerCadenaOLSv800(data, s1)
-				if ok2 && s2 == aq {
-					aUnit = strings.TrimSpace(uCand)
-					break
+				if math.Abs(af) < 1e-10 || math.Abs(af) > 1e9 || (ao != 0 && (math.Abs(ao) < 1e-10 || math.Abs(ao) > 1e9)) {
+					continue
 				}
+				src := binary.LittleEndian.Uint32(data[aq+16 : aq+20])
+				aAddr := binary.LittleEndian.Uint32(data[aq+20 : aq+24])
+				aBpc := binary.LittleEndian.Uint32(data[aq+28-4 : aq+28])
+				if aq+32 <= axSearchEnd {
+					aBpc = binary.LittleEndian.Uint32(data[aq+28 : aq+32])
+				}
+				if src != 1 || aAddr == 0 || aAddr > 0x08000000 || uint64(aAddr) == addrStart {
+					continue
+				}
+				if romSize > 0 && uint64(aAddr) >= romSize {
+					continue
+				}
+				if aBpc != 1 && aBpc != 2 && aBpc != 4 {
+					continue
+				}
+				aFmt := format
+				switch aBpc {
+				case 1:
+					aFmt = FormatUByte
+				case 2:
+					aFmt = FormatUWord
+				case 4:
+					aFmt = FormatULong
+				}
+				aUnit := ""
+				for sPos := maxIntOLS(afterZPos, aq-64); sPos+8 <= aq; sPos++ {
+					_, s1, ok1 := leerCadenaOLSv800(data, sPos)
+					if !ok1 || s1 > aq {
+						continue
+					}
+					uCand, s2, ok2 := leerCadenaOLSv800(data, s1)
+					if ok2 && s2 == aq {
+						aUnit = strings.TrimSpace(uCand)
+						break
+					}
+				}
+				axEndPos := aq + 28
+				if aq+32 <= axSearchEnd {
+					axEndPos = aq + 32
+				}
+				axesFound = append(axesFound, axisHit{
+					addr: uint64(aAddr),
+					unit: aUnit,
+					fmt:  aFmt,
+					end:  axEndPos,
+				})
+				aq = axEndPos - 1
 			}
-			axesFound = append(axesFound, axisHit{
-				addr: uint64(aAddr),
-				unit: aUnit,
-				fmt:  aFmt,
-				end:  aq + 28,
-			})
-			aq += 27
 		}
 		if len(axesFound) >= 1 && cols > 1 {
 			v := axesFound[0].addr
@@ -1137,7 +1138,9 @@ func LeerOLSX(data []byte, nombreArchivo, password string) (*OLSProyecto, error)
 				if err != nil {
 					return nil, err
 				}
-				if kp, errK := LeerKp(b); errK == nil {
+				if eBin, okB := ParsearEcuDesdeKpBinario(b, base); okB && len(eBin.Caracteristicas) > 0 {
+					ecu = eBin
+				} else if kp, errK := LeerKp(b); errK == nil {
 					ecu = EcuDesdeKp(kp, base)
 				}
 			}

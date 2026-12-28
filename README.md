@@ -1,4 +1,4 @@
-# Binols 7.2.2 — Native ECU Calibration & Map Editor
+# Binols 7.2.3 — Native ECU Calibration & Map Editor
 
 **Co-Developer:** `pucho`  
 **License:** [PolyForm Noncommercial 1.0.0](LICENSE) *(Noncommercial only — commercial use and resale prohibited)*  
@@ -14,10 +14,10 @@ Choose the package for your operating system (all builds are self-contained `CGO
 
 | Download (Direct Link) | Platform | Type & Notes |
 |---|---|---|
-| [**`Binols-7.2.2-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.2-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & docs embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
-| [**`binols-7.2.2-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.2-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
-| [**`binols-7.2.2-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.2-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
-| [**`binols-7.2.2-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.2-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
+| [**`Binols-7.2.3-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.3-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & docs embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
+| [**`binols-7.2.3-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.3-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
+| [**`binols-7.2.3-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.3-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
+| [**`binols-7.2.3-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.3-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All platforms** | Cryptographic SHA-256 verification checksums for every release asset. |
 
 *All releases and source archives (`zip` / `tar.gz`) are also listed on the [Releases page](https://github.com/gm0230199-design/Binols/releases).*
@@ -27,7 +27,8 @@ Choose the package for your operating system (all builds are self-contained `CGO
 ## Key Features
 
 ### Native Win32 Dark Desktop GUI & Free IDE Docking
-* **Per-Monitor V2 DPI & Embedded Typography**: Native Windows 10/11 DWM Dark Title Bar, embedded `Geist` / `Geist Mono` fonts, dark modal dialogs (`gui_dialog_windows.go`), **18 dark themes** + **Granular Per-View Color Editor** (`.btheme v2`: 5 map bands, 8 2D curves, Diff/Axes/Hex tokens) with customizable `Surface`, `Corners`, `Icons`, `Blur`, and `Opacity`.
+* **Per-Monitor V2 HiDPI Auto-Scaling + Live Text Size (`90%–200%`)**: Automatically tracks Windows Per-Monitor V2 DPI (`GetDpiForWindow`/`WM_DPICHANGED`) and provides instant live Text Size presets (`Auto`, `90%`, `100%`, `115%`, `125%`, `150%`, `175%`, `200%`) in `⚙ UI / Theme` for 13.3" laptops (Dell XPS, Surface) and 4K displays without restarting.
+* **Native Win32 Dark Desktop GUI & Embedded Manual (`?`)**: Native Windows 10/11 DWM Dark Title Bar, embedded `Geist` / `Geist Mono` fonts, dark modal dialogs (`gui_dialog_windows.go`), interactive searchable **Full User Manual Viewer** in `?`, **18 dark themes** + **Granular Per-View Color Editor** (`.btheme v2`), and **Daily Auto-Updater** (GitHub Releases SHA-256 verified + Neural Engine v3 OTA `.bpack` with scrollable release notes dialog).
 * **Multi-Project Workspace Tabs (`Ctrl+T`/`Ctrl+W`/`Ctrl+Tab`)**: Up to 12 isolated document sessions in a single window with live **Cross-Tab Compare** from the inline project context bar (`Ver ▾`, `+ Ver`, `Cmp ▾`, `Ir a`).
 * **Free Drag-and-Drop IDE Panel Docking & Multi-Monitor Views**: Drag the Map Explorer (`Left`/`Right`) or live `Differences` panel (`Right`/`Left`/`Bottom`/Floating) with a translucent theme-accented drop-zone overlay, detach synchronized multi-monitor views, and save/restore full layouts in `perspectives.json`.
 * **36-Language Live UI (`i18n`)**: Instant switching across **36 languages** (24 official EU languages + 10 Asian languages + `ru`/`ar`) via multi-column menu with zero restart and automated zero-leak regression tests.
@@ -36,7 +37,8 @@ Choose the package for your operating system (all builds are self-contained `CGO
   * Synchronized **Tri-View** (2D Table + 3D/2D + Hexdump), **Mapas Paralelos** (`Ctrl+Alt+P`), `Row Bar` sparkline, `SliderEdit` (`Ctrl+Alt+S`), `Bulk Edit`, and WinOLS math expressions (`+10%`, `0%..+10%`, `=2200`).
   * **2D Bin HD AA**: 32-bit BGRA anti-aliased waveform, panoramic horizontal minimap + zoom slider, shaded 3D preview, and 5-stage mathematical analyzer + `E` Snap-to-Map.
   * **3D Surface Engine Pro**: SDF anti-aliased Z-buffer renderer, 60 Hz inertia, picking + `Shift+Drag` Z-editing, 3D Ghost Diff, interactive **X/Y Slice Planes**, optional OpenGL (`opengl32.dll`), and workshop background (`B`).
-  * **Hexdump Pro**: Dynamic column width (`M`/`W`), 8-category interactive vertical minimap, relative origin (`Ctrl+J`), 16/32-bit pointer jump (`J`/`Alt+←`), cell bargraph (`B`), and persistent bookmarks (`Ctrl+F5`).
+  * **Hexdump Pro**: Leading-zero unsigned decimal alignment (`00515` via `000` pill), adjustable row density (`Rows` pill), `C-`/`C+` column pills (`M`/`W`), `Ctrl+F` Hex byte-sequence / ASCII / numeric value search, 8-category vertical minimap, relative origin (`Ctrl+J`), pointer jump (`J`/`Alt+←`), cell bargraph (`B`), and persistent bookmarks (`Ctrl+F5`).
+  * **Clean Binary Workflow**: Optional Auto-Detect Potential Maps (OFF by default on `.bin` open, toggleable in `ECU` menu) and 1-click **Import file as version to compare** directly from `Ver ▾` / `Cmp ▾` / `Project`.
 
 ### Offline Automotive Suite, Neural v3, AI & Lua 5.4 (100% Local & Zero-Trust)
 * **Neural Engine v3 (`INT8`, 96 2D features, `2×Res128`, live LoRA + `[OOD]`)** + opt-in federated learning hub (`binols-hub.exe`, Ed25519 + PoW SHA-256 — never uploads raw ECU binaries).
@@ -49,7 +51,10 @@ Choose the package for your operating system (all builds are self-contained `CGO
 * **Pure-Go Lua 5.4 Scripting Sandbox (`Ctrl+Alt+U`)**: 108 WinOLS-compatible API functions, SHA-256 script trust store, deny-all network policy, `<1 ms` cancellation, and auto-snapshot rollback.
 
 ### Formats, Containers, Checksums & Cross-Platform CLI
-* **ASAM ASAP2 1.61 (`.a2l`)** selective import (group filter + honest ROM/EPK check) & standard export, **TunerPro `.xdf`**, **WinOLS `.ols`/`.olsx`/`.kp`/`.olc`** (including `.ols` v800 export), **VAG `.frf`/`.sgo`/`.odx`** BYO-key extractor, **Portable Patches (`.bpatch`/`.rxpatch`)**, **`.bproj v2`** multi-version delta branches (`Ctrl+Alt+B`), **`.zip` Auto-Diff**, **Excel `.xlsx`**, and **HTML Print Reports**.
+* **Full Format Compatibility (Import, Export, Diff & Offsets)**:
+  * **WinOLS Map Packs (`.kp` v1xx–v8xx)**: Structural binary parser for WinOLS 2/4/5 embedded ZIP `"intern"` map databases (real ROM addresses, WinOLS `DataOrg` endianness, `Signed`, `Reciprocal`, folders, and EPROM X/Y axes) + `.kp` v292 round-trip export.
+  * **WinOLS Projects (`.ols`/`.olsx`)**, **ASAM ASAP2 1.61/1.71 & DAMOS (`.a2l`)** (single-line blocks, `""` escaped quotes, selective import, 1-click translator), **TunerPro `.xdf`** (both XML v1.50–1.70 and legacy text v1.11 + export), **VAG `.frf`/`.sgo`/`.odx`** BYO-key flash extractor, **`.bin`/`.ori`/`.mod`/`.bak`/`.hex`/`.s19`-`.s37`**, **Portable Patches (`.bpatch`/`.rxpatch`)**, **`.bproj v2`** delta branches, **`.zip` Auto-Diff**, **Excel `.xlsx`**, **`.csv`**, **`.json`**, **`.olc`**, and **`.pep`**.
+  * **Virtual Flash & Shifted-ROM Diffs/Offsets**: Full `MEMORY_SEGMENT` virtual base (`0x800000` etc.) and shifted-ROM resolution in both editor and `CompararValores` Diff engine, plus dual-offset KP Auto-Offset.
 * **90 Checksum Profiles + Structural Family Engines** (Bosch ME7.1/7.5, EDC15, EDC16/MED9, Siemens, EDC17/MED17 TriCore RSA-1024) + automatic checksum update on atomic `Ctrl+S`.
 * **Scriptable CLI (`111/111` extended `--help-474` commands)**: Full batch editing, diff, search, MDI session, and offline Hardware (`BDM`/`BSL`/`EPROM`, address/data pin permutation, OLS simulator & visualizer) commands.
 * **Cross-Platform Pure-Go (`CGO_ENABLED=0`)**: Interactive 32-bit BGRA GUI workspace (`ui/crossplatform_gui.go`) with pure-Go X11 wire protocol over Unix sockets on Linux (`linux/amd64`) and headless/portable BGRA surface on macOS (`darwin/arm64`).
