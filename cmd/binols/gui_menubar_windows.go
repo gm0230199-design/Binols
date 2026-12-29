@@ -266,9 +266,9 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 	case 0: // Proyecto
 		add(idMenuNewTab, tr("ws_new_tab", "Nueva pestaña de proyecto")+"\tCtrl+Shift+T")
 		add(idMenuCloseTab, tr("ws_close_tab", "Cerrar pestaña actual")+"\tCtrl+W")
-		add(idMenuProjectsMgr, tr("m_projects_mgr", "Gestor de proyectos en PC (.bproj)..."))
+		add(idMenuProjectsMgr, tr("m_projects_mgr", "Gestor de proyectos en PC (.bproj)...")+"\tCtrl+Shift+O")
 		sep()
-		add(idMenuAbrirA2L, tr("open_a2l", "Abrir archivo A2L / XDF...")+"\tCtrl+O")
+		add(idMenuAbrirA2L, tr("open_a2l", "Abrir definición A2L / DAMOS / XDF / CSV...")+"\tCtrl+O")
 		add(idMenuAbrirA2LSelectivo, tr("m_open_a2l_sel", "Importar A2L selectivo (Filtro y Compatibilidad)..."))
 		add(idMenuAbrirBin, tr("open_bin", "Abrir Binario (.bin / .hex / .s19)...")+"\tCtrl+B")
 		add(idMenuOpenProj, tr("m_open_proj", "Abrir proyecto (.bproj)..."))
@@ -355,7 +355,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		}
 		add(idMenuQuickFix, tr("tab_qf", "QuickFix"))
 	case 2: // ECU (limpio en 1 sola columna: sin duplicar Proyecto/Editar/Toolbar)
-		add(idMenuMapProp, tr("map_props", "Crear / Editar Mapa (My Maps)...")+"\tF2 / K")
+		add(idMenuMapProp, tr("map_props", "Propiedades del mapa...")+"\tF2 / K")
 		add(idMenuParallelMaps, tr("m_parallel_maps", "Mapas paralelos (gemelos)...")+"\tCtrl+Alt+P")
 		add(idMenuTwinMaps, tr("m_twin_maps", "Same-ROM Twin Map Finder..."))
 		add(idMenuCopyProps, tr("m_copy_props", "Copiar propiedades selectivo...")+"\tCtrl+Alt+C")

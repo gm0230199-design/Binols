@@ -139,7 +139,7 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 	verW := uiPx(168)
 	newW := uiPx(56)
 	cmpW := uiPx(148)
-	origW := uiPx(82)
+	origW := uiPx(98)
 	lblW := uiPx(38)
 	edtW := uiPx(100)
 	goW := uiPx(36)
@@ -149,7 +149,7 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 		verW = uiPx(118)
 		newW = uiPx(46)
 		cmpW = uiPx(110)
-		origW = uiPx(68)
+		origW = uiPx(82)
 		lblW = uiPx(34)
 		edtW = uiPx(72)
 		goW = uiPx(32)
@@ -327,6 +327,7 @@ func (g *guiAppState) aplicarReferenciaComparacion(cmdID uintptr) {
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
+	g.notificarVistasFlotantes()
 	g.recalcularListaDiferencias()
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("ctx_cmp_switched", "Referencia de comparación: %s"), g.cmpRefLabel))
 }

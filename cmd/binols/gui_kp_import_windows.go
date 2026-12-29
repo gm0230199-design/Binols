@@ -667,7 +667,7 @@ func kpImportDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 			}
 			return 0
 		case idKpBtnPick:
-			flt := makeFilterUTF16("Map Pack WinOLS (*.kp;*.ols;*.olsx)", "*.kp;*.ols;*.olsx", "Todos (*.*)", "*.*")
+			flt := makeFilterUTF16("WinOLS Map Pack (*.kp;*.ols;*.olsx)", "*.kp;*.ols;*.olsx", tr("flt_all", "All Files (*.*)"), "*.*")
 			if p, ok := dialogAbrirArchivo(hwnd, tr("kp_dlg_title", "Importador Pro de Map Pack (.kp / .ols)"), flt); ok {
 				dlg.loadFile(p)
 			}

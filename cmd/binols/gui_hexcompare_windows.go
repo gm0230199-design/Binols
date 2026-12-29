@@ -359,7 +359,7 @@ func (dlg *hexCompareDialogState) enlazarROMExterna(assignToB bool) {
 	if g == nil || g.img == nil {
 		return
 	}
-	flt := makeFilterUTF16("Binario ECU (*.bin;*.ori;*.mod;*.hex;*.s19)", "*.bin;*.ori;*.mod;*.hex;*.s19", "Todos (*.*)", "*.*")
+	flt := makeFilterUTF16(tr("flt_ecu_bin", "ECU Binary (*.bin;*.ori;*.mod;*.hex;*.s19)"), "*.bin;*.ori;*.mod;*.hex;*.s19", tr("flt_all", "All Files (*.*)"), "*.*")
 	ruta, ok := dialogAbrirArchivo(dlg.hwnd, tr("hc_pick_rom_title", "Seleccionar ROM externa para enlazar / comparar"), flt)
 	if !ok || ruta == "" {
 		return

@@ -541,7 +541,7 @@ func dibujarBotonDialogoOscuro(dis *drawItemStruct, primary, danger bool, font s
 	fillSolidRect(hdc, rc.Left, rc.Top, rc.Right, rc.Bottom, bg.r, bg.g, bg.b)
 	frameSolidRect(hdc, rc.Left, rc.Top, rc.Right, rc.Bottom, bd.r, bd.g, bd.b)
 	txt := getCtrlText(dis.hwndItem)
-	drawTextAt(hdc, font, txt, rc.Left+6, rc.Top, rc.Right-6, rc.Bottom, fg.r, fg.g, fg.b, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000)
+	drawTextAt(hdc, font, txt, rc.Left+6, rc.Top, rc.Right-6, rc.Bottom, fg.r, fg.g, fg.b, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 }
 
 func dibujarComboDialogoOscuro(dis *drawItemStruct, font syscall.Handle) {

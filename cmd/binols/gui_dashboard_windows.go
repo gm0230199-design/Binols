@@ -89,7 +89,7 @@ func (g *guiAppState) welcomeHubClick(x, y int32) bool {
 			case "open_a2l":
 				fnSendMessageW.Call(uintptr(g.hwnd), gWMCommand, idMenuAbrirA2L, 0)
 			case "open_proj":
-				fnSendMessageW.Call(uintptr(g.hwnd), gWMCommand, idMenuOpenProj, 0)
+				g.abrirGestorProyectosLocales()
 			case "veh_db":
 				g.abrirDialogoCatalogoVehiculos()
 			case "ai":

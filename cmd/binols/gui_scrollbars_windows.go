@@ -91,8 +91,12 @@ func (g *guiAppState) posicionarEditorInline(box gRect, font syscall.Handle, fon
 }
 
 // abrirEdicionCeldaInline2D abre un editor EDIT oscuro centrado directamente sobre la celda (r, c)
-// de la Tabla 2D al hacer doble clic izquierdo (o pulsar Enter), sin obligar a ir a "Valor celda".
+// de la Tabla 2D al pulsar Enter (preservando selecciones multi-celda activas) o doble clic.
 func (g *guiAppState) abrirEdicionCeldaInline2D(r, c int) bool {
+	return g.abrirEdicionCeldaInline2DModo(r, c, true)
+}
+
+func (g *guiAppState) abrirEdicionCeldaInline2DModo(r, c int, preserveMulti bool) bool {
 	if g == nil || g.edtCellInline == 0 || g.ecu == nil || g.img == nil {
 		return false
 	}
@@ -102,10 +106,18 @@ func (g *guiAppState) abrirEdicionCeldaInline2D(r, c int) bool {
 	if g.gridCellW <= 0 || g.gridCellH <= 0 {
 		return false
 	}
-	g.selRow = r
-	g.selCol = c
-	g.selRowStart = r
-	g.selColStart = c
+	r0, c0, r1, c1 := g.rango2DSeleccionado()
+	hasMulti := g.tieneMascaraSeleccion() || r1 > r0 || c1 > c0
+	if !preserveMulti || !hasMulti || !g.celdaEnSeleccion2D(r, c) {
+		g.limpiarMascaraSeleccion()
+		g.selRow = r
+		g.selCol = c
+		g.selRowStart = r
+		g.selColStart = c
+	} else {
+		g.selRow = r
+		g.selCol = c
+	}
 	g.asegurarCelda2DVisible()
 	g.sincronizarValorCeldaSeleccionada()
 
@@ -122,11 +134,11 @@ func (g *guiAppState) abrirEdicionCeldaInline2D(r, c int) bool {
 		Right:  cx + g.gridCellW - 2,
 		Bottom: cy + g.gridCellH - 2,
 	}
-	if box.Right-box.Left < 34 {
-		box.Right = box.Left + 34
+	if box.Right-box.Left < uiPx32(34) {
+		box.Right = box.Left + uiPx32(34)
 	}
-	if box.Bottom-box.Top < 20 {
-		box.Bottom = box.Top + 20
+	if box.Bottom-box.Top < uiPx32(20) {
+		box.Bottom = box.Top + uiPx32(20)
 	}
 
 	valTxt := strings.TrimSpace(getCtrlText(g.edtValor))
@@ -137,7 +149,7 @@ func (g *guiAppState) abrirEdicionCeldaInline2D(r, c int) bool {
 	g.inlineCellCol = c
 	g.inlineCellActive = true
 
-	g.posicionarEditorInline(box, g.fontUI, 14)
+	g.posicionarEditorInline(box, g.fontUI, uiPx32(14))
 	return true
 }
 

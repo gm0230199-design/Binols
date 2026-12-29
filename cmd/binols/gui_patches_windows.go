@@ -77,7 +77,7 @@ func (g *guiAppState) exportarProyectoOLSGUI() {
 	} else if g.binPath != "" {
 		defName = strings.TrimSuffix(filepath.Base(g.binPath), filepath.Ext(g.binPath)) + ".ols"
 	}
-	flt := makeFilterUTF16("WinOLS Project (*.ols)", "*.ols", "Todos (*.*)", "*.*")
+	flt := makeFilterUTF16("WinOLS Project (*.ols)", "*.ols", tr("flt_all", "All Files (*.*)"), "*.*")
 	dst, ok := dialogGuardarArchivo(g.hwnd, tr("m_export_ols", "Exportar proyecto WinOLS (.ols)..."), defName, flt)
 	if !ok {
 		return
@@ -109,7 +109,7 @@ func (g *guiAppState) generarInformeHTMLGlobalGUI() {
 	if g.proyecto != nil && g.proyecto.Name != "" {
 		defName = g.proyecto.Name + "_Report.html"
 	}
-	flt := makeFilterUTF16("Informe HTML imprimible (*.html)", "*.html", "Todos (*.*)", "*.*")
+	flt := makeFilterUTF16(tr("flt_html_rep", "Printable HTML Report (*.html)"), "*.html", tr("flt_all", "All Files (*.*)"), "*.*")
 	dst, ok := dialogGuardarArchivo(g.hwnd, tr("m_tune_report", "Generar Informe HTML Global (PDF)..."), defName, flt)
 	if !ok {
 		return
@@ -133,7 +133,7 @@ func (g *guiAppState) exportarListaMapasGUI() {
 		g.actualizarTituloYEstado(tr("no_items", "No items loaded"))
 		return
 	}
-	flt := makeFilterUTF16("Lista Mapas CSV (*.csv)", "*.csv", "Lista Mapas JSON (*.json)", "*.json")
+	flt := makeFilterUTF16(tr("flt_maplist_csv", "CSV Map List (*.csv)"), "*.csv", tr("flt_maplist_json", "JSON Map List (*.json)"), "*.json")
 	dst, ok := dialogGuardarArchivo(g.hwnd, tr("pt_btn_explist", "Exportar lista de mapas (.csv/.json)..."), "maps_list.csv", flt)
 	if !ok {
 		return
@@ -158,7 +158,7 @@ func (g *guiAppState) exportarListaMapasGUI() {
 
 // importarListaMapasGUI importa definiciones de mapas desde .csv o .json y las fusiona en el ECU activo.
 func (g *guiAppState) importarListaMapasGUI() {
-	flt := makeFilterUTF16("Lista Mapas (*.csv;*.json)", "*.csv;*.json", "Todos (*.*)", "*.*")
+	flt := makeFilterUTF16(tr("flt_maplist_all", "Map List (*.csv;*.json)"), "*.csv;*.json", tr("flt_all", "All Files (*.*)"), "*.*")
 	src, ok := dialogAbrirArchivo(g.hwnd, tr("pt_btn_implist", "Importar lista de mapas (.csv/.json)..."), flt)
 	if !ok {
 		return
@@ -543,7 +543,7 @@ func patchesDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) 
 				auth = g.proyecto.Metadata.Author
 			}
 			pObj := binols.GenerarParcheDesdeDiff(g.imgOrig, g.img.ABin(), g.hexOriginAddr(), g.ecu, mode, nm, "", auth, veh, ecuT)
-			flt := makeFilterUTF16("Parche Binols (*.bpatch)", "*.bpatch", "Parche JSON (*.rxpatch;*.json)", "*.rxpatch;*.json")
+			flt := makeFilterUTF16(tr("flt_bpatch", "Binols Patch (*.bpatch)"), "*.bpatch", tr("flt_json_patch", "JSON Patch (*.rxpatch;*.json)"), "*.rxpatch;*.json")
 			if dst, ok := dialogGuardarArchivo(hwnd, tr("pt_btn_create", "Exportar .bpatch..."), nm+".bpatch", flt); ok {
 				if filepath.Ext(dst) == "" {
 					dst += ".bpatch"
@@ -559,7 +559,7 @@ func patchesDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) 
 			}
 			return 0
 		case idPtBtnLoad:
-			flt := makeFilterUTF16("Parches (*.bpatch;*.rxpatch;*.rxpack;*.json)", "*.bpatch;*.rxpatch;*.rxpack;*.json", "Todos (*.*)", "*.*")
+			flt := makeFilterUTF16(tr("flt_patches", "Patches (*.bpatch;*.rxpatch;*.rxpack;*.json)"), "*.bpatch;*.rxpatch;*.rxpack;*.json", tr("flt_all", "All Files (*.*)"), "*.*")
 			if src, ok := dialogAbrirArchivo(hwnd, tr("pt_btn_load", "Cargar parche..."), flt); ok {
 				if raw, err := os.ReadFile(src); err == nil {
 					if list, errP := binols.ParsearParchesPortables(raw); errP == nil && len(list) > 0 {

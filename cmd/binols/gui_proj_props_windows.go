@@ -150,7 +150,8 @@ func (g *guiAppState) abrirDialogoPropiedadesProyecto() {
 	activeProjPropsDlg = dlg
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dlgW, dlgH := ajustarTamanoVentanaCliente(740, 460, style, 0)
+	baseCW, baseCH := uiClampClientToScreen(uiPx32(760), uiPx32(476))
+	dlgW, dlgH := ajustarTamanoVentanaCliente(baseCW, baseCH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
@@ -370,47 +371,72 @@ func (dlg *projPropsDialogState) relayout() {
 	fnGetClientRect.Call(uintptr(dlg.hwnd), uintptr(unsafe.Pointer(&rc)))
 	cw := rc.Right - rc.Left
 	ch := rc.Bottom - rc.Top
-	if cw < 460 || ch < 360 {
+	if cw < 360 || ch < 280 {
 		return
 	}
-	const (
-		pad    = int32(16)
-		lblW   = int32(194)
-		edtX   = int32(216)
-		saveW  = int32(174)
-		closeW = int32(108)
-	)
+	pad := uiPx32(14)
+	gap := uiPx32(6)
+	tabH := uiPx32(30)
+	lblH := uiPx32(22)
+	edtH := uiPx32(26)
+	btnH := uiPx32(30)
+	topY := uiPx32(12) + tabH + uiPx32(12)
+	footY := ch - btnH - uiPx32(12)
+	availH := footY - topY - uiPx32(8)
+
+	// Ajustar altura de fila si el usuario redimensionó la ventana muy baja (0 recortes verticales)
+	rowStep := uiPx32(36)
+	if rowStep*8 > availH && availH > 0 {
+		rowStep = availH / 8
+	}
+	if rowStep < edtH+2 {
+		edtH = rowStep - 2
+		if edtH < uiPx32(20) {
+			edtH = uiPx32(20)
+		}
+	}
+	if lblH > edtH {
+		lblH = edtH
+	}
+	lblOffY := (edtH - lblH) / 2
+	if lblOffY < 0 {
+		lblOffY = 0
+	}
+
 	innerW := cw - 2*pad
-	tabW := (innerW - 12) / 3
+	tabW := (innerW - 2*gap) / 3
 	for i := 0; i < 3; i++ {
-		tx := pad + int32(i)*(tabW+6)
+		tx := pad + int32(i)*(tabW+gap)
 		tw := tabW
 		if i == 2 {
 			tw = cw - pad - tx
 		}
-		fnMoveWindow.Call(uintptr(dlg.btnTabs[i]), uintptr(tx), 12, uintptr(tw), 30, 1)
+		fnMoveWindow.Call(uintptr(dlg.btnTabs[i]), uintptr(tx), uintptr(uiPx32(12)), uintptr(tw), uintptr(tabH), 1)
 	}
 
-	edtW := cw - pad - edtX
-	if edtW < 160 {
-		edtW = 160
+	lblW := uiPx32(194)
+	if lblW > innerW*36/100 {
+		lblW = innerW * 36 / 100
 	}
-	halfW := (edtW - 8) / 2
-	halfW2 := edtW - 8 - halfW
-	topY := int32(56)
-	rowStep := int32(36)
+	edtX := pad + lblW + uiPx32(8)
+	edtW := cw - pad - edtX
+	if edtW < uiPx32(120) {
+		edtW = uiPx32(120)
+	}
+	halfW := (edtW - uiPx32(8)) / 2
+	halfW2 := edtW - uiPx32(8) - halfW
 
 	// Tab 0: Vehicle & ECU
 	placeRow1 := func(lbl, edt syscall.Handle, row int32) {
 		y := topY + row*rowStep
-		fnMoveWindow.Call(uintptr(lbl), uintptr(pad), uintptr(y+4), uintptr(lblW), 22, 1)
-		fnMoveWindow.Call(uintptr(edt), uintptr(edtX), uintptr(y), uintptr(edtW), 26, 1)
+		fnMoveWindow.Call(uintptr(lbl), uintptr(pad), uintptr(y+lblOffY), uintptr(lblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(edt), uintptr(edtX), uintptr(y), uintptr(edtW), uintptr(edtH), 1)
 	}
 	placeRow2 := func(lbl, e1, e2 syscall.Handle, row int32) {
 		y := topY + row*rowStep
-		fnMoveWindow.Call(uintptr(lbl), uintptr(pad), uintptr(y+4), uintptr(lblW), 22, 1)
-		fnMoveWindow.Call(uintptr(e1), uintptr(edtX), uintptr(y), uintptr(halfW), 26, 1)
-		fnMoveWindow.Call(uintptr(e2), uintptr(edtX+halfW+8), uintptr(y), uintptr(halfW2), 26, 1)
+		fnMoveWindow.Call(uintptr(lbl), uintptr(pad), uintptr(y+lblOffY), uintptr(lblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(e1), uintptr(edtX), uintptr(y), uintptr(halfW), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(e2), uintptr(edtX+halfW+uiPx32(8)), uintptr(y), uintptr(halfW2), uintptr(edtH), 1)
 	}
 	placeRow1(dlg.lblVeh, dlg.edtVeh, 0)
 	placeRow1(dlg.lblEng, dlg.edtEng, 1)
@@ -427,45 +453,70 @@ func (dlg *projPropsDialogState) relayout() {
 	placeRow1(dlg.lblLic, dlg.edtLic, 2)
 	placeRow1(dlg.lblVIN, dlg.edtVIN, 3)
 	placeRow1(dlg.lblAuth, dlg.edtAuth, 4)
-	uhY := topY + 5*rowStep + 4
-	fnMoveWindow.Call(uintptr(dlg.lblUsersHdr), uintptr(pad), uintptr(uhY), uintptr(innerW), 20, 1)
-	colW := (innerW - 14) / 2
-	uLblW := int32(82)
-	uEdtW := colW - uLblW - 4
-	if uEdtW < 80 {
-		uEdtW = 80
+	uhY := topY + 5*rowStep + uiPx32(2)
+	fnMoveWindow.Call(uintptr(dlg.lblUsersHdr), uintptr(pad), uintptr(uhY), uintptr(innerW), uintptr(lblH), 1)
+	colGap := uiPx32(12)
+	colW := (innerW - colGap) / 2
+	uLblW := uiPx32(86)
+	if uLblW > colW*38/100 {
+		uLblW = colW * 38 / 100
+	}
+	uEdtW := colW - uLblW - uiPx32(4)
+	if uEdtW < uiPx32(60) {
+		uEdtW = uiPx32(60)
+	}
+	uStep := (footY - uiPx32(8) - (uhY + lblH + uiPx32(4))) / 3
+	if uStep > rowStep {
+		uStep = rowStep
+	}
+	if uStep < edtH+2 {
+		uStep = edtH + 2
 	}
 	for i := 0; i < 6; i++ {
 		col := int32(i % 2)
 		row := int32(i / 2)
-		bx := pad + col*(colW+14)
-		by := uhY + 24 + row*34
-		fnMoveWindow.Call(uintptr(dlg.lblUsers[i]), uintptr(bx), uintptr(by+4), uintptr(uLblW), 22, 1)
-		fnMoveWindow.Call(uintptr(dlg.edtUsers[i]), uintptr(bx+uLblW+4), uintptr(by), uintptr(uEdtW), 26, 1)
+		bx := pad + col*(colW+colGap)
+		by := uhY + lblH + uiPx32(4) + row*uStep
+		fnMoveWindow.Call(uintptr(dlg.lblUsers[i]), uintptr(bx), uintptr(by+lblOffY), uintptr(uLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(dlg.edtUsers[i]), uintptr(bx+uLblW+uiPx32(4)), uintptr(by), uintptr(uEdtW), uintptr(edtH), 1)
 	}
 
 	// Tab 2: Integrity & Notes
-	footY := ch - 44
-	fnMoveWindow.Call(uintptr(dlg.lblNotes), uintptr(pad), uintptr(topY), uintptr(innerW), 20, 1)
-	notesH := int32(108)
-	fnMoveWindow.Call(uintptr(dlg.edtNotes), uintptr(pad), uintptr(topY+24), uintptr(innerW), uintptr(notesH), 1)
-	stHdrY := topY + 24 + notesH + 12
-	fnMoveWindow.Call(uintptr(dlg.lblStats), uintptr(pad), uintptr(stHdrY), uintptr(innerW), 20, 1)
-	statsH := (footY - 12) - (stHdrY + 24)
-	if statsH < 84 {
-		statsH = 84
+	fnMoveWindow.Call(uintptr(dlg.lblNotes), uintptr(pad), uintptr(topY), uintptr(innerW), uintptr(lblH), 1)
+	notesH := uiPx32(108)
+	if notesH > availH/3 {
+		notesH = availH / 3
 	}
-	fnMoveWindow.Call(uintptr(dlg.edtStats), uintptr(pad), uintptr(stHdrY+24), uintptr(innerW), uintptr(statsH), 1)
+	fnMoveWindow.Call(uintptr(dlg.edtNotes), uintptr(pad), uintptr(topY+lblH+uiPx32(4)), uintptr(innerW), uintptr(notesH), 1)
+	stHdrY := topY + lblH + uiPx32(4) + notesH + uiPx32(10)
+	fnMoveWindow.Call(uintptr(dlg.lblStats), uintptr(pad), uintptr(stHdrY), uintptr(innerW), uintptr(lblH), 1)
+	statsH := (footY - uiPx32(10)) - (stHdrY + lblH + uiPx32(4))
+	if statsH < uiPx32(72) {
+		statsH = uiPx32(72)
+	}
+	fnMoveWindow.Call(uintptr(dlg.edtStats), uintptr(pad), uintptr(stHdrY+lblH+uiPx32(4)), uintptr(innerW), uintptr(statsH), 1)
 
-	// Footer
+	// Footer: distribución responsiva escalada por uiPx32 (cero recortes a 125%–200% Text Zoom)
+	vehW := uiPx32(198)
+	autoW := uiPx32(168)
+	saveW := uiPx32(174)
+	closeW := uiPx32(108)
+	totalFoot := vehW + autoW + saveW + closeW + 3*gap
+	if totalFoot > innerW && innerW > 0 {
+		scale := float64(innerW-3*gap) / float64(vehW+autoW+saveW+closeW)
+		vehW = int32(float64(vehW) * scale)
+		autoW = int32(float64(autoW) * scale)
+		saveW = int32(float64(saveW) * scale)
+		closeW = innerW - 3*gap - vehW - autoW - saveW
+	}
 	if dlg.btnVehDB != 0 {
-		fnMoveWindow.Call(uintptr(dlg.btnVehDB), uintptr(pad), uintptr(footY), 198, 30, 1)
+		fnMoveWindow.Call(uintptr(dlg.btnVehDB), uintptr(pad), uintptr(footY), uintptr(vehW), uintptr(btnH), 1)
 	}
 	if dlg.btnAutoPopup != 0 {
-		fnMoveWindow.Call(uintptr(dlg.btnAutoPopup), uintptr(pad+204), uintptr(footY), 166, 30, 1)
+		fnMoveWindow.Call(uintptr(dlg.btnAutoPopup), uintptr(pad+vehW+gap), uintptr(footY), uintptr(autoW), uintptr(btnH), 1)
 	}
-	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-closeW), uintptr(footY), uintptr(closeW), 30, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnSave), uintptr(cw-pad-closeW-8-saveW), uintptr(footY), uintptr(saveW), 30, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-closeW), uintptr(footY), uintptr(closeW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnSave), uintptr(cw-pad-closeW-gap-saveW), uintptr(footY), uintptr(saveW), uintptr(btnH), 1)
 	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 1)
 }
 
@@ -487,8 +538,9 @@ func projPropsDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 720
-			mmi.MinTrackSize.Y = 420
+			minW, minH := uiClampClientToScreen(uiPx32(720), uiPx32(440))
+			mmi.MinTrackSize.X = minW
+			mmi.MinTrackSize.Y = minH
 			return 0
 		}
 	case gWMSize:
@@ -604,6 +656,9 @@ func projPropsDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 				UserFields:    uf,
 			}
 			if g.guardarMetadatosProyecto(meta) {
+				if g.projPath == "" {
+					g.autoGuardarProyectoEnBiblioteca()
+				}
 				g.actualizarTituloYEstado(tr("st_pp_saved", "Metadatos del proyecto actualizados (.bproj)."))
 			}
 			fnDestroyWindow.Call(uintptr(hwnd))

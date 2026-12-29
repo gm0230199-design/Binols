@@ -258,7 +258,7 @@ func (g *guiAppState) guardarProyectoBProjGUI() {
 	dst := g.projPath
 	if dst == "" {
 		defName := g.proyecto.Name + ".bproj"
-		flt := makeFilterUTF16("Proyecto Binols (*.bproj)", "*.bproj", "Todos (*.*)", "*.*")
+		flt := makeFilterUTF16(tr("flt_bproj", "Binols Project (*.bproj)"), "*.bproj", tr("flt_all", "All Files (*.*)"), "*.*")
 		p, ok := dialogGuardarArchivo(g.hwnd, tr("m_save_proj", "Guardar proyecto (.bproj)..."), defName, flt)
 		if !ok {
 			return
@@ -284,7 +284,7 @@ func (g *guiAppState) guardarProyectoBProjGUI() {
 
 // abrirProyectoBProjGUI abre un diálogo para seleccionar y cargar un archivo .bproj.
 func (g *guiAppState) abrirProyectoBProjGUI() {
-	flt := makeFilterUTF16("Proyecto Binols (*.bproj)", "*.bproj", "Todos (*.*)", "*.*")
+	flt := makeFilterUTF16(tr("flt_bproj", "Binols Project (*.bproj)"), "*.bproj", tr("flt_all", "All Files (*.*)"), "*.*")
 	if p, ok := dialogAbrirArchivo(g.hwnd, tr("m_open_proj", "Abrir proyecto (.bproj)..."), flt); ok {
 		g.cargarProyectoBProj(p)
 	}
@@ -385,6 +385,7 @@ func (g *guiAppState) cambiarVersionProyectoGUI(idx int) {
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
+	g.notificarVistasFlotantes()
 	ver := g.proyecto.Versions[idx]
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_ver_switched", "Versión activa: %d/%d '%s' (%d B diff vs Original)"),
 		idx+1, len(g.proyecto.Versions), ver.Name, ver.DiffCount))

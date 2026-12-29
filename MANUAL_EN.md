@@ -1,6 +1,6 @@
-# User Manual — Binols 7.2.4
+# User Manual — Binols 7.2.5
 
-> **Binols 7.2.4** is a native ECU map editor for Windows x64 (Windows 10 / Windows 11), written in pure Go (`CGO_ENABLED=0`), with zero external dependencies, 100% offline operation, and a dark Win32 interface in **36 languages**.
+> **Binols 7.2.5** is a native ECU map editor for Windows x64 (Windows 10 / Windows 11), written in pure Go (`CGO_ENABLED=0`), with zero external dependencies, 100% offline operation, and a dark Win32 interface in **36 languages**.
 
 ---
 
@@ -10,13 +10,13 @@ All packages are **100% self-contained (`CGO_ENABLED=0`, zero runtime dependenci
 
 | Package | OS | Usage |
 |---|---|---|
-| [**`Binols-7.2.4-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.4-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | All-in-one installer embedding `binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`, fonts, Neural Engine v3, and manuals. Installs into `%LOCALAPPDATA%\binols` with no administrator rights required. |
-| [**`binols-7.2.4-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.4-win64.zip) | **Windows 10 / 11 (x64)** | Portable mode: extract anywhere and run `binols-gui.exe` (or `binols.exe ui`). |
-| [**`binols-7.2.4-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.4-linux-amd64.zip) | **Linux (x86_64)** | Extract and run `bash install-linux.sh` or `./binols ui`. |
-| [**`binols-7.2.4-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.4-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Extract and run `bash install-macos.sh`. |
+| [**`Binols-7.2.5-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.5-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | All-in-one installer embedding `binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`, fonts, Neural Engine v3, and manuals. Installs into `%LOCALAPPDATA%\binols` with no administrator rights required. |
+| [**`binols-7.2.5-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-win64.zip) | **Windows 10 / 11 (x64)** | Portable mode: extract anywhere and run `binols-gui.exe` (or `binols.exe ui`). |
+| [**`binols-7.2.5-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-linux-amd64.zip) | **Linux (x86_64)** | Extract and run `bash install-linux.sh` or `./binols ui`. |
+| [**`binols-7.2.5-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Extract and run `bash install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All** | SHA-256 cryptographic checksums to verify every package. |
 
-- **Windows Defender / SmartScreen note:** Because **Binols** is free/non-commercial software without a paid commercial EV Authenticode certificate, Windows 11 may display a SmartScreen warning on the `.exe` installer. You can always use the portable **`binols-7.2.4-win64.zip`** archive and verify its integrity against `SHA256SUMS.txt`.
+- **Windows Defender / SmartScreen note:** Because **Binols** is free/non-commercial software without a paid commercial EV Authenticode certificate, Windows 11 may display a SmartScreen warning on the `.exe` installer. You can always use the portable **`binols-7.2.5-win64.zip`** archive and verify its integrity against `SHA256SUMS.txt`.
 - **CLI mode:** Run `binols.exe --help` or `binols.exe --help-474` for scripting and all **111 WinOLS-style CLI subcommands**.
 
 ---
@@ -43,7 +43,7 @@ All packages are **100% self-contained (`CGO_ENABLED=0`, zero runtime dependenci
 - **Compare with another binary (Diff)**: accessible from `Project → Compare with another binary`, `Cmp ▾ → Load compare binary`, or Drag & Drop. Updates `Cmp:`, registers the version in `.bproj`, and refreshes all diff highlights across 2D Table, 2D Chart, 2D Bin HD, 3D View, and Hexdump.
 - **View Original Preview (`View Orig` / `O`)**: toggles between current Modified values and Original/Reference values without overwriting any edit (unlike `Del`/`F11` which restores bytes).
 - **Project Properties & Vehicle Catalog on Import**: when opening a `.bin`, Project Properties lets you set Make/Model/Engine/ECU/HW/SW (toggleable via **`On import: ON/OFF`** inside Project Properties).
-- **Local Projects Manager (`.bproj`)**: open from `Project → PC Projects Manager (.bproj)...` to browse, search, open (double-click), and save `.bproj` projects stored in `Documents\Binols Projects` and `%APPDATA%\Binols`.
+- **Local Projects Manager (`.bproj`) & Auto-Detection (`Ctrl+Shift+O`)**: open from `Project → PC Projects Manager (.bproj)...` (or `Ctrl+Shift+O`) to browse, search, open, and save `.bproj` projects stored in `Documents\Binols Projects`. When importing a `.bin`, Binols automatically scans your local project database for identical (100% CRC32) or similar (SW ID / byte similarity ≥75%) projects and offers 1-click **Open existing project**, **Import maps & metadata**, or **Create new project**.
 - **Multi-Map Simultaneous Viewing (`Pin`) & Auto-Saved Perspective**: right-click any map → *Open in Separate Window (Pin)* or click **`Pin`** on any detached floating view to keep 2+ independent maps side by side. Floating window geometry automatically saves and restores its perspective.
 - **Automatic `.a2l` Flash Base Alignment**: loading an `.a2l` over an already open `.bin` automatically detects standard flash base offsets (`0x800000`, etc.), clears stale filters, and selects the first valid 2D map.
 
@@ -65,14 +65,14 @@ All packages are **100% self-contained (`CGO_ENABLED=0`, zero runtime dependenci
 
 ### 3. 3D View
 - **Stable Win32 `CreateDIBSection` Renderer**: persistent DIB compositor prevents intermittent blank frames when switching quickly between maps.
-- **Synchronized 2D ↔ 3D Selection**: selections made in 2D Table remain highlighted in 3D View. Click to pick a vertex, **`Ctrl+Click`** to extend a 3D range, and **`Shift+Drag` vertically** to raise/lower the entire selection in Z with atomic `Ctrl+Z`.
+- **Synchronized 2D ↔ 3D Selection & Editing**: selections made in 2D Table remain highlighted on the 3D mesh in amber. Click to pick a vertex, **`Ctrl+Drag`** to box-select an area on the 3D surface (`Ctrl+Click` extends a range), press **`Enter`** to apply values/expressions to the whole selection, or use **`Shift+Drag` vertically**, `+`/`-`, `Shift+5`, and `F11` with atomic `Ctrl+Z`.
 - **Navigation & Context Menu**: Left-drag rotates (`Yaw`/`Pitch`), Right-drag pans, **short Right-click** opens the 3D context menu (`F2` Properties, `View Orig`, Axis Swap, Smooth, Restore), Wheel zooms, Double-click resets camera; keys `1`–`4` cameras, `W` wireframe, `Z` vertical scale, `B` workshop background.
 
 ### 4. Hexdump Pro Controls & `Ctrl+F` Search
-- **Defined Maps Highlighted in Color**: defined maps (A2L/KP/XDF/My Maps) are color-highlighted directly inside the Hexdump (toggleable via the **`Maps`** pill). Click the **`2D Wave`** pill to jump directly to the continuous 2D waveform at the current offset.
+- **Clean Map Outline & Click-to-Open in Hexdump**: defined maps (A2L/DAM/KP/XDF/CSV/My Maps) are drawn with a clean uniform 1px outer outline, subtle background tint, and clickable name tags (`▸ MapName (RxC)`) right in Hexdump (toggleable via **`Maps`**). Click any map tag or double-click any byte inside a map to open it directly in 2D Table. Click **`2D Wave`** to jump to the continuous 2D waveform at the current offset.
 - **Leading Zeros (`000` pill, ON by default)**: pads 8-bit (`%03d`), 16-bit (`%05d`, e.g. `00515`), and 32-bit (`%010d`) decimal cells for clean alignment; signed negatives (`+/-`) keep a clean minus sign (`-135`).
 - **Row Density (`Rows` pill) & Columns (`C-`/`C+` or `M`/`W`)**, plus `Ctrl+Left`/`Right` byte-phase alignment, `Ctrl+J` relative origin, `J` pointer jump (`Alt+Left` back), `B` bargraph, and `O` 8-category minimap legend.
-- **Search in Hexdump (`Ctrl+F` or `Find` pill)**: explicit mode toggle for **`Decimal (8/16/32-bit)`** (single value OR space-separated sequence such as `515 1284 3340` respecting LoHi/HiLo, Signed/Float, and `±Tol`), **`Hex Bytes`** (`FA 00 70 6E`), and **`ASCII`** (`BOSCH`).
+- **Search in Hexdump (`Ctrl+F` or `Find` pill)**: explicit mode toggle for **`Decimal (8/16/32-bit)`** (single value OR space-separated sequence such as `515 1284 3340` respecting LoHi/HiLo, Signed/Float, and `±Tol`), **`Hex Bytes`** (`FA 00 70 6E`), and **`ASCII`** (`BOSCH`). Clicking a match jumps to Hexdump and highlights the **full matched byte/character span** in both Hex and ASCII columns.
 - **Optional Auto Map Detection**: disabled by default on `.bin` open; enable anytime in `ECU → Auto-detect potential maps on open` or run on demand via `ECU → Detect potential maps`.
 
 ---
@@ -92,7 +92,8 @@ Click **`⚙`** (top-right) or `View / Misc → ⚙ Themes / Appearance...` for 
 |---|---|---|---|
 | **WinOLS Map Pack (`.kp`)** | Yes (v1xx–v8xx) | Yes (v292) | Full binary parser for `"intern"` ZIP databases (WinOLS 2/4/5) + inline v1xx. Real ROM addresses, `DataOrg` (`2=16b HiLo`, `3=16b LoHi`, `4/5=32b`, `6/7=F32`), `Signed`, `Reciprocal (F/X+O)`, `Transposed`, WinOLS Folders, and X/Y EPROM axes. |
 | **WinOLS Project (`.ols` / `.olsx`)** | Yes (unencrypted) | Yes (`.ols` v800) | Extracts Original + Modified ROM versions (Auto-Diff), vehicle metadata, Kennfeld maps, and automatic classic WinOLS reciprocal scaling (e.g. Digifant `Rev. Limiter`). |
-| **ASAM ASAP2 / DAMOS (`.a2l`)** | Yes (1.61/1.71) | Yes (1.61) | Multi-line & single-line `/begin.../end`, `""` escaped strings, `RAT_FUNC`, `FIX_AXIS_PAR_LIST`, auto flash-base alignment, and 1-click offline Bosch DAMOS translator (`Ctrl+Alt+T`). |
+| **ASAM ASAP2 / DAMOS (`.a2l`, `.dam`)** | Yes (1.61/1.71 + `.dam`) | Yes (1.61) | Multi-line & single-line `/begin.../end`, native Bosch DAMOS `.dam` (`/FWE`, `/KLI`, `/KFW`, `/STU`, `/UMR`, `/FKT` + `FESTWERT`/`KENNLINIE`/`KENNFELD` with Windows-1252 umlauts and `.dam`-renamed-to-`.a2l` fallback), `RAT_FUNC`, auto flash-base alignment, and 1-click offline DAMOS translator (`Ctrl+Alt+T`). |
+| **CSV Map Packs (`.csv`)** | Yes (WinOLS/Binols/DAMOS) | Yes | Auto-detects `;`, `,`, and `\t` delimiters, WinOLS headers (`IdName`, `FolderName`, `StartAddr`, `Size` e.g. `16x11`, `DataOrg`, `bSigned`, decimal commas), and Drag & Drop auto-detection (Map Pack vs Datalog). |
 | **TunerPro (`.xdf`)** | Yes (XML + v1.11) | Yes (XML) | Supports modern XML `<XDFFORMAT>` v1.50–1.70 (`<DEFAULTS>`, `<BASEOFFSET>`, Latin-1 sanitization) and legacy text v1.11 (`%%HEADER%%`/`%%TABLE%%`/`%%CONSTANT%%`). |
 | **VAG Flash (`.frf` / `.sgo` / `.odx`)** | Yes (BYO-key) | Extracted `.bin` | Clean-room ISO 22901 ODX-F XML, ZIP, XOR, AES-128-CBC, and LZSS extractor with local DPAPI key vault (zero bundled proprietary keys). |
 | **Binaries & Hex (`.bin`/`.ori`/`.mod`/`.bak`/`.hex`/`.s19`-`.s37`)** | Yes | Yes (atomic + `.bak`) | Preflight OOB check, automatic `.bak` backup, 90 ECU checksum profiles (incl. Bosch ME7.1/7.5 + TriCore RSA), and bidirectional format conversion (`Ctrl+Shift+S`). |
@@ -123,7 +124,8 @@ Click **`⚙`** (top-right) or `View / Misc → ⚙ Themes / Appearance...` for 
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+O` / `Ctrl+B` | Open Definition (`.a2l`/`.xdf`/`.kp`/`.ols`) / Open Binary (`.bin`/`.hex`/`.s19`) |
+| `Ctrl+O` / `Ctrl+B` | Open Definition (`.a2l`/`.dam`/`.xdf`/`.kp`/`.ols`/`.csv`) / Open Binary (`.bin`/`.hex`/`.s19`) |
+| `Ctrl+Shift+O` | Open Local Projects Database (`.bproj`) |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save Binary (`.bak` + auto-checksum) / Save As (`.bin`/`.hex`/`.s19`) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | `Ctrl+C` / `Ctrl+V` / `Ctrl+A` | Copy / Paste (Excel/WinOLS matrices or hex bytes) / Select All |

@@ -209,12 +209,14 @@ func mapListEntriesAEcu(ecuName string, entries []MapListEntry) *Ecu {
 			}
 		}
 		nota := ""
-		if strings.TrimSpace(e.Folder) != "" {
-			nota = "folder:" + strings.TrimSpace(e.Folder)
+		folder := strings.TrimSpace(e.Folder)
+		if folder != "" {
+			nota = "folder:" + folder
 		}
 		ecu.Caracteristicas = append(ecu.Caracteristicas, Characteristic{
 			Nombre:      strings.TrimSpace(e.Name),
 			Descripcion: strings.TrimSpace(e.Description),
+			Folder:      folder,
 			Address:     addrPtr,
 			Format:      fmtVal,
 			ByteOrder:   bo,
@@ -258,10 +260,192 @@ func ExportarListaMapasCSV(ecu *Ecu, img *MemoryImage) string {
 	return buf.String()
 }
 
-// ImportarListaMapasCSV lee una lista CSV de definiciones de mapas y devuelve un *Ecu listo para cargar o fusionar.
+// EsCSVMapPack inspecciona la cabecera de un archivo .csv para distinguir si se trata de un
+// Map Pack / lista de mapas (WinOLS, Binols, DAMOS, ECM) frente a un Datalog de telemetría.
+func EsCSVMapPack(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	sample := raw
+	if len(sample) > 8192 {
+		sample = sample[:8192]
+	}
+	txt := decodeWindows1252ToUTF8(sample)
+	for _, line := range strings.Split(strings.ReplaceAll(txt, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		delim := detectCSVDelimiter(t)
+		r := csv.NewReader(strings.NewReader(t))
+		r.Comma = delim
+		r.LazyQuotes = true
+		cols, err := r.Read()
+		if err != nil || len(cols) < 2 {
+			continue
+		}
+		hasAddr, hasNameOrDims := false, false
+		for _, c := range cols {
+			k := normCSVHeaderKey(c)
+			switch k {
+			case "address", "addr", "startaddr", "fieldvaluesstartaddr", "adresse", "startadresse", "direccion", "mapaddress", "hexaddress":
+				hasAddr = true
+			case "name", "idname", "nombre", "bezeichnung", "map", "mapname", "rows", "cols", "columns", "size", "dataorg", "foldername", "folder":
+				hasNameOrDims = true
+			}
+		}
+		if hasAddr && hasNameOrDims {
+			return true
+		}
+		// Solo revisar primeras líneas no vacías (cabecera real)
+		if len(cols) >= 3 {
+			return false
+		}
+	}
+	return false
+}
+
+func normCSVHeaderKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(strings.Trim(s, "\"")))
+	var sb strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+func detectCSVDelimiter(headerLine string) rune {
+	inQ := false
+	cntSemi, cntComma, cntTab := 0, 0, 0
+	for i := 0; i < len(headerLine); i++ {
+		switch headerLine[i] {
+		case '"':
+			inQ = !inQ
+		case ';':
+			if !inQ {
+				cntSemi++
+			}
+		case ',':
+			if !inQ {
+				cntComma++
+			}
+		case '\t':
+			if !inQ {
+				cntTab++
+			}
+		}
+	}
+	if cntSemi >= cntComma && cntSemi >= cntTab && cntSemi > 0 {
+		return ';'
+	}
+	if cntTab > cntComma && cntTab > 0 {
+		return '\t'
+	}
+	return ','
+}
+
+func parseWinOLSCSVDataOrg(org, signedStr, boStr string) (string, string) {
+	u := strings.ToUpper(strings.TrimSpace(org))
+	signed := strings.EqualFold(strings.TrimSpace(signedStr), "1") ||
+		strings.EqualFold(strings.TrimSpace(signedStr), "true") ||
+		strings.EqualFold(strings.TrimSpace(signedStr), "yes") ||
+		strings.Contains(u, "SIGN") || strings.HasPrefix(u, "S") && (u == "SBYTE" || u == "SWORD" || u == "SLONG")
+	bo := strings.TrimSpace(boStr)
+	if bo == "" {
+		switch {
+		case strings.Contains(u, "HILO") || strings.Contains(u, "MOTOROLA") || strings.Contains(u, "MSB_LAST") || u == "BE":
+			bo = "MSB_LAST"
+		case strings.Contains(u, "LOHI") || strings.Contains(u, "INTEL") || strings.Contains(u, "MSB_FIRST") || u == "LE":
+			bo = "MSB_FIRST"
+		}
+	}
+	switch {
+	case strings.Contains(u, "FLOAT64") || strings.Contains(u, "DOUBLE"):
+		return "FLOAT64", bo
+	case strings.Contains(u, "FLOAT") || strings.Contains(u, "IEEE"):
+		return "FLOAT32", bo
+	case strings.Contains(u, "32") || strings.Contains(u, "LONG") || strings.Contains(u, "LOHILOHI") || strings.Contains(u, "HILOHILO"):
+		if signed {
+			return "SLONG", bo
+		}
+		return "ULONG", bo
+	case strings.Contains(u, "8BIT") || u == "EBYTE" || u == "BYTE" || u == "UBYTE" || u == "SBYTE" || u == "1" || u == "8":
+		if signed {
+			return "SBYTE", bo
+		}
+		return "UBYTE", bo
+	case strings.Contains(u, "16") || strings.Contains(u, "WORD") || u == "ELOHI" || u == "EHILO" || u == "2":
+		if signed {
+			return "SWORD", bo
+		}
+		return "UWORD", bo
+	}
+	return org, bo
+}
+
+func parseCSVFloatFlex(s string) (float64, bool) {
+	t := strings.TrimSpace(strings.ReplaceAll(s, ",", "."))
+	if t == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(t, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+func parseCSVDualDims(sz string) (int, int) {
+	s := strings.ToLower(strings.TrimSpace(sz))
+	s = strings.ReplaceAll(s, "×", "x")
+	s = strings.ReplaceAll(s, "*", "x")
+	if p := strings.IndexByte(s, 'x'); p > 0 {
+		a, err1 := strconv.Atoi(strings.TrimSpace(s[:p]))
+		b, err2 := strconv.Atoi(strings.TrimSpace(s[p+1:]))
+		if err1 == nil && err2 == nil && a >= 1 && b >= 1 {
+			return a, b
+		}
+	}
+	return 0, 0
+}
+
+// ImportarListaMapasCSV lee una lista CSV de definiciones de mapas (WinOLS Map Pack CSV con ';' o ',',
+// Binols CSV, DAMOS CSV y tabulados) y devuelve un *Ecu listo para cargar o fusionar.
 func ImportarListaMapasCSV(csvText, ecuName string) (*Ecu, error) {
-	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(csvText, "\uFEFF")))
+	cleanTxt := decodeWindows1252ToUTF8([]byte(csvText))
+	cleanTxt = strings.TrimPrefix(cleanTxt, "\uFEFF")
+	rawLines := strings.Split(strings.ReplaceAll(cleanTxt, "\r\n", "\n"), "\n")
+
+	// Localizar la línea real de cabecera (saltando líneas vacías o metadatos de comentario)
+	hdrLineIdx := -1
+	var delim rune = ','
+	for i, ln := range rawLines {
+		t := strings.TrimSpace(ln)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		d := detectCSVDelimiter(t)
+		rd := csv.NewReader(strings.NewReader(t))
+		rd.Comma = d
+		rd.LazyQuotes = true
+		cols, err := rd.Read()
+		if err != nil || len(cols) < 2 {
+			continue
+		}
+		hdrLineIdx = i
+		delim = d
+		break
+	}
+	if hdrLineIdx < 0 {
+		return nil, fmt.Errorf("el CSV no contiene filas de mapas")
+	}
+
+	r := csv.NewReader(strings.NewReader(strings.Join(rawLines[hdrLineIdx:], "\n")))
+	r.Comma = delim
 	r.FieldsPerRecord = -1
+	r.LazyQuotes = true
 	rows, err := r.ReadAll()
 	if err != nil {
 		return nil, fmt.Errorf("CSV de lista de mapas inválido: %w", err)
@@ -269,14 +453,23 @@ func ImportarListaMapasCSV(csvText, ecuName string) (*Ecu, error) {
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("el CSV no contiene filas de mapas")
 	}
+
 	colIdx := map[string]int{}
 	for i, h := range rows[0] {
-		colIdx[strings.ToLower(strings.TrimSpace(h))] = i
+		k := normCSVHeaderKey(h)
+		if k != "" {
+			if _, exists := colIdx[k]; !exists {
+				colIdx[k] = i
+			}
+		}
 	}
 	getCol := func(row []string, keys ...string) string {
 		for _, k := range keys {
 			if idx, ok := colIdx[k]; ok && idx < len(row) {
-				return strings.TrimSpace(row[idx])
+				v := strings.TrimSpace(row[idx])
+				if v != "" {
+					return v
+				}
 			}
 		}
 		return ""
@@ -284,37 +477,71 @@ func ImportarListaMapasCSV(csvText, ecuName string) (*Ecu, error) {
 
 	var entries []MapListEntry
 	for _, row := range rows[1:] {
-		nm := getCol(row, "name", "nombre", "id", "map")
-		if nm == "" {
+		idNm := getCol(row, "idname", "id", "symbol", "ident", "shortname")
+		fullNm := getCol(row, "name", "nombre", "bezeichnung", "mapname", "map")
+		desc := getCol(row, "description", "desc", "descripcion", "comment", "kommentar")
+		nm := fullNm
+		if idNm != "" {
+			nm = idNm
+			if desc == "" && fullNm != "" && !strings.EqualFold(fullNm, idNm) {
+				desc = fullNm
+			}
+		}
+		addrStr := getCol(row, "address", "addr", "startaddr", "fieldvaluesstartaddr", "adresse", "startadresse", "direccion", "mapaddress", "hexaddress", "offsethex")
+		if nm == "" && addrStr == "" {
 			continue
 		}
-		rowsN, _ := strconv.Atoi(getCol(row, "rows", "filas"))
-		colsN, _ := strconv.Atoi(getCol(row, "cols", "columns", "columnas"))
+		if nm == "" {
+			nm = "Map_" + addrStr
+		}
+		// Limpiar prefijo '$' estilo WinOLS en direcciones hex (ej. $1A240 -> 0x1A240)
+		addrClean := strings.TrimSpace(addrStr)
+		if strings.HasPrefix(addrClean, "$") {
+			addrClean = "0x" + addrClean[1:]
+		}
+
+		rowsN, _ := strconv.Atoi(getCol(row, "rows", "filas", "ysize", "nrows", "y"))
+		colsN, _ := strconv.Atoi(getCol(row, "cols", "columns", "columnas", "xsize", "ncols", "x"))
+		if rowsN < 1 && colsN < 1 {
+			if a, b := parseCSVDualDims(getCol(row, "size", "dims", "dimensions", "dimension", "groesse")); a > 0 && b > 0 {
+				colsN, rowsN = a, b
+			}
+		}
 		if rowsN < 1 {
 			rowsN = 1
 		}
 		if colsN < 1 {
 			colsN = 1
 		}
-		fac, errF := strconv.ParseFloat(getCol(row, "factor"), 64)
-		if errF != nil || fac == 0 {
+
+		fac, okF := parseCSVFloatFlex(getCol(row, "factor", "fieldvaluesfactor", "faktor", "zfactor", "mult"))
+		if !okF || fac == 0 {
 			fac = 1.0
 		}
-		off, _ := strconv.ParseFloat(getCol(row, "offset"), 64)
+		off, _ := parseCSVFloatFlex(getCol(row, "offset", "fieldvaluesoffset", "zoffset"))
+
+		rawOrg := getCol(row, "format", "dataorg", "type", "formato", "valuetype", "org", "organization", "datatype")
+		rawSigned := getCol(row, "bsigned", "signed", "sign")
+		rawBO := getCol(row, "byteorder", "endian", "order")
+		fmtNorm, boNorm := parseWinOLSCSVDataOrg(rawOrg, rawSigned, rawBO)
+
+		axX := strings.TrimPrefix(getCol(row, "axisxaddr", "axisxdataaddr", "xaxisaddr", "xaddr", "axisxstartaddr"), "$")
+		axY := strings.TrimPrefix(getCol(row, "axisyaddr", "axisydataaddr", "yaxisaddr", "yaddr", "axisystartaddr"), "$")
+
 		entries = append(entries, MapListEntry{
 			Name:        nm,
-			AddressHex:  getCol(row, "address", "addr", "direccion"),
+			AddressHex:  addrClean,
 			Rows:        rowsN,
 			Cols:        colsN,
-			Format:      getCol(row, "format", "type", "formato"),
-			ByteOrder:   getCol(row, "byteorder", "byte_order", "endian"),
+			Format:      fmtNorm,
+			ByteOrder:   boNorm,
 			Factor:      fac,
 			Offset:      off,
-			Unit:        getCol(row, "unit", "unidad"),
-			AxisXAddr:   getCol(row, "axisxaddr", "axis_x_addr"),
-			AxisYAddr:   getCol(row, "axisyaddr", "axis_y_addr"),
-			Description: getCol(row, "description", "desc", "descripcion"),
-			Folder:      getCol(row, "folder", "carpeta", "category"),
+			Unit:        getCol(row, "unit", "fieldvaluesunit", "unidad", "einheit", "zunit"),
+			AxisXAddr:   axX,
+			AxisYAddr:   axY,
+			Description: desc,
+			Folder:      getCol(row, "folder", "foldername", "carpeta", "category", "group", "gruppe", "ordner"),
 		})
 	}
 	if len(entries) == 0 {

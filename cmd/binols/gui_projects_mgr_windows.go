@@ -11,6 +11,7 @@ package main
 
 import (
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,12 +25,31 @@ import (
 )
 
 const (
-	idPmEdtFilter = 9540
-	idPmBtnOpen   = 9541
-	idPmBtnSave   = 9542
+	idPmEdtFilter  = 9540
+	idPmBtnOpen    = 9541
+	idPmBtnSave    = 9542
 	idPmBtnRefresh = 9543
-	idPmBtnClose  = 9544
+	idPmBtnClose   = 9544
+
+	// T8: Acciones del popup de autodetección de proyecto existente/similar al importar .bin
+	idSimProjOpen       = 1726
+	idSimProjImportMaps = 1727
+	idSimProjNew        = 1728
 )
+
+type matchLocalProjectResult struct {
+	Path       string
+	Name       string
+	Vehicle    string
+	ECU        string
+	SWNumber   string
+	MapCount   int
+	Versions   int
+	Score      int // 0..100
+	ExactMatch bool
+}
+
+var pendingSimProjectMatch *matchLocalProjectResult
 
 type localProjectEntry struct {
 	Path      string
@@ -188,7 +208,7 @@ func (g *guiAppState) abrirGestorProyectosLocales() {
 	hInst, _, _ := fnGetModuleHandleW.Call(0)
 	style := uintptr(gWSOverlappedWindow | gWSClipChildren)
 	exStyle := uintptr(0x00000100)
-	cw, ch := uiPx32(820), uiPx32(500)
+	cw, ch := uiClampClientToScreen(uiPx32(820), uiPx32(500))
 	dlgW, dlgH := ajustarTamanoVentanaCliente(cw, ch, uint32(style), uint32(exStyle))
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
@@ -315,11 +335,221 @@ func (st *projectsMgrDlgState) guardarActualEnBiblioteca() {
 }
 
 func (st *projectsMgrDlgState) visibleRows() int {
-	v := int((st.listRect.Bottom - (st.listRect.Top + 26)) / 26)
+	rowH := uiPx32(26)
+	hdrH := uiPx32(26)
+	v := int((st.listRect.Bottom - (st.listRect.Top + hdrH)) / rowH)
 	if v < 1 {
 		v = 1
 	}
 	return v
+}
+
+// buscarProyectoSimilarEnBiblioteca escanea los proyectos .bproj locales (estilo WinOLS)
+// para detectar si el binario importado ya existe (CRC32 exacto = 100%) o coincide por SW/similitud (>=75%).
+func buscarProyectoSimilarEnBiblioteca(binBytes []byte, swID, ecuSummary string, extraDirs ...string) *matchLocalProjectResult {
+	if len(binBytes) < 256 {
+		return nil
+	}
+	binCRC := crc32.ChecksumIEEE(binBytes)
+	swNorm := strings.ToUpper(strings.TrimSpace(swID))
+	entries := escanearProyectosLocalesPC(extraDirs...)
+	var best *matchLocalProjectResult
+
+	for _, ent := range entries {
+		prj, err := binols.CargarProyectoBProj(ent.Path)
+		if err != nil || prj == nil || len(prj.OrigBytes) == 0 {
+			continue
+		}
+		score := 0
+		exact := false
+		if len(prj.OrigBytes) == len(binBytes) {
+			if crc32.ChecksumIEEE(prj.OrigBytes) == binCRC {
+				score = 100
+				exact = true
+			} else {
+				// Comprobar versiones guardadas por si se importa un archivo modificado ya registrado
+				for vi := range prj.Versions {
+					if vBytes, errV := prj.ReconstruirVersion(vi); errV == nil && len(vBytes) == len(binBytes) && crc32.ChecksumIEEE(vBytes) == binCRC {
+						score = 100
+						exact = true
+						break
+					}
+				}
+				if !exact {
+					// Comparación rápida por muestreo uniforme (256 puntos × 64 B)
+					nSamp := 256
+					step := len(binBytes) / nSamp
+					if step < 64 {
+						step = 64
+					}
+					matchedB, totalB := 0, 0
+					for off := 0; off+64 <= len(binBytes); off += step {
+						for k := 0; k < 64; k++ {
+							if binBytes[off+k] == prj.OrigBytes[off+k] {
+								matchedB++
+							}
+							totalB++
+						}
+					}
+					if totalB > 0 {
+						simPct := (matchedB * 100) / totalB
+						if simPct > score {
+							score = simPct
+						}
+					}
+					// Bonificación si coincide exactamente el Software ID de la ECU
+					pSW := strings.ToUpper(strings.TrimSpace(prj.Metadata.SWNumber))
+					if swNorm != "" && len(swNorm) >= 6 && pSW != "" && (strings.Contains(pSW, swNorm) || strings.Contains(swNorm, pSW)) {
+						if score < 92 {
+							score = 92
+						}
+					}
+				}
+			}
+		}
+		if score < 75 {
+			continue
+		}
+		mapCnt := 0
+		if prj.Ecu != nil {
+			mapCnt = len(prj.Ecu.Caracteristicas)
+		}
+		cand := &matchLocalProjectResult{
+			Path:       ent.Path,
+			Name:       ent.Name,
+			Vehicle:    strings.TrimSpace(prj.Metadata.Vehicle),
+			ECU:        strings.TrimSpace(prj.Metadata.EcuType),
+			SWNumber:   strings.TrimSpace(prj.Metadata.SWNumber),
+			MapCount:   mapCnt,
+			Versions:   len(prj.Versions),
+			Score:      score,
+			ExactMatch: exact,
+		}
+		if best == nil || cand.Score > best.Score || (cand.Score == best.Score && cand.MapCount > best.MapCount) {
+			best = cand
+		}
+	}
+	return best
+}
+
+// autoGuardarProyectoEnBiblioteca guarda el proyecto actual en la carpeta local de biblioteca (.bproj)
+// si aún no tiene ruta .bproj asignada, para que aparezca en el Gestor y en la autodetección (T8).
+func (g *guiAppState) autoGuardarProyectoEnBiblioteca() string {
+	if g == nil || g.img == nil {
+		return ""
+	}
+	g.asegurarProyectoInicializado()
+	if g.proyecto == nil {
+		return ""
+	}
+	dst := g.projPath
+	if dst == "" {
+		dir := rutaCarpetaProyectosBinols()
+		_ = os.MkdirAll(dir, 0o755)
+		base := strings.TrimSpace(g.proyecto.Metadata.Vehicle)
+		if base == "" && g.binPath != "" {
+			base = strings.TrimSuffix(filepath.Base(g.binPath), filepath.Ext(g.binPath))
+		}
+		if g.proyecto.Metadata.SWNumber != "" && !strings.Contains(strings.ToLower(base), strings.ToLower(g.proyecto.Metadata.SWNumber)) {
+			base += "_" + g.proyecto.Metadata.SWNumber
+		}
+		repl := strings.NewReplacer("/", "_", "\\", "_", ":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_", " ", "_")
+		base = strings.Trim(repl.Replace(base), "_")
+		if base == "" {
+			base = "binols_project"
+		}
+		dst = filepath.Join(dir, base+".bproj")
+		g.proyecto.Name = base
+	}
+	if err := binols.GuardarProyectoBProj(dst, g.proyecto); err != nil {
+		return ""
+	}
+	g.projPath = dst
+	registrarArchivoReciente(dst)
+	return dst
+}
+
+// importarMapasDeProyectoSimilar transfiere los mapas y metadatos de un proyecto similar
+// de la biblioteca sobre el binario actualmente cargado (sin sobrescribir los bytes del binario).
+func (g *guiAppState) importarMapasDeProyectoSimilar(projPath string) bool {
+	if g == nil || g.img == nil || projPath == "" {
+		return false
+	}
+	prj, err := binols.CargarProyectoBProj(projPath)
+	if err != nil || prj == nil {
+		return false
+	}
+	if prj.Ecu != nil && len(prj.Ecu.Caracteristicas) > 0 {
+		g.ecu = prj.Ecu
+		g.a2lPath = filepath.Base(projPath)
+		g.a2l = nil
+		g.selCharIdx = -1
+		g.sincronizarEndianDesdeEcu()
+		g.postCargarDefinicionECU(projPath, "ProjectDB")
+	}
+	g.asegurarProyectoInicializado()
+	if g.proyecto != nil {
+		g.proyecto.Metadata = prj.Metadata
+		if prj.Ecu != nil {
+			g.proyecto.Ecu = prj.Ecu
+		}
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_sim_proj_imported", "Imported maps & metadata from similar project: %s"), filepath.Base(projPath)))
+	return true
+}
+
+// ofrecerProyectoSimilarAlImportar comprueba al importar un .bin si ya existe un proyecto idéntico
+// o similar en la biblioteca local y despliega un menú oscuro en 1 clic (T8).
+func (g *guiAppState) ofrecerProyectoSimilarAlImportar(rutaBin string) bool {
+	if g == nil || g.hwnd == 0 || len(g.imgOrig) == 0 {
+		return false
+	}
+	if os.Getenv("BINOLS_NO_IMPORT_POPUP") == "1" || strings.HasPrefix(strings.ToLower(rutaBin), strings.ToLower(os.TempDir())) {
+		return false
+	}
+	m := buscarProyectoSimilarEnBiblioteca(g.imgOrig, g.perfilECU.SoftwareID, g.perfilECU.Resumen())
+	if m == nil {
+		return false
+	}
+	pendingSimProjectMatch = m
+	tag := fmt.Sprintf("%s (%d%%", m.Name, m.Score)
+	if m.MapCount > 0 {
+		tag += fmt.Sprintf(", %d maps", m.MapCount)
+	}
+	tag += ")"
+	items := []darkMenuItem{
+		{id: idSimProjOpen, label: fmt.Sprintf(tr("sim_proj_open", "Open existing project: %s"), tag)},
+		{id: idSimProjImportMaps, label: tr("sim_proj_imp_maps", "Import maps & metadata onto this file")},
+		{isSep: true},
+		{id: idSimProjNew, label: tr("sim_proj_new", "Create new project (Project Properties)")},
+	}
+	var rc gRect
+	fnGetWindowRect.Call(uintptr(g.hwnd), uintptr(unsafe.Pointer(&rc)))
+	cx := rc.Left + (rc.Right-rc.Left)/2 - uiPx32(140)
+	cy := rc.Top + (rc.Bottom-rc.Top)/3
+	g.mostrarPopupOscuroEnXY(cx, cy, items)
+	return true
+}
+
+func (g *guiAppState) ejecutarAccionProyectoSimilar(cmdID uint16) bool {
+	m := pendingSimProjectMatch
+	pendingSimProjectMatch = nil
+	if m == nil {
+		return false
+	}
+	switch cmdID {
+	case idSimProjOpen:
+		g.cargarProyectoBProj(m.Path)
+		return true
+	case idSimProjImportMaps:
+		return g.importarMapasDeProyectoSimilar(m.Path)
+	case idSimProjNew:
+		if activeUIConfig.ShowProjPropsOnImport {
+			g.abrirDialogoPropiedadesProyecto()
+		}
+		return true
+	}
+	return false
 }
 
 func (st *projectsMgrDlgState) relayout() {
@@ -361,8 +591,9 @@ func projectsMgrWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 560
-			mmi.MinTrackSize.Y = 360
+			minW, minH := uiClampClientToScreen(uiPx32(580), uiPx32(360))
+			mmi.MinTrackSize.X = minW
+			mmi.MinTrackSize.Y = minH
 			return 0
 		}
 	case gWMSize:
@@ -400,30 +631,32 @@ func projectsMgrWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 				fillSolidRect(dc, 0, 0, cw, ch, th.Bg.r, th.Bg.g, th.Bg.b)
 
 				lr := st.listRect
+				hdrH := uiPx32(26)
+				rowH := uiPx32(26)
 				listBg := darkenRGB(th.Bg, 0.14)
 				fillSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, listBg.r, listBg.g, listBg.b)
 				frameSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, th.Border.r, th.Border.g, th.Border.b)
-				fillSolidRect(dc, lr.Left+1, lr.Top+1, lr.Right-1, lr.Top+26, th.Panel.r, th.Panel.g, th.Panel.b)
+				fillSolidRect(dc, lr.Left+1, lr.Top+1, lr.Right-1, lr.Top+hdrH, th.Panel.r, th.Panel.g, th.Panel.b)
 				drawTextAt(dc, st.fontMono, tr("pm_list_hdr", "Project                  | Vehicle / ECU                  | Ver | Modified"),
-					lr.Left+10, lr.Top+1, lr.Right-18, lr.Top+26, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+					lr.Left+10, lr.Top+1, lr.Right-18, lr.Top+hdrH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 
 				vis := st.visibleRows()
 				total := len(st.filtered)
 				rightLim := lr.Right - 16
 				if total == 0 {
 					drawTextAt(dc, st.fontUI, tr("pm_empty", "No hay proyectos .bproj aún. Pulsa 'Guardar actual aquí' para empezar tu biblioteca."),
-						lr.Left+12, lr.Top+38, rightLim-12, lr.Top+68, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000)
+						lr.Left+12, lr.Top+hdrH+12, rightLim-12, lr.Top+hdrH+42, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000)
 				}
 				for i := 0; i < vis && st.scroll+i < total; i++ {
 					idx := st.scroll + i
 					e := st.filtered[idx]
-					ry := lr.Top + 26 + int32(i)*26
+					ry := lr.Top + hdrH + int32(i)*rowH
 					if idx == st.selRow {
 						selBg := blendRGB(th.Panel, th.Accent, 0.28)
-						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+26, selBg.r, selBg.g, selBg.b)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+rowH, selBg.r, selBg.g, selBg.b)
 					} else if i%2 == 1 {
 						altBg := blendRGB(listBg, th.Panel, 0.25)
-						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+26, altBg.r, altBg.g, altBg.b)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+rowH, altBg.r, altBg.g, altBg.b)
 					}
 					vehEcu := strings.TrimSpace(e.Vehicle + " " + e.ECU)
 					if vehEcu == "" {
@@ -437,14 +670,14 @@ func projectsMgrWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 						vehEcu = string([]rune(vehEcu)[:29]) + "…"
 					}
 					line := fmt.Sprintf("%-24s | %-30s | %3d | %s", nm, vehEcu, e.Versions, e.ModTime.Format("2006-01-02 15:04"))
-					drawTextAt(dc, st.fontMono, line, lr.Left+10, ry, rightLim-4, ry+26, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+					drawTextAt(dc, st.fontMono, line, lr.Left+10, ry, rightLim-4, ry+rowH, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 				}
 				if total > vis {
-					st.vScroll.Draw(dc, lr.Right-15, lr.Top+26, lr.Right-1, lr.Bottom-1, st.scroll, vis, total)
+					st.vScroll.Draw(dc, lr.Right-15, lr.Top+hdrH, lr.Right-1, lr.Bottom-1, st.scroll, vis, total)
 				} else {
 					st.vScroll.visible = false
 				}
-				drawTextAt(dc, st.fontUI, st.statusText, lr.Left, lr.Bottom+4, lr.Right, lr.Bottom+22, th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+				drawTextAt(dc, st.fontUI, st.statusText, lr.Left, lr.Bottom+uiPx32(4), lr.Right, lr.Bottom+uiPx32(22), th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 
 				fnBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), mdc, 0, 0, gSRCCOPY)
 				fnSelectObject.Call(mdc, oldB)
@@ -472,8 +705,10 @@ func projectsMgrWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
-		if x >= st.listRect.Left && x < st.listRect.Right-16 && y >= st.listRect.Top+26 && y < st.listRect.Bottom {
-			row := st.scroll + int((y-(st.listRect.Top+26))/26)
+		hdrH := uiPx32(26)
+		rowH := uiPx32(26)
+		if x >= st.listRect.Left && x < st.listRect.Right-16 && y >= st.listRect.Top+hdrH && y < st.listRect.Bottom {
+			row := st.scroll + int((y-(st.listRect.Top+hdrH))/rowH)
 			if row >= 0 && row < len(st.filtered) {
 				st.selRow = row
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
@@ -483,8 +718,10 @@ func projectsMgrWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 	case gWMLButtonDbl:
 		x := int32(int16(lParam & 0xFFFF))
 		y := int32(int16((lParam >> 16) & 0xFFFF))
-		if x >= st.listRect.Left && x < st.listRect.Right-16 && y >= st.listRect.Top+26 && y < st.listRect.Bottom {
-			row := st.scroll + int((y-(st.listRect.Top+26))/26)
+		hdrH := uiPx32(26)
+		rowH := uiPx32(26)
+		if x >= st.listRect.Left && x < st.listRect.Right-16 && y >= st.listRect.Top+hdrH && y < st.listRect.Bottom {
+			row := st.scroll + int((y-(st.listRect.Top+hdrH))/rowH)
 			if row >= 0 && row < len(st.filtered) {
 				st.selRow = row
 				st.abrirSeleccionado()

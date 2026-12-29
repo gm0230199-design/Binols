@@ -71,7 +71,7 @@ type a2lImportDialogState struct {
 var activeA2LImpDlg *a2lImportDialogState
 
 func (g *guiAppState) abrirSelectorA2LArchivo() {
-	flt := makeFilterUTF16("Archivos A2L (*.a2l)", "*.a2l", "Todos (*.*)", "*.*")
+	flt := makeFilterUTF16(tr("flt_a2l_dam", "ASAP2 / DAMOS (*.a2l;*.dam)"), "*.a2l;*.dam", tr("flt_all", "All Files (*.*)"), "*.*")
 	if p, ok := dialogAbrirArchivo(g.hwnd, tr("a2l_imp_title", "Importación Selectiva A2L y Compatibilidad ROM"), flt); ok {
 		g.abrirDialogoImportarA2LSelectivo(p, nil, nil)
 	}

@@ -2,6 +2,26 @@
 
 All notable changes to **Binols** are documented in this file.
 
+## [7.2.5] — 2026-12-29
+
+### Added
+- **Native Bosch DAMOS (`.dam`) Parser (`dam.go`)**: Imports classic Bosch DAMOS slash-command files (`/FWE`, `/KLI`, `/KFW`, `/GKF`, `/STU`, `/UMR`, `/FKT`, `/GRUPPE`, `/SPZ`) with Windows-1252/Latin-1 umlaut decoding, axis links, conversion factors/offsets, and WinOLS folders, plus DCM/DAMOS keyword blocks (`FESTWERT`, `KENNLINIE`, `KENNFELD`, `GRUPPENKENNFELD`). Also auto-detects `.dam` files renamed to `.a2l`.
+- **Universal WinOLS / Map Pack `.csv` Importer (`maplist_io.go`)**: Auto-detects `;`, `,`, and `\t` delimiters, WinOLS headers (`IdName`, `FolderName`, `StartAddr`/`Fieldvalues.StartAddr`, `Size` e.g. `16x11`, `DataOrg` e.g. `eLoHi`/`eHiLo`/`eByte`, `bSigned`, decimal commas `0,75`, X/Y axis addresses). Supported in `Ctrl+O`, `Import WinOLS / DAMOS / CSV`, and Drag & Drop (auto-distinguishes Map Pack `.csv` from Datalog `.csv`).
+- **WinOLS-Style Project Database Auto-Detection (`Ctrl+Shift+O`)**: When importing a `.bin`, Binols scans your local `.bproj` library (`Documents\Binols Projects`) for identical (100% CRC32) or similar (SW ID / byte similarity ≥75%) projects and offers 1-click **Open existing project**, **Import maps & metadata onto this file**, or **Create new project**. Saving metadata in Project Properties automatically registers new projects in the library.
+- **Hexdump Click-to-Open Maps, Clean Outline & Search Range Highlight**:
+  - Replaced multi-color map shading in Hexdump with a clean uniform WinOLS-style 1px outer perimeter outline and subtle background tint.
+  - Draws clickable map-name tags (`▸ MapName (RxC)`) in Hexdump; clicking a tag or double-clicking any byte inside a map opens it directly in 2D Table.
+  - `Ctrl+F` (Decimal, Hex, ASCII) highlights the full matched byte span in both Hex and ASCII columns.
+- **Full DAMOS Description in Map Header & Visible `Props (F2)` Pill**: Displays the full cleaned DAMOS description next to the map ID in the canvas top bar (`CDHSHE — <description> | 0x01819F | ...`), adds a 1-click `Props (F2)` pill on the header bar, and clarifies menu labels to `Map Properties (F2 / K)...`.
+- **3D Area Selection & Editing (`Ctrl+Drag` + `Enter`)**: Drag with `Ctrl` on the 3D surface to box-select multiple vertices (highlighted in amber on the mesh), press `Enter` to apply values/expressions to the full selection, or use `Shift+Drag`, `+`/`-`, `Shift+5`, and `F11`.
+
+### Fixed
+- **Multi-Cell `Enter` Editing in 2D Table**: Fixed `abrirEdicionCeldaInline2D` resetting `selRowStart`/`selColStart` on `Enter` before typing — pressing `Enter` on any selected range/mask now edits all selected cells.
+- **Map Selection Right-Click No Longer Switches Active Map**: Right-clicking a map in `Map Selection` targets the context menu (`Map Properties`, `Pin`, `Jump Hex`, `Duplicate`, `Mark`, `Delete`) on that map without opening or changing the active map in the workspace.
+- **Detached / Floating View Real-Time Auto-Update**: Connected `notificarVistasFlotantes()` to all main edit, drag, undo/redo, selection, version-switch, comparison-reference, and jump paths.
+- **100% Localized File Open/Save Dialogs**: Replaced all remaining hardcoded Spanish titles and file filters (`dialogAbrirArchivo`/`dialogGuardarArchivo`/`makeFilterUTF16`) with 36-language `tr(...)` keys.
+- **Text Zoom & Resize Scaling Across Dialogs (`125%–200%`)**: Scaled `Project Properties`, `Map Properties`, `Value Search`, `Bookmarks`, `Projects Manager`, and `Detached View` controls, row heights, responsive footers, and `MinTrackSize` via `uiPx32(...)` + screen clamping, plus completed Italian (`it`) translations for `Project Properties`.
+
 ## [7.2.4] — 2026-12-29
 
 ### Added

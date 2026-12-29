@@ -31,7 +31,7 @@ import (
 
 const (
 	// AppVersion es la versión semántica oficial compilada en este binario.
-	AppVersion = "7.2.4"
+	AppVersion = "7.2.5"
 
 	// DefaultAppUpdateAPIURL apunta a la última release oficial de Binols en GitHub.
 	DefaultAppUpdateAPIURL = "https://api.github.com/repos/gm0230199-design/Binols/releases/latest"

@@ -144,6 +144,12 @@ func parsearDireccionGoto(expr string, curAddr, baseAddr, totalBytes uint64) (ui
 // irADireccionGUI navega a addr sincronizando Hexdump, 2D Bin y Tabla 2D (si cae en un mapa),
 // guardando la dirección previa en hexJumpStack para volver con Alt+←.
 func (g *guiAppState) irADireccionGUI(target uint64) bool {
+	return g.irADireccionConRangoGUI(target, target, false)
+}
+
+// irADireccionConRangoGUI navega a [target..endAddr] en Hexdump/Bin2D, resalta el rango completo
+// (útil para Ctrl+F Value/Hex/ASCII Search) y notifica a las vistas desacopladas.
+func (g *guiAppState) irADireccionConRangoGUI(target, endAddr uint64, switchToHex bool) bool {
 	if g.img == nil {
 		return false
 	}
@@ -161,8 +167,19 @@ func (g *guiAppState) irADireccionGUI(target uint64) bool {
 	if target >= baseImg+totalBytes {
 		target = baseImg + totalBytes - 1
 	}
+	if endAddr < target {
+		endAddr = target
+	}
+	if endAddr >= baseImg+totalBytes {
+		endAddr = baseImg + totalBytes - 1
+	}
 
-	g.hexCentrarEnDireccion(target, target)
+	g.hexCentrarEnDireccion(target, endAddr)
+	if endAddr > target || switchToHex {
+		g.hexSearchHlValid = true
+		g.hexSearchHlStart = target
+		g.hexSearchHlEnd = endAddr
+	}
 	rel := target - baseImg
 	winBytes := uint64(g.bin2DWindowSamples() * g.bin2DStep())
 	if rel > winBytes/4 {
@@ -174,19 +191,32 @@ func (g *guiAppState) irADireccionGUI(target uint64) bool {
 	g.bin2DInspectValid = true
 
 	mapTag := ""
-	if mapName, okM := g.seleccionarMapaYCeldasParaDireccion(target); okM {
-		mapTag = " [" + mapName + "]"
-		if g.tabActiva == 0 {
-			g.asegurarCelda2DVisible()
+	if switchToHex {
+		if g.tabActiva != 3 {
+			g.seleccionarTab(3)
+		}
+		// Restaurar selección exacta del hallazgo tras cambiar de pestaña
+		g.hexCentrarEnDireccion(target, endAddr)
+	} else {
+		if mapName, okM := g.seleccionarMapaYCeldasParaDireccion(target); okM {
+			mapTag = " [" + mapName + "]"
+			if g.tabActiva == 0 {
+				g.asegurarCelda2DVisible()
+			}
+		}
+		if g.tabActiva >= 4 {
+			g.seleccionarTab(3)
 		}
 	}
-	if g.tabActiva >= 4 {
-		g.seleccionarTab(3)
+	if g.tabActiva == 3 {
+		g.hexSincronizarValorSeleccionado()
+	} else {
+		g.sincronizarValorCeldaSeleccionada()
 	}
-	g.sincronizarValorCeldaSeleccionada()
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
+	g.notificarVistasFlotantes()
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_goto_ok", "Ir a %s%s (Alt+← volver)"), g.formatDispAddr(target), mapTag))
 	return true
 }
@@ -342,13 +372,14 @@ func (g *guiAppState) abrirDialogoBookmarks() {
 	activeBookmarksDlg = dlg
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dlgW, dlgH := ajustarTamanoVentanaCliente(620, 444, style, 0)
+	baseCW, baseCH := uiClampClientToScreen(uiPx32(640), uiPx32(456))
+	dlgW, dlgH := ajustarTamanoVentanaCliente(baseCW, baseCH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("bm_dlg_title", "Marcadores / Comentarios")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols "+binols.AppVersion+" — "+tr("bm_dlg_title", "Marcadores / Comentarios")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -435,39 +466,61 @@ func (dlg *bookmarksDialogState) relayout() {
 	if cw < 320 || ch < 260 {
 		return
 	}
-	const (
-		pad    = int32(16)
-		lblW   = int32(150)
-		closeW = int32(116)
-	)
-	edtX := pad + lblW + 8
-	edtW := cw - pad - edtX
-	if edtW < 140 {
-		edtW = 140
+	pad := uiPx32(16)
+	gap := uiPx32(8)
+	lblH := uiPx32(22)
+	edtH := uiPx32(26)
+	btnH := uiPx32(30)
+	rowStep := uiPx32(34)
+	lblW := uiPx32(150)
+	if lblW > (cw-2*pad)*34/100 {
+		lblW = (cw - 2*pad) * 34 / 100
 	}
-	addrW := int32(168)
+	closeW := uiPx32(116)
+	edtX := pad + lblW + gap
+	edtW := cw - pad - edtX
+	if edtW < uiPx32(120) {
+		edtW = uiPx32(120)
+	}
+	addrW := uiPx32(168)
 	if addrW > edtW {
 		addrW = edtW
 	}
-	fnMoveWindow.Call(uintptr(dlg.lblAddr), uintptr(pad), 18, uintptr(lblW), 22, 1)
-	fnMoveWindow.Call(uintptr(dlg.edtAddr), uintptr(edtX), 14, uintptr(addrW), 26, 1)
-	fnMoveWindow.Call(uintptr(dlg.lblLbl), uintptr(pad), 52, uintptr(lblW), 22, 1)
-	fnMoveWindow.Call(uintptr(dlg.edtLbl), uintptr(edtX), 48, uintptr(edtW), 26, 1)
-	fnMoveWindow.Call(uintptr(dlg.lblNote), uintptr(pad), 86, uintptr(lblW), 22, 1)
-	fnMoveWindow.Call(uintptr(dlg.edtNote), uintptr(edtX), 82, uintptr(edtW), 26, 1)
+	y := uiPx32(14)
+	lblOff := (edtH - lblH) / 2
+	fnMoveWindow.Call(uintptr(dlg.lblAddr), uintptr(pad), uintptr(y+lblOff), uintptr(lblW), uintptr(lblH), 1)
+	fnMoveWindow.Call(uintptr(dlg.edtAddr), uintptr(edtX), uintptr(y), uintptr(addrW), uintptr(edtH), 1)
+	y += rowStep
+	fnMoveWindow.Call(uintptr(dlg.lblLbl), uintptr(pad), uintptr(y+lblOff), uintptr(lblW), uintptr(lblH), 1)
+	fnMoveWindow.Call(uintptr(dlg.edtLbl), uintptr(edtX), uintptr(y), uintptr(edtW), uintptr(edtH), 1)
+	y += rowStep
+	fnMoveWindow.Call(uintptr(dlg.lblNote), uintptr(pad), uintptr(y+lblOff), uintptr(lblW), uintptr(lblH), 1)
+	fnMoveWindow.Call(uintptr(dlg.edtNote), uintptr(edtX), uintptr(y), uintptr(edtW), uintptr(edtH), 1)
+	y += rowStep + uiPx32(4)
 
-	fnMoveWindow.Call(uintptr(dlg.btnAdd), uintptr(pad), 118, 174, 30, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnJump), uintptr(pad+182), 118, 176, 30, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnDel), uintptr(pad+366), 118, 110, 30, 1)
-
-	footY := ch - 44
-	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-closeW), uintptr(footY), uintptr(closeW), 30, 1)
-
-	listBot := footY - 10
-	if listBot < 200 {
-		listBot = 200
+	innerW := cw - 2*pad
+	addW := uiPx32(174)
+	jmpW := uiPx32(176)
+	delW := uiPx32(110)
+	if addW+jmpW+delW+2*gap > innerW {
+		sc := float64(innerW-2*gap) / float64(addW+jmpW+delW)
+		addW = int32(float64(addW) * sc)
+		jmpW = int32(float64(jmpW) * sc)
+		delW = innerW - 2*gap - addW - jmpW
 	}
-	dlg.listRect = gRect{Left: pad, Top: 160, Right: cw - pad, Bottom: listBot}
+	fnMoveWindow.Call(uintptr(dlg.btnAdd), uintptr(pad), uintptr(y), uintptr(addW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnJump), uintptr(pad+addW+gap), uintptr(y), uintptr(jmpW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnDel), uintptr(pad+addW+jmpW+2*gap), uintptr(y), uintptr(delW), uintptr(btnH), 1)
+
+	footY := ch - btnH - uiPx32(12)
+	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-closeW), uintptr(footY), uintptr(closeW), uintptr(btnH), 1)
+
+	listTop := y + btnH + uiPx32(10)
+	listBot := footY - uiPx32(10)
+	if listBot < listTop+uiPx32(60) {
+		listBot = listTop + uiPx32(60)
+	}
+	dlg.listRect = gRect{Left: pad, Top: listTop, Right: cw - pad, Bottom: listBot}
 	if dlg.parent != nil {
 		dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.parent.bookmarks))
 	}

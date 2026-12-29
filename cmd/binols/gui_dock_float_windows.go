@@ -83,7 +83,12 @@ func rutaPerspectivasBinols() string {
 func (g *guiAppState) notificarVistasFlotantes() {
 	for _, fv := range activeFloatViews {
 		if fv != nil && fv.hwnd != 0 {
+			if fv.pinnedCharIdx < 0 && g != nil && g.ecu != nil && g.selCharIdx >= 0 && g.selCharIdx < len(g.ecu.Caracteristicas) {
+				mc := &g.ecu.Caracteristicas[g.selCharIdx]
+				setCtrlText(fv.hwnd, fmt.Sprintf("%s (%s) — Binols %s", mc.Nombre, formatDimsShort(mc.Dims), binols.AppVersion))
+			}
 			fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+			fnUpdateWindow.Call(uintptr(fv.hwnd))
 		}
 	}
 	if activeSlice3DDlg != nil && activeSlice3DDlg.hwnd != 0 {
@@ -124,7 +129,8 @@ func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, cu
 	}
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	w, h := ajustarTamanoVentanaCliente(1040, 560, style, 0)
+	baseW, baseH := uiClampClientToScreen(uiPx32(1040), uiPx32(560))
+	w, h := ajustarTamanoVentanaCliente(baseW, baseH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, w, h)
 	if customRect == nil {
 		// Auto-restaurar última perspectiva guardada para ventanas desacopladas (K17)
@@ -229,33 +235,38 @@ func (fv *floatViewWindowState) relayout() {
 	var rc gRect
 	fnGetClientRect.Call(uintptr(fv.hwnd), uintptr(unsafe.Pointer(&rc)))
 	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
-	if cw < 680 || ch < 320 {
+	if cw < 540 || ch < 280 {
 		return
 	}
-	const pad = int32(12)
-	btnW := int32(96)
-	pinW := int32(118)
-	fnMoveWindow.Call(uintptr(fv.btn2D), uintptr(pad), 10, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(fv.btnChart), uintptr(pad+btnW+6), 10, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(fv.btn3D), uintptr(pad+2*(btnW+6)), 10, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(fv.btnHex), uintptr(pad+3*(btnW+6)), 10, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(fv.btnPin), uintptr(pad+4*(btnW+6)), 10, uintptr(pinW), 28, 1)
+	pad := uiPx32(12)
+	gap := uiPx32(6)
+	btnH := uiPx32(28)
+	topY := uiPx32(10)
+	innerW := cw - 2*pad
 
-	closeW := int32(94)
-	perW := int32(160)
-	leftEnd := pad + 4*(btnW+6) + pinW + 8
-	availRight := cw - pad - closeW - 6 - leftEnd
-	if availRight < 2*perW+6 {
-		perW = (availRight - 6) / 2
-		if perW < 92 {
-			perW = 92
-		}
+	btnW := uiPx32(96)
+	pinW := uiPx32(118)
+	perW := uiPx32(150)
+	closeW := uiPx32(90)
+	totalW := 4*btnW + pinW + 2*perW + closeW + 7*gap
+	if totalW > innerW && innerW > 0 {
+		sc := float64(innerW-7*gap) / float64(4*btnW+pinW+2*perW+closeW)
+		btnW = int32(float64(btnW) * sc)
+		pinW = int32(float64(pinW) * sc)
+		perW = int32(float64(perW) * sc)
+		closeW = innerW - 7*gap - 4*btnW - pinW - 2*perW
 	}
-	fnMoveWindow.Call(uintptr(fv.btnClose), uintptr(cw-pad-closeW), 10, uintptr(closeW), 28, 1)
-	fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-6-perW), 10, uintptr(perW), 28, 1)
-	fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-6-perW-6-perW), 10, uintptr(perW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btn2D), uintptr(pad), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(fv.btnChart), uintptr(pad+btnW+gap), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(fv.btn3D), uintptr(pad+2*(btnW+gap)), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(fv.btnHex), uintptr(pad+3*(btnW+gap)), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(fv.btnPin), uintptr(pad+4*(btnW+gap)), uintptr(topY), uintptr(pinW), uintptr(btnH), 1)
 
-	fv.viewRect = gRect{Left: pad, Top: 48, Right: cw - pad, Bottom: ch - 28}
+	fnMoveWindow.Call(uintptr(fv.btnClose), uintptr(cw-pad-closeW), uintptr(topY), uintptr(closeW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-gap-perW), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-2*(gap+perW)), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
+
+	fv.viewRect = gRect{Left: pad, Top: topY + btnH + uiPx32(10), Right: cw - pad, Bottom: ch - uiPx32(28)}
 	fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
 }
 
@@ -326,8 +337,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 1020
-			mmi.MinTrackSize.Y = 420
+			minW, minH := uiClampClientToScreen(uiPx32(900), uiPx32(400))
+			mmi.MinTrackSize.X = minW
+			mmi.MinTrackSize.Y = minH
 			return 0
 		}
 	case gWMSize:

@@ -1673,6 +1673,24 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 		g.eng3D.drawLineAA(yxF, yyF, zxF, zyF, 2.1, 0xF5, 0x9E, 0x0B, 1.0) // Eje Z (Valor)
 
 		if hasSel3D {
+			// T7: Resaltar TODAS las celdas de la selección múltiple sobre la malla 3D
+			selCells3D := g.celdasSeleccionadas2D()
+			if len(selCells3D) > 1 {
+				for _, rc := range selCells3D {
+					sr, sc := rc[0], rc[1]
+					if sr < 0 || sr >= d.filas || sc < 0 || sc >= d.cols {
+						continue
+					}
+					pxS, pyS := sxGrid[sr][sc], syGrid[sr][sc]
+					if sc+1 < d.cols && g.celdaEnSeleccion2D(sr, sc+1) {
+						g.eng3D.drawLineAA(pxS, pyS, sxGrid[sr][sc+1], syGrid[sr][sc+1], 1.8, 0xFB, 0xBF, 0x24, 0.92)
+					}
+					if sr+1 < d.filas && g.celdaEnSeleccion2D(sr+1, sc) {
+						g.eng3D.drawLineAA(pxS, pyS, sxGrid[sr+1][sc], syGrid[sr+1][sc], 1.8, 0xFB, 0xBF, 0x24, 0.92)
+					}
+					g.eng3D.drawCircleAA(pxS, pyS, 3.0, 0xFB, 0xBF, 0x24, 0.92)
+				}
+			}
 			// Guías proyectadas en el suelo hacia Eje Y / Eje X + drop-line vertical + ancla y marcador circular AA
 			g.eng3D.drawLineAA(bxF, byF, gx0F, gy0F, 1.25, 0x34, 0xD3, 0x99, 0.78)
 			g.eng3D.drawLineAA(bxF, byF, gx1F, gy1F, 1.25, 0x38, 0xBD, 0xF8, 0.78)
@@ -1685,6 +1703,21 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 
 		// Blit robusto vía CreateDIBSection + BitBlt (con fallback automático SetDIBitsToDevice / StretchDIBits)
 		g.eng3D.blitTo(hdc, vpX, vpY, vpW, vpH)
+	}
+	// T7: Rectángulo visual de selección de área mientras el usuario arrastra con Ctrl+Drag en 3D
+	if g.drag3DBox {
+		bx0, bx1 := g.drag3DBoxStartX, g.drag3DBoxCurX
+		if bx1 < bx0 {
+			bx0, bx1 = bx1, bx0
+		}
+		by0, by1 := g.drag3DBoxStartY, g.drag3DBoxCurY
+		if by1 < by0 {
+			by0, by1 = by1, by0
+		}
+		if bx1-bx0 > 3 && by1-by0 > 3 {
+			frameSolidRect(hdc, bx0, by0, bx1, by1, 0xFB, 0xBF, 0x24)
+			frameSolidRect(hdc, bx0+1, by0+1, bx1-1, by1-1, 0xF5, 0x9E, 0x0B)
+		}
 	}
 
 	// 4. HUD nítido GDI encima: etiquetas de escala numérica X/Y/Z, tarjeta de datos y barra térmica
@@ -2139,6 +2172,6 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 		}
 	}
 
-	drawTextAt(hdc, g.fontUI, tr("hud_3d_hint", "Clic: seleccionar celda 3D  |  Arrastrar: rotar  |  Rueda: zoom  |  Doble clic: centrar"),
+	drawTextAt(hdc, g.fontUI, tr("hud_3d_hint_pro", "Click: select | Ctrl+Drag: select area | Shift+Drag / +/- / Enter: edit Z | Drag: orbit | Wheel: zoom"),
 		10, h-24, w-10, h-4, th3.Muted.r, th3.Muted.g, th3.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 }

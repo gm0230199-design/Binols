@@ -337,6 +337,7 @@ func (g *guiAppState) registrarEdicion(addr uint64, antes, despues []byte, desc 
 			if g.diffPanelVisible {
 				g.recalcularListaDiferencias()
 			}
+			g.notificarVistasFlotantes()
 			return
 		}
 	}
@@ -353,6 +354,7 @@ func (g *guiAppState) registrarEdicion(addr uint64, antes, despues []byte, desc 
 	if g.diffPanelVisible {
 		g.recalcularListaDiferencias()
 	}
+	g.notificarVistasFlotantes()
 	g.programarAutosave()
 }
 
@@ -390,6 +392,7 @@ func (g *guiAppState) registrarEdicionPatches(patches []editPatch, desc string) 
 	if g.diffPanelVisible {
 		g.recalcularListaDiferencias()
 	}
+	g.notificarVistasFlotantes()
 	g.programarAutosave()
 }
 
@@ -422,6 +425,7 @@ func (g *guiAppState) deshacer() {
 	} else {
 		g.mostrarSeleccion()
 	}
+	g.notificarVistasFlotantes()
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_undo", "Deshacer: %s (%d en historial)"), op.desc, len(g.undoStack)))
 	g.programarAutosave()
 }
@@ -455,6 +459,7 @@ func (g *guiAppState) rehacer() {
 	} else {
 		g.mostrarSeleccion()
 	}
+	g.notificarVistasFlotantes()
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_redo", "Rehacer: %s (%d en historial)"), op.desc, len(g.undoStack)))
 	g.programarAutosave()
 }

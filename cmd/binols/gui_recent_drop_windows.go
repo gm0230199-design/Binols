@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"binols"
 )
 
 const (
@@ -69,9 +71,16 @@ func (g *guiAppState) abrirArchivoPorExtension(ruta string) {
 		g.abrirDialogoImportarVAG(ruta)
 	case ".bpatch", ".rxpatch", ".rxpack":
 		g.abrirDialogoParchesYFormatos()
-	case ".csv", ".log", ".dl":
+	case ".csv":
+		// T10: Detectar automáticamente si el .csv arrastrado es un Map Pack (WinOLS/Binols/DAMOS) o un Datalog
+		if raw, err := os.ReadFile(ruta); err == nil && binols.EsCSVMapPack(raw) {
+			g.cargarA2L(ruta)
+			return
+		}
 		g.abrirDialogoDatalogViewer(ruta)
-	case ".a2l", ".xdf", ".kp", ".olc", ".ols", ".olsx", ".zip":
+	case ".log", ".dl":
+		g.abrirDialogoDatalogViewer(ruta)
+	case ".a2l", ".dam", ".xdf", ".kp", ".olc", ".ols", ".olsx", ".zip":
 		g.cargarA2L(ruta)
 	default:
 		// K3: Si ya hay un binario cargado y el usuario suelta otro archivo binario,

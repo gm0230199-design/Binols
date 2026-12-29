@@ -242,7 +242,7 @@ func (g *guiAppState) abrirVisorManualCompleto() {
 	h, _, _ := fnCreateWindowExW.Call(
 		exStyle,
 		uintptr(unsafe.Pointer(utf16Ptr("BinolsManualViewerDlgClass"))),
-		uintptr(unsafe.Pointer(utf16Ptr(tr("man_win_title", "Binols 7.2.4 — Manual completo de uso")))),
+		uintptr(unsafe.Pointer(utf16Ptr(tr("man_win_title", "Binols 7.2.5 — Manual completo de uso")))),
 		style,
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(parent), 0, hInst, 0,

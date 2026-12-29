@@ -1126,7 +1126,8 @@ func (g *guiAppState) abrirDialogoBusquedaValores() {
 	activeValueSearchDlg = dlg
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dlgW, dlgH := ajustarTamanoVentanaCliente(960, 540, style, 0)
+	baseCW, baseCH := uiClampClientToScreen(uiPx32(960), uiPx32(540))
+	dlgW, dlgH := ajustarTamanoVentanaCliente(baseCW, baseCH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
@@ -1514,11 +1515,30 @@ func (dlg *valueSearchDialogState) runSearch() {
 	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
 }
 
+func (dlg *valueSearchDialogState) hitByteLen(h binols.ValueSearchHit) uint64 {
+	// Calcular longitud real en bytes del hallazgo a partir de HexBytes (ej. "FA 00 70" = 3 B, "BOSCH" = 5 B)
+	toks := strings.Fields(strings.TrimSpace(h.HexBytes))
+	if len(toks) > 0 {
+		return uint64(len(toks))
+	}
+	sz := valueSearchFormats[dlg.fmtIdx].Fmt.Tamano()
+	if sz < 1 {
+		sz = 1
+	}
+	return uint64(sz)
+}
+
 func (dlg *valueSearchDialogState) jumpSelected() {
 	if dlg.parent == nil || dlg.selRow < 0 || dlg.selRow >= len(dlg.hits) {
 		return
 	}
-	dlg.parent.irADireccionGUI(dlg.hits[dlg.selRow].Addr)
+	h := dlg.hits[dlg.selRow]
+	blen := dlg.hitByteLen(h)
+	endAddr := h.Addr
+	if blen > 1 {
+		endAddr = h.Addr + blen - 1
+	}
+	dlg.parent.irADireccionConRangoGUI(h.Addr, endAddr, true)
 }
 
 func (dlg *valueSearchDialogState) createMapHere() {
@@ -1527,12 +1547,19 @@ func (dlg *valueSearchDialogState) createMapHere() {
 		return
 	}
 	hit := dlg.hits[dlg.selRow]
-	g.irADireccionGUI(hit.Addr)
+	blen := dlg.hitByteLen(hit)
+	endAddr := hit.Addr
+	if blen > 1 {
+		endAddr = hit.Addr + blen - 1
+	}
+	g.irADireccionConRangoGUI(hit.Addr, endAddr, true)
 	g.abrirDialogoPropiedadesMapa()
 }
 
 func (dlg *valueSearchDialogState) visibleRows() int {
-	vis := int((dlg.listRect.Bottom - (dlg.listRect.Top + 26)) / 24)
+	rowH := uiPx32(24)
+	hdrH := uiPx32(26)
+	vis := int((dlg.listRect.Bottom - (dlg.listRect.Top + hdrH)) / rowH)
 	if vis < 1 {
 		vis = 1
 	}
@@ -1546,36 +1573,69 @@ func (dlg *valueSearchDialogState) relayout() {
 	var rc gRect
 	fnGetClientRect.Call(uintptr(dlg.hwnd), uintptr(unsafe.Pointer(&rc)))
 	cw, ch := rc.Right-rc.Left, rc.Bottom-rc.Top
-	if cw < 760 || ch < 360 {
+	if cw < 520 || ch < 300 {
 		return
 	}
-	const pad = int32(16)
-	fnMoveWindow.Call(uintptr(dlg.lblVal), uintptr(pad), 18, 92, 22, 1)
-	fnMoveWindow.Call(uintptr(dlg.edtVal), uintptr(pad+96), 14, 110, 26, 1)
-	fnMoveWindow.Call(uintptr(dlg.lblTol), uintptr(pad+214), 18, 132, 22, 1)
-	fnMoveWindow.Call(uintptr(dlg.edtTol), uintptr(pad+350), 14, 88, 26, 1)
-	fnMoveWindow.Call(uintptr(dlg.lblFac), uintptr(pad+446), 18, 86, 22, 1)
-	fnMoveWindow.Call(uintptr(dlg.edtFac), uintptr(pad+536), 14, 90, 26, 1)
-	fnMoveWindow.Call(uintptr(dlg.lblOff), uintptr(pad+634), 18, 86, 22, 1)
-	offX := pad + 724
-	fnMoveWindow.Call(uintptr(dlg.edtOff), uintptr(offX), 14, uintptr(cw-pad-offX), 26, 1)
+	pad := uiPx32(14)
+	gap := uiPx32(6)
+	lblH := uiPx32(22)
+	edtH := uiPx32(26)
+	btnH := uiPx32(28)
+	footBtnH := uiPx32(30)
+	innerW := cw - 2*pad
 
-	btnW := (cw - 2*pad - 24) / 4
-	fnMoveWindow.Call(uintptr(dlg.btnMode), uintptr(pad), 50, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnFmt), uintptr(pad+btnW+8), 50, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnEnd), uintptr(pad+2*(btnW+8)), 50, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnSearch), uintptr(pad+3*(btnW+8)), 50, uintptr(cw-pad-(pad+3*(btnW+8))), 28, 1)
-
-	footY := ch - 44
-	fnMoveWindow.Call(uintptr(dlg.btnJump), uintptr(pad), uintptr(footY), 224, 30, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnCreate), uintptr(pad+232), uintptr(footY), 250, 30, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-120), uintptr(footY), 120, 30, 1)
-
-	listBot := footY - 28
-	if listBot < 180 {
-		listBot = 180
+	// Fila 1 proporcional (4 pares Label+Edit escalados a Text Zoom)
+	pairW := (innerW - 3*gap) / 4
+	lValW := pairW * 42 / 100
+	y1 := uiPx32(14)
+	y1L := y1 + (edtH-lblH)/2
+	placePair := func(lbl, edt syscall.Handle, idx int32) {
+		x := pad + idx*(pairW+gap)
+		w := pairW
+		if idx == 3 {
+			w = cw - pad - x
+		}
+		lw := lValW
+		ew := w - lw - uiPx32(4)
+		if ew < uiPx32(50) {
+			ew = uiPx32(50)
+			lw = w - ew - uiPx32(4)
+		}
+		fnMoveWindow.Call(uintptr(lbl), uintptr(x), uintptr(y1L), uintptr(lw), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(edt), uintptr(x+lw+uiPx32(4)), uintptr(y1), uintptr(ew), uintptr(edtH), 1)
 	}
-	dlg.listRect = gRect{Left: pad, Top: 90, Right: cw - pad, Bottom: listBot}
+	placePair(dlg.lblVal, dlg.edtVal, 0)
+	placePair(dlg.lblTol, dlg.edtTol, 1)
+	placePair(dlg.lblFac, dlg.edtFac, 2)
+	placePair(dlg.lblOff, dlg.edtOff, 3)
+
+	y2 := y1 + edtH + uiPx32(10)
+	btnW := (innerW - 3*gap) / 4
+	fnMoveWindow.Call(uintptr(dlg.btnMode), uintptr(pad), uintptr(y2), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnFmt), uintptr(pad+btnW+gap), uintptr(y2), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnEnd), uintptr(pad+2*(btnW+gap)), uintptr(y2), uintptr(btnW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnSearch), uintptr(pad+3*(btnW+gap)), uintptr(y2), uintptr(cw-pad-(pad+3*(btnW+gap))), uintptr(btnH), 1)
+
+	footY := ch - footBtnH - uiPx32(12)
+	jmpW := uiPx32(224)
+	creW := uiPx32(250)
+	clsW := uiPx32(120)
+	if jmpW+creW+clsW+2*gap > innerW {
+		sc := float64(innerW-2*gap) / float64(jmpW+creW+clsW)
+		jmpW = int32(float64(jmpW) * sc)
+		creW = int32(float64(creW) * sc)
+		clsW = innerW - 2*gap - jmpW - creW
+	}
+	fnMoveWindow.Call(uintptr(dlg.btnJump), uintptr(pad), uintptr(footY), uintptr(jmpW), uintptr(footBtnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnCreate), uintptr(pad+jmpW+gap), uintptr(footY), uintptr(creW), uintptr(footBtnH), 1)
+	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-clsW), uintptr(footY), uintptr(clsW), uintptr(footBtnH), 1)
+
+	listTop := y2 + btnH + uiPx32(10)
+	listBot := footY - uiPx32(26)
+	if listBot < listTop+uiPx32(90) {
+		listBot = listTop + uiPx32(90)
+	}
+	dlg.listRect = gRect{Left: pad, Top: listTop, Right: cw - pad, Bottom: listBot}
 	dlg.scroll = clampScrollPos(dlg.scroll, dlg.visibleRows(), len(dlg.hits))
 	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
 }
@@ -1591,8 +1651,9 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 840
-			mmi.MinTrackSize.Y = 420
+			minW, minH := uiClampClientToScreen(uiPx32(820), uiPx32(420))
+			mmi.MinTrackSize.X = minW
+			mmi.MinTrackSize.Y = minH
 			return 0
 		}
 	case gWMSize:
@@ -1633,12 +1694,14 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 				fillSolidRect(dc, 0, 0, cw, ch, th.Bg.r, th.Bg.g, th.Bg.b)
 
 				lr := dlg.listRect
+				hdrH := uiPx32(26)
+				rowH := uiPx32(24)
 				listBg := darkenRGB(th.Bg, 0.16)
 				fillSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, listBg.r, listBg.g, listBg.b)
 				frameSolidRect(dc, lr.Left, lr.Top, lr.Right, lr.Bottom, th.Border.r, th.Border.g, th.Border.b)
-				fillSolidRect(dc, lr.Left+1, lr.Top+1, lr.Right-1, lr.Top+26, th.Panel.r, th.Panel.g, th.Panel.b)
+				fillSolidRect(dc, lr.Left+1, lr.Top+1, lr.Right-1, lr.Top+hdrH, th.Panel.r, th.Panel.g, th.Panel.b)
 				drawTextAt(dc, g.fontMono, tr("vs_list_hdr", "Address  | Hex      | Raw        | Physical   | Delta    | Known Map"),
-					lr.Left+10, lr.Top+1, lr.Right-20, lr.Top+26, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+					lr.Left+10, lr.Top+1, lr.Right-20, lr.Top+hdrH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 
 				total := len(dlg.hits)
 				vis := dlg.visibleRows()
@@ -1646,13 +1709,13 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 				for i := 0; i < vis && dlg.scroll+i < total; i++ {
 					idx := dlg.scroll + i
 					h := dlg.hits[idx]
-					ry := lr.Top + 26 + int32(i)*24
+					ry := lr.Top + hdrH + int32(i)*rowH
 					if idx == dlg.selRow {
 						selBg := blendRGB(th.Panel, th.Accent, 0.28)
-						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+24, selBg.r, selBg.g, selBg.b)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+rowH, selBg.r, selBg.g, selBg.b)
 					} else if i%2 == 1 {
 						altBg := blendRGB(listBg, th.Panel, 0.25)
-						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+24, altBg.r, altBg.g, altBg.b)
+						fillSolidRect(dc, lr.Left+1, ry, rightLim, ry+rowH, altBg.r, altBg.g, altBg.b)
 					}
 					mn := h.MapName
 					if mn == "" {
@@ -1660,15 +1723,15 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 					}
 					line := fmt.Sprintf("0x%06X | %-8s | %10.2f | %10.3f | %+8.3f | %s",
 						h.Addr, h.HexBytes, h.RawValue, h.PhysValue, h.Delta, mn)
-					drawTextAt(dc, g.fontMono, line, lr.Left+10, ry, rightLim-4, ry+24,
+					drawTextAt(dc, g.fontMono, line, lr.Left+10, ry, rightLim-4, ry+rowH,
 						th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 				}
 				if total > vis {
-					dlg.vScroll.Draw(dc, lr.Right-15, lr.Top+26, lr.Right-1, lr.Bottom-1, dlg.scroll, vis, total)
+					dlg.vScroll.Draw(dc, lr.Right-15, lr.Top+hdrH, lr.Right-1, lr.Bottom-1, dlg.scroll, vis, total)
 				} else {
 					dlg.vScroll.visible = false
 				}
-				drawTextAt(dc, g.fontUI, dlg.statusText, 16, lr.Bottom+4, cw-16, lr.Bottom+24,
+				drawTextAt(dc, g.fontUI, dlg.statusText, uiPx32(14), lr.Bottom+uiPx32(3), cw-uiPx32(14), lr.Bottom+uiPx32(23),
 					th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 
 				fnBitBlt.Call(hdc, 0, 0, uintptr(cw), uintptr(ch), mdc, 0, 0, gSRCCOPY)
@@ -1697,10 +1760,13 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
-		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+26 && y < dlg.listRect.Bottom {
-			row := dlg.scroll + int((y-(dlg.listRect.Top+26))/24)
+		hdrH := uiPx32(26)
+		rowH := uiPx32(24)
+		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+hdrH && y < dlg.listRect.Bottom {
+			row := dlg.scroll + int((y-(dlg.listRect.Top+hdrH))/rowH)
 			if row >= 0 && row < len(dlg.hits) {
 				dlg.selRow = row
+				dlg.jumpSelected()
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			}
 		}
@@ -1708,8 +1774,10 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 	case 0x0203:
 		x := int32(int16(lParam & 0xFFFF))
 		y := int32(int16((lParam >> 16) & 0xFFFF))
-		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+26 && y < dlg.listRect.Bottom {
-			row := dlg.scroll + int((y-(dlg.listRect.Top+26))/24)
+		hdrH := uiPx32(26)
+		rowH := uiPx32(24)
+		if x >= dlg.listRect.Left && x < dlg.listRect.Right-16 && y >= dlg.listRect.Top+hdrH && y < dlg.listRect.Bottom {
+			row := dlg.scroll + int((y-(dlg.listRect.Top+hdrH))/rowH)
 			if row >= 0 && row < len(dlg.hits) {
 				dlg.selRow = row
 				dlg.jumpSelected()

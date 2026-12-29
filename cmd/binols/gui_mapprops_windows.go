@@ -159,6 +159,15 @@ type mapPropsDialogState struct {
 
 	// Controles de pestaña 0: Mapa (Z)
 	zCtrls       []syscall.Handle
+	lblNombre    syscall.Handle
+	lblDesc      syscall.Handle
+	lblAddr      syscall.Handle
+	lblDims      syscall.Handle
+	lblDimsX     syscall.Handle
+	lblFmt       syscall.Handle
+	lblFac       syscall.Handle
+	lblUnit      syscall.Handle
+	lblPresets   syscall.Handle
 	edtNombre    syscall.Handle
 	edtDesc      syscall.Handle
 	edtAddr      syscall.Handle
@@ -605,10 +614,16 @@ func (g *guiAppState) guardarPropiedadesMapaPro(editIdx int, nombre string, addr
 }
 
 func (g *guiAppState) abrirDialogoPropiedadesMapa() {
-	g.abrirDialogoPropiedadesMapaTab(0)
+	g.abrirDialogoPropiedadesMapaParaIndice(-1, 0)
 }
 
 func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
+	g.abrirDialogoPropiedadesMapaParaIndice(-1, initialTab)
+}
+
+// abrirDialogoPropiedadesMapaParaIndice abre Propiedades del Mapa para explicitCharIdx si >=0
+// (usado desde clic derecho en Map Selection sin cambiar el mapa activo, T9), o según la vista actual si <0.
+func (g *guiAppState) abrirDialogoPropiedadesMapaParaIndice(explicitCharIdx int, initialTab int) {
 	if g.img == nil {
 		g.actualizarTituloYEstado(tr("st_open_bin_first", "Open a main binary (Ctrl+B) first."))
 		return
@@ -620,7 +635,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 		initialTab = 0
 	}
 
-	// Determinar valores por defecto según la vista actual (Hexdump, Binario 2D o mapa activo)
+	// Determinar valores por defecto según la vista actual (Hexdump, Binario 2D o mapa activo/explícito)
 	editIdx := -1
 	defNombre := "MyMap"
 	defAddr := uint64(0)
@@ -639,7 +654,12 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	defAxX := mapAxisConfig{Mode: axisSrcAuto, Format: binols.FormatUWord, BigEndian: g.viewBigEnd, Factor: 1.0}
 	defAxY := mapAxisConfig{Mode: axisSrcAuto, Format: binols.FormatUWord, BigEndian: g.viewBigEnd, Factor: 1.0}
 
-	if g.tabActiva == 3 && g.hexSelValid {
+	targetCharIdx := explicitCharIdx
+	if targetCharIdx < 0 && !(g.tabActiva == 3 && g.hexSelValid) && !(g.tabActiva == 1 && (g.viewBin2D || g.ecu == nil || g.selCharIdx < 0) && g.bin2DSelValid) {
+		targetCharIdx = g.selCharIdx
+	}
+
+	if explicitCharIdx < 0 && g.tabActiva == 3 && g.hexSelValid {
 		lo, _, cnt, step, ok := g.hexSelRange()
 		if ok {
 			defAddr = lo
@@ -671,7 +691,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 				}
 			}
 		}
-	} else if g.tabActiva == 1 && (g.viewBin2D || g.ecu == nil || g.selCharIdx < 0) && g.bin2DSelValid {
+	} else if explicitCharIdx < 0 && g.tabActiva == 1 && (g.viewBin2D || g.ecu == nil || g.selCharIdx < 0) && g.bin2DSelValid {
 		lo, hi := g.bin2DSelStart, g.bin2DSelEnd
 		if hi < lo {
 			lo, hi = hi, lo
@@ -760,9 +780,9 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 				}
 			}
 		}
-	} else if g.ecu != nil && g.selCharIdx >= 0 && g.selCharIdx < len(g.ecu.Caracteristicas) {
-		c := &g.ecu.Caracteristicas[g.selCharIdx]
-		editIdx = g.selCharIdx
+	} else if g.ecu != nil && targetCharIdx >= 0 && targetCharIdx < len(g.ecu.Caracteristicas) {
+		c := &g.ecu.Caracteristicas[targetCharIdx]
+		editIdx = targetCharIdx
 		defNombre = c.Nombre
 		defDesc = c.Descripcion
 		if c.Address != nil {
@@ -877,7 +897,8 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dw, dh := ajustarTamanoVentanaCliente(642, 508, style, 0)
+	baseCW, baseCH := uiClampClientToScreen(uiPx32(680), uiPx32(520))
+	dw, dh := ajustarTamanoVentanaCliente(baseCW, baseCH, style, 0)
 	dx, dy := centrarVentanaSobrePadre(g.hwnd, dw, dh)
 
 	title := tr("mp_title_new", "Crear Mapa (Map Pack)")
@@ -946,22 +967,22 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 		return h
 	}
 	y := int32(58)
-	addZ(mk("STATIC", tr("mp_name", "Nombre:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblNombre = addZ(mk("STATIC", tr("mp_name", "Nombre:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtNombre = addZ(mk("EDIT", defNombre, edtS, 0, 220, y, 406, 26, g.fontUI))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_desc", "Descripción:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblDesc = addZ(mk("STATIC", tr("mp_desc", "Descripción:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtDesc = addZ(mk("EDIT", defDesc, edtS, 0, 220, y, 406, 26, g.fontUI))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_addr", "Dirección (hex):"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblAddr = addZ(mk("STATIC", tr("mp_addr", "Dirección (hex):"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtAddr = addZ(mk("EDIT", fmt.Sprintf("0x%06X", defAddr), edtS, 0, 220, y, 210, 26, g.fontMono))
 	st.btnHexCur = addZ(mk("BUTTON", tr("mp_from_hex", "Desde cursor Hex"), btnS, idMpBtnHexCur, 440, y, 186, 26, g.fontUI))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_dims", "Filas × Cols:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblDims = addZ(mk("STATIC", tr("mp_dims", "Filas × Cols:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtFilas = addZ(mk("EDIT", strconv.Itoa(defFilas), edtS, 0, 220, y, 72, 26, g.fontMono))
-	addZ(mk("STATIC", "×", lblS, 0, 298, y+4, 18, 20, g.fontUI))
+	st.lblDimsX = addZ(mk("STATIC", "×", lblS, 0, 298, y+4, 18, 20, g.fontUI))
 	st.edtCols = addZ(mk("EDIT", strconv.Itoa(defCols), edtS, 0, 320, y, 72, 26, g.fontMono))
 	transLbl := tr("mp_orient_normal", "Orientación: Normal")
 	if defTransposed {
@@ -970,7 +991,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	st.btnTrans = addZ(mk("BUTTON", transLbl, btnS, idMpBtnTrans, 408, y, 218, 26, g.fontUI))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_fmt", "Formato / Orden:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblFmt = addZ(mk("STATIC", tr("mp_fmt", "Formato / Orden:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	ordLbl := "LoHi (LE)"
 	if ordIdx == 1 {
 		ordLbl = "HiLo (BE)"
@@ -979,7 +1000,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	st.btnOrd = addZ(mk("BUTTON", ordLbl, btnS, idMpBtnOrd, 426, y, 200, 26, g.fontUI))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_fac_prec", "Factor / Offset / Dec:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblFac = addZ(mk("STATIC", tr("mp_fac_prec", "Factor / Offset / Dec:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtFactor = addZ(mk("EDIT", fmt.Sprintf("%g", defFactor), edtS, 0, 220, y, 100, 26, g.fontMono))
 	st.edtOffset = addZ(mk("EDIT", fmt.Sprintf("%g", defOffset), edtS, 0, 326, y, 90, 26, g.fontMono))
 	precInit := ""
@@ -994,13 +1015,13 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	st.btnRecip = addZ(mk("BUTTON", recipLbl, btnS, idMpBtnRecip, 476, y, 150, 26, g.fontUI))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_unit_skip", "Unidad / Saltar B / Fila:"), lblS, 0, 16, y+4, 200, 20, g.fontUI))
+	st.lblUnit = addZ(mk("STATIC", tr("mp_unit_skip", "Unidad / Saltar B / Fila:"), lblS, 0, 16, y+4, 200, 20, g.fontUI))
 	st.edtUnidad = addZ(mk("EDIT", defUnit, edtS, 0, 220, y, 172, 26, g.fontUI))
 	st.edtSkipBytes = addZ(mk("EDIT", strconv.Itoa(defSkipBytes), edtS, 0, 402, y, 106, 26, g.fontMono))
 	st.edtRowSkip = addZ(mk("EDIT", strconv.Itoa(defRowSkipBytes), edtS, 0, 518, y, 108, 26, g.fontMono))
 	y += 34
 
-	addZ(mk("STATIC", tr("mp_presets_lbl", "Presets físicos:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.lblPresets = addZ(mk("STATIC", tr("mp_presets_lbl", "Presets físicos:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	for pi, pr := range mapPhysicalPresets {
 		px := int32(220 + pi*68)
 		bw := int32(64)
@@ -1106,86 +1127,137 @@ func (st *mapPropsDialogState) relayout() {
 	fnGetClientRect.Call(uintptr(st.hwnd), uintptr(unsafe.Pointer(&rc)))
 	cw := rc.Right - rc.Left
 	ch := rc.Bottom - rc.Top
-	if cw < 420 || ch < 360 {
+	if cw < 380 || ch < 320 {
 		return
 	}
-	const (
-		pad     = int32(16)
-		gap     = int32(8)
-		okW     = int32(146)
-		cancelW = int32(128)
-	)
+	pad := uiPx32(16)
+	gap := uiPx32(8)
+	tabH := uiPx32(30)
+	lblH := uiPx32(22)
+	edtH := uiPx32(26)
+	btnH := uiPx32(32)
+	rowStep := uiPx32(34)
+	okW := uiPx32(146)
+	cancelW := uiPx32(128)
 	innerW := cw - 2*pad
 
 	// Pestañas superiores (3 columnas iguales)
 	tabW := (innerW - 2*gap) / 3
-	fnMoveWindow.Call(uintptr(st.btnTabZ), uintptr(pad), 12, uintptr(tabW), 30, 1)
-	fnMoveWindow.Call(uintptr(st.btnTabX), uintptr(pad+tabW+gap), 12, uintptr(tabW), 30, 1)
-	fnMoveWindow.Call(uintptr(st.btnTabY), uintptr(pad+2*(tabW+gap)), 12, uintptr(innerW-2*(tabW+gap)), 30, 1)
+	fnMoveWindow.Call(uintptr(st.btnTabZ), uintptr(pad), uintptr(uiPx32(12)), uintptr(tabW), uintptr(tabH), 1)
+	fnMoveWindow.Call(uintptr(st.btnTabX), uintptr(pad+tabW+gap), uintptr(uiPx32(12)), uintptr(tabW), uintptr(tabH), 1)
+	fnMoveWindow.Call(uintptr(st.btnTabY), uintptr(pad+2*(tabW+gap)), uintptr(uiPx32(12)), uintptr(innerW-2*(tabW+gap)), uintptr(tabH), 1)
 
 	// Pie de ventana (Guardar / Cancelar)
-	btnY := ch - 46
-	fnMoveWindow.Call(uintptr(st.btnCancel), uintptr(cw-pad-cancelW), uintptr(btnY), uintptr(cancelW), 32, 1)
-	fnMoveWindow.Call(uintptr(st.btnOk), uintptr(cw-pad-cancelW-10-okW), uintptr(btnY), uintptr(okW), 32, 1)
+	btnY := ch - btnH - uiPx32(14)
+	fnMoveWindow.Call(uintptr(st.btnCancel), uintptr(cw-pad-cancelW), uintptr(btnY), uintptr(cancelW), uintptr(btnH), 1)
+	fnMoveWindow.Call(uintptr(st.btnOk), uintptr(cw-pad-cancelW-uiPx32(10)-okW), uintptr(btnY), uintptr(okW), uintptr(btnH), 1)
 
-	// Pestaña 0: Mapa (Z) — estirar controles de derecha a izquierda manteniendo proporciones
-	const zFieldX = int32(220)
+	// Pestaña 0: Mapa (Z) — escalado a Text Zoom / DPI sin recortes verticales ni horizontales
+	zLblW := uiPx32(198)
+	if zLblW > innerW*34/100 {
+		zLblW = innerW * 34 / 100
+	}
+	zFieldX := pad + zLblW + uiPx32(8)
 	zFieldW := cw - pad - zFieldX
-	if zFieldW < 240 {
-		zFieldW = 240
+	if zFieldW < uiPx32(200) {
+		zFieldW = uiPx32(200)
 	}
-	y := int32(58)
-	fnMoveWindow.Call(uintptr(st.edtNombre), uintptr(zFieldX), uintptr(y), uintptr(zFieldW), 26, 1)
-	y += 34
-
-	fnMoveWindow.Call(uintptr(st.edtDesc), uintptr(zFieldX), uintptr(y), uintptr(zFieldW), 26, 1)
-	y += 34
-
-	hexBtnW := int32(186)
-	if hexBtnW > zFieldW/2 {
-		hexBtnW = zFieldW / 2
+	y := uiPx32(12) + tabH + uiPx32(16)
+	availZ := btnY - uiPx32(16) - y
+	if rowStep*8+uiPx32(46) > availZ && availZ > uiPx32(220) {
+		rowStep = (availZ - uiPx32(46)) / 8
 	}
-	fnMoveWindow.Call(uintptr(st.edtAddr), uintptr(zFieldX), uintptr(y), uintptr(zFieldW-hexBtnW-10), 26, 1)
-	fnMoveWindow.Call(uintptr(st.btnHexCur), uintptr(cw-pad-hexBtnW), uintptr(y), uintptr(hexBtnW), 26, 1)
-	y += 34
+	if rowStep < edtH+2 {
+		edtH = rowStep - 2
+		if edtH < uiPx32(20) {
+			edtH = uiPx32(20)
+		}
+	}
+	if lblH > edtH {
+		lblH = edtH
+	}
+	lblOffY := (edtH - lblH) / 2
+	if lblOffY < 0 {
+		lblOffY = 0
+	}
 
-	transX := zFieldX + 188
+	moveZLbl := func(h syscall.Handle, ry int32) {
+		if h != 0 {
+			fnMoveWindow.Call(uintptr(h), uintptr(pad), uintptr(ry+lblOffY), uintptr(zLblW), uintptr(lblH), 1)
+		}
+	}
+	moveZLbl(st.lblNombre, y)
+	fnMoveWindow.Call(uintptr(st.edtNombre), uintptr(zFieldX), uintptr(y), uintptr(zFieldW), uintptr(edtH), 1)
+	y += rowStep
+
+	moveZLbl(st.lblDesc, y)
+	fnMoveWindow.Call(uintptr(st.edtDesc), uintptr(zFieldX), uintptr(y), uintptr(zFieldW), uintptr(edtH), 1)
+	y += rowStep
+
+	moveZLbl(st.lblAddr, y)
+	hexBtnW := uiPx32(186)
+	if hexBtnW > zFieldW*46/100 {
+		hexBtnW = zFieldW * 46 / 100
+	}
+	fnMoveWindow.Call(uintptr(st.edtAddr), uintptr(zFieldX), uintptr(y), uintptr(zFieldW-hexBtnW-gap), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.btnHexCur), uintptr(cw-pad-hexBtnW), uintptr(y), uintptr(hexBtnW), uintptr(edtH), 1)
+	y += rowStep
+
+	moveZLbl(st.lblDims, y)
+	dimW := uiPx32(66)
+	xLblW := uiPx32(18)
+	fnMoveWindow.Call(uintptr(st.edtFilas), uintptr(zFieldX), uintptr(y), uintptr(dimW), uintptr(edtH), 1)
+	if st.lblDimsX != 0 {
+		fnMoveWindow.Call(uintptr(st.lblDimsX), uintptr(zFieldX+dimW+uiPx32(4)), uintptr(y+lblOffY), uintptr(xLblW), uintptr(lblH), 1)
+	}
+	fnMoveWindow.Call(uintptr(st.edtCols), uintptr(zFieldX+dimW+xLblW+uiPx32(8)), uintptr(y), uintptr(dimW), uintptr(edtH), 1)
+	transX := zFieldX + 2*dimW + xLblW + uiPx32(16)
 	transW := cw - pad - transX
-	if transW < 150 {
-		transW = 150
+	if transW < uiPx32(110) {
+		transW = uiPx32(110)
 	}
-	fnMoveWindow.Call(uintptr(st.btnTrans), uintptr(transX), uintptr(y), uintptr(transW), 26, 1)
-	y += 34
+	fnMoveWindow.Call(uintptr(st.btnTrans), uintptr(transX), uintptr(y), uintptr(transW), uintptr(edtH), 1)
+	y += rowStep
 
-	halfZ := (zFieldW - 10) / 2
-	fnMoveWindow.Call(uintptr(st.btnFmt), uintptr(zFieldX), uintptr(y), uintptr(halfZ), 26, 1)
-	fnMoveWindow.Call(uintptr(st.btnOrd), uintptr(zFieldX+halfZ+10), uintptr(y), uintptr(zFieldW-halfZ-10), 26, 1)
-	y += 34
+	moveZLbl(st.lblFmt, y)
+	halfZ := (zFieldW - gap) / 2
+	fnMoveWindow.Call(uintptr(st.btnFmt), uintptr(zFieldX), uintptr(y), uintptr(halfZ), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.btnOrd), uintptr(zFieldX+halfZ+gap), uintptr(y), uintptr(zFieldW-halfZ-gap), uintptr(edtH), 1)
+	y += rowStep
 
-	recipW := int32(146)
-	precW := int32(46)
-	facW := (zFieldW - recipW - precW - 22) / 2
-	if facW < 64 {
-		facW = 64
+	moveZLbl(st.lblFac, y)
+	recipW := uiPx32(150)
+	if recipW > zFieldW*38/100 {
+		recipW = zFieldW * 38 / 100
 	}
-	fnMoveWindow.Call(uintptr(st.edtFactor), uintptr(zFieldX), uintptr(y), uintptr(facW), 26, 1)
-	fnMoveWindow.Call(uintptr(st.edtOffset), uintptr(zFieldX+facW+6), uintptr(y), uintptr(facW), 26, 1)
-	fnMoveWindow.Call(uintptr(st.edtPrec), uintptr(zFieldX+2*facW+12), uintptr(y), uintptr(precW), 26, 1)
-	fnMoveWindow.Call(uintptr(st.btnRecip), uintptr(cw-pad-recipW), uintptr(y), uintptr(recipW), 26, 1)
-	y += 34
-
-	skipW := int32(106)
-	unitW := zFieldW - 2*skipW - 20
-	if unitW < 90 {
-		unitW = 90
+	precW := uiPx32(44)
+	facW := (zFieldW - recipW - precW - uiPx32(18)) / 2
+	if facW < uiPx32(54) {
+		facW = uiPx32(54)
 	}
-	fnMoveWindow.Call(uintptr(st.edtUnidad), uintptr(zFieldX), uintptr(y), uintptr(unitW), 26, 1)
-	fnMoveWindow.Call(uintptr(st.edtSkipBytes), uintptr(zFieldX+unitW+10), uintptr(y), uintptr(skipW), 26, 1)
-	fnMoveWindow.Call(uintptr(st.edtRowSkip), uintptr(cw-pad-skipW), uintptr(y), uintptr(skipW), 26, 1)
-	y += 34
+	fnMoveWindow.Call(uintptr(st.edtFactor), uintptr(zFieldX), uintptr(y), uintptr(facW), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.edtOffset), uintptr(zFieldX+facW+uiPx32(6)), uintptr(y), uintptr(facW), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.edtPrec), uintptr(zFieldX+2*facW+uiPx32(12)), uintptr(y), uintptr(precW), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.btnRecip), uintptr(cw-pad-recipW), uintptr(y), uintptr(recipW), uintptr(edtH), 1)
+	y += rowStep
 
+	moveZLbl(st.lblUnit, y)
+	skipW := uiPx32(94)
+	if skipW > zFieldW*26/100 {
+		skipW = zFieldW * 26 / 100
+	}
+	unitW := zFieldW - 2*skipW - 2*gap
+	if unitW < uiPx32(72) {
+		unitW = uiPx32(72)
+	}
+	fnMoveWindow.Call(uintptr(st.edtUnidad), uintptr(zFieldX), uintptr(y), uintptr(unitW), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.edtSkipBytes), uintptr(zFieldX+unitW+gap), uintptr(y), uintptr(skipW), uintptr(edtH), 1)
+	fnMoveWindow.Call(uintptr(st.edtRowSkip), uintptr(cw-pad-skipW), uintptr(y), uintptr(skipW), uintptr(edtH), 1)
+	y += rowStep
+
+	moveZLbl(st.lblPresets, y)
 	nPre := int32(len(st.btnPresets))
-	preGap := int32(4)
+	preGap := uiPx32(4)
 	preW := (zFieldW - (nPre-1)*preGap) / nPre
 	for pi := int32(0); pi < nPre; pi++ {
 		px := zFieldX + pi*(preW+preGap)
@@ -1193,70 +1265,88 @@ func (st *mapPropsDialogState) relayout() {
 		if pi == nPre-1 {
 			bw = (cw - pad) - px
 		}
-		fnMoveWindow.Call(uintptr(st.btnPresets[pi]), uintptr(px), uintptr(y), uintptr(bw), 26, 1)
+		fnMoveWindow.Call(uintptr(st.btnPresets[pi]), uintptr(px), uintptr(y), uintptr(bw), uintptr(edtH), 1)
 	}
-	y += 38
+	y += rowStep + uiPx32(4)
 
-	zHintH := (btnY - 16) - y
-	if zHintH < 44 {
-		zHintH = 44
+	zHintH := (btnY - uiPx32(12)) - y
+	if zHintH < uiPx32(36) {
+		zHintH = uiPx32(36)
 	}
 	fnMoveWindow.Call(uintptr(st.lblZHint), uintptr(pad), uintptr(y), uintptr(innerW), uintptr(zHintH), 1)
 
 	// Pestañas 1 y 2: Eje X y Eje Y
 	layoutAxis := func(ax *mapAxisControls) {
-		const axFieldX = int32(178)
+		axLblW := uiPx32(156)
+		if axLblW > innerW*30/100 {
+			axLblW = innerW * 30 / 100
+		}
+		axFieldX := pad + axLblW + uiPx32(8)
 		axFieldW := cw - pad - axFieldX
-		if axFieldW < 240 {
-			axFieldW = 240
+		if axFieldW < uiPx32(200) {
+			axFieldW = uiPx32(200)
 		}
-		sideW := int32(146)
-		mainW := axFieldW - sideW - 10
-		if mainW < 140 {
-			mainW = 140
+		sideW := uiPx32(146)
+		if sideW > axFieldW*38/100 {
+			sideW = axFieldW * 38 / 100
 		}
-		ay := int32(58)
-		fnMoveWindow.Call(uintptr(ax.edtName), uintptr(axFieldX), uintptr(ay), uintptr(mainW), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.edtUnit), uintptr(cw-pad-sideW), uintptr(ay), uintptr(sideW), 26, 1)
-		ay += 38
-
-		fnMoveWindow.Call(uintptr(ax.btnSource), uintptr(axFieldX), uintptr(ay), uintptr(mainW), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.btnMirror), uintptr(cw-pad-sideW), uintptr(ay), uintptr(sideW), 26, 1)
-		ay += 40
-
-		fnMoveWindow.Call(uintptr(ax.lblAutoInfo), uintptr(pad), uintptr(ay+4), uintptr(innerW), 86, 1)
-
-		genW := int32(126)
-		arrowW := int32(20)
-		rngW := (axFieldW - genW - arrowW - 22) / 2
-		if rngW < 76 {
-			rngW = 76
+		mainW := axFieldW - sideW - gap
+		if mainW < uiPx32(110) {
+			mainW = uiPx32(110)
 		}
-		fnMoveWindow.Call(uintptr(ax.edtStart), uintptr(axFieldX), uintptr(ay), uintptr(rngW), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.lblArrow), uintptr(axFieldX+rngW+6), uintptr(ay+4), uintptr(arrowW), 20, 1)
-		fnMoveWindow.Call(uintptr(ax.edtEnd), uintptr(axFieldX+rngW+arrowW+10), uintptr(ay), uintptr(rngW), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.btnGen), uintptr(cw-pad-genW), uintptr(ay), uintptr(genW), 26, 1)
+		ay := uiPx32(12) + tabH + uiPx32(16)
+		axStep := rowStep + uiPx32(4)
+		fnMoveWindow.Call(uintptr(ax.lblNameUnit), uintptr(pad), uintptr(ay+lblOffY), uintptr(axLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtName), uintptr(axFieldX), uintptr(ay), uintptr(mainW), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtUnit), uintptr(cw-pad-sideW), uintptr(ay), uintptr(sideW), uintptr(edtH), 1)
+		ay += axStep
 
-		fnMoveWindow.Call(uintptr(ax.lblCells), uintptr(pad), uintptr(ay+36), uintptr(innerW), 20, 1)
-		hintH := int32(42)
-		hintY := (btnY - 16) - hintH
-		valsH := (hintY - 6) - (ay + 60)
-		if valsH < 84 {
-			valsH = 84
+		fnMoveWindow.Call(uintptr(ax.lblSource), uintptr(pad), uintptr(ay+lblOffY), uintptr(axLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.btnSource), uintptr(axFieldX), uintptr(ay), uintptr(mainW), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.btnMirror), uintptr(cw-pad-sideW), uintptr(ay), uintptr(sideW), uintptr(edtH), 1)
+		ay += axStep
+
+		fnMoveWindow.Call(uintptr(ax.lblAutoInfo), uintptr(pad), uintptr(ay+lblOffY), uintptr(innerW), uintptr(uiPx32(92)), 1)
+
+		genW := uiPx32(126)
+		arrowW := uiPx32(20)
+		rngW := (axFieldW - genW - arrowW - uiPx32(22)) / 2
+		if rngW < uiPx32(60) {
+			rngW = uiPx32(60)
 		}
-		fnMoveWindow.Call(uintptr(ax.edtValues), uintptr(pad), uintptr(ay+60), uintptr(innerW), uintptr(valsH), 1)
+		fnMoveWindow.Call(uintptr(ax.lblScale), uintptr(pad), uintptr(ay+lblOffY), uintptr(axLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtStart), uintptr(axFieldX), uintptr(ay), uintptr(rngW), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.lblArrow), uintptr(axFieldX+rngW+uiPx32(6)), uintptr(ay+lblOffY), uintptr(arrowW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtEnd), uintptr(axFieldX+rngW+arrowW+uiPx32(10)), uintptr(ay), uintptr(rngW), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.btnGen), uintptr(cw-pad-genW), uintptr(ay), uintptr(genW), uintptr(edtH), 1)
+
+		fnMoveWindow.Call(uintptr(ax.lblCells), uintptr(pad), uintptr(ay+axStep), uintptr(innerW), uintptr(lblH), 1)
+		hintH := uiPx32(42)
+		hintY := (btnY - uiPx32(14)) - hintH
+		valsTop := ay + axStep + lblH + uiPx32(4)
+		valsH := (hintY - uiPx32(6)) - valsTop
+		if valsH < uiPx32(72) {
+			valsH = uiPx32(72)
+		}
+		fnMoveWindow.Call(uintptr(ax.edtValues), uintptr(pad), uintptr(valsTop), uintptr(innerW), uintptr(valsH), 1)
 		fnMoveWindow.Call(uintptr(ax.lblManualHint), uintptr(pad), uintptr(hintY), uintptr(innerW), uintptr(hintH), 1)
 
-		axHexW := int32(186)
-		fnMoveWindow.Call(uintptr(ax.edtAddr), uintptr(axFieldX), uintptr(ay), uintptr(axFieldW-axHexW-10), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.btnHexCur), uintptr(cw-pad-axHexW), uintptr(ay), uintptr(axHexW), 26, 1)
+		axHexW := uiPx32(186)
+		if axHexW > axFieldW*46/100 {
+			axHexW = axFieldW * 46 / 100
+		}
+		fnMoveWindow.Call(uintptr(ax.lblAddr), uintptr(pad), uintptr(ay+lblOffY), uintptr(axLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtAddr), uintptr(axFieldX), uintptr(ay), uintptr(axFieldW-axHexW-gap), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.btnHexCur), uintptr(cw-pad-axHexW), uintptr(ay), uintptr(axHexW), uintptr(edtH), 1)
 
-		halfA := (axFieldW - 10) / 2
-		fnMoveWindow.Call(uintptr(ax.btnFmt), uintptr(axFieldX), uintptr(ay+38), uintptr(halfA), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.btnOrd), uintptr(axFieldX+halfA+10), uintptr(ay+38), uintptr(axFieldW-halfA-10), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.edtFactor), uintptr(axFieldX), uintptr(ay+76), uintptr(halfA), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.edtOffset), uintptr(axFieldX+halfA+10), uintptr(ay+76), uintptr(axFieldW-halfA-10), 26, 1)
-		fnMoveWindow.Call(uintptr(ax.lblBinHint), uintptr(pad), uintptr(ay+118), uintptr(innerW), 64, 1)
+		halfA := (axFieldW - gap) / 2
+		fnMoveWindow.Call(uintptr(ax.lblFmt), uintptr(pad), uintptr(ay+axStep+lblOffY), uintptr(axLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.btnFmt), uintptr(axFieldX), uintptr(ay+axStep), uintptr(halfA), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.btnOrd), uintptr(axFieldX+halfA+gap), uintptr(ay+axStep), uintptr(axFieldW-halfA-gap), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.lblFac), uintptr(pad), uintptr(ay+2*axStep+lblOffY), uintptr(axLblW), uintptr(lblH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtFactor), uintptr(axFieldX), uintptr(ay+2*axStep), uintptr(halfA), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.edtOffset), uintptr(axFieldX+halfA+gap), uintptr(ay+2*axStep), uintptr(axFieldW-halfA-gap), uintptr(edtH), 1)
+		fnMoveWindow.Call(uintptr(ax.lblBinHint), uintptr(pad), uintptr(ay+3*axStep), uintptr(innerW), uintptr(uiPx32(68)), 1)
 	}
 	layoutAxis(&st.axX)
 	layoutAxis(&st.axY)
@@ -1451,8 +1541,9 @@ func guiMapPropsWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 560
-			mmi.MinTrackSize.Y = 476
+			minW, minH := uiClampClientToScreen(uiPx32(600), uiPx32(476))
+			mmi.MinTrackSize.X = minW
+			mmi.MinTrackSize.Y = minH
 			return 0
 		}
 	case gWMSize:
@@ -1469,12 +1560,14 @@ func guiMapPropsWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 			th := currentTheme()
 			fillSolidRect(syscall.Handle(hdc), 0, 0, rc.Right, rc.Bottom, th.Bg.r, th.Bg.g, th.Bg.b)
 			// Separadores sutiles debajo de pestañas y encima de los botones Guardar/Cancelar
-			fillSolidRect(syscall.Handle(hdc), 16, 48, rc.Right-16, 49, th.Border.r, th.Border.g, th.Border.b)
-			sepY := rc.Bottom - 56
-			if sepY < 320 {
-				sepY = 320
+			padS := uiPx32(16)
+			topSepY := uiPx32(12) + uiPx32(30) + uiPx32(6)
+			fillSolidRect(syscall.Handle(hdc), padS, topSepY, rc.Right-padS, topSepY+1, th.Border.r, th.Border.g, th.Border.b)
+			sepY := rc.Bottom - uiPx32(56)
+			if sepY < uiPx32(280) {
+				sepY = uiPx32(280)
 			}
-			fillSolidRect(syscall.Handle(hdc), 16, sepY, rc.Right-16, sepY+1, th.Border.r, th.Border.g, th.Border.b)
+			fillSolidRect(syscall.Handle(hdc), padS, sepY, rc.Right-padS, sepY+1, th.Border.r, th.Border.g, th.Border.b)
 			fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
 			return 0
 		}

@@ -32,6 +32,7 @@ const (
 	idMenuProjectsMgr        = 1719
 	idMenuExpandAllFolders   = 1720
 	idMenuCollapseAllFolders = 1721
+	idMenuListMapProp        = 1722
 )
 
 type listDisplayRow struct {
@@ -158,11 +159,29 @@ func (g *guiAppState) toggleModoCarpetasExplorador() {
 	}
 }
 
+func (g *guiAppState) resolverObjetivoContextoLista() int {
+	if g == nil || g.ecu == nil {
+		return -1
+	}
+	idx := g.listContextCharIdx
+	g.listContextCharIdx = -1
+	if idx >= 0 && idx < len(g.ecu.Caracteristicas) {
+		return idx
+	}
+	if g.selCharIdx >= 0 && g.selCharIdx < len(g.ecu.Caracteristicas) {
+		return g.selCharIdx
+	}
+	return -1
+}
+
 func (g *guiAppState) eliminarMapaSeleccionadoGUI() bool {
-	if g == nil || g.ecu == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+	if g == nil || g.ecu == nil {
 		return false
 	}
-	idx := g.selCharIdx
+	idx := g.resolverObjetivoContextoLista()
+	if idx < 0 || idx >= len(g.ecu.Caracteristicas) {
+		return false
+	}
 	removed := g.ecu.Caracteristicas[idx]
 	g.ecu.Caracteristicas = append(g.ecu.Caracteristicas[:idx], g.ecu.Caracteristicas[idx+1:]...)
 	// Limpiar MRU recientes que apunten a índices desplazados
@@ -170,11 +189,13 @@ func (g *guiAppState) eliminarMapaSeleccionadoGUI() bool {
 	if len(g.ecu.Caracteristicas) == 0 {
 		g.selCharIdx = -1
 		g.listSelIdx = -1
-	} else {
+	} else if g.selCharIdx == idx {
 		if idx >= len(g.ecu.Caracteristicas) {
 			idx = len(g.ecu.Caracteristicas) - 1
 		}
 		g.selCharIdx = idx
+	} else if g.selCharIdx > idx {
+		g.selCharIdx--
 	}
 	g.dirty = true
 	g.refrescarLista()
@@ -187,10 +208,14 @@ func (g *guiAppState) eliminarMapaSeleccionadoGUI() bool {
 }
 
 func (g *guiAppState) duplicarMapaSeleccionadoGUI() bool {
-	if g == nil || g.ecu == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+	if g == nil || g.ecu == nil {
 		return false
 	}
-	src := g.ecu.Caracteristicas[g.selCharIdx]
+	srcIdx := g.resolverObjetivoContextoLista()
+	if srcIdx < 0 || srcIdx >= len(g.ecu.Caracteristicas) {
+		return false
+	}
+	src := g.ecu.Caracteristicas[srcIdx]
 	dup := src
 	dup.Nombre = src.Nombre + "_copy"
 	if src.Address != nil {
@@ -222,10 +247,14 @@ func (g *guiAppState) duplicarMapaSeleccionadoGUI() bool {
 }
 
 func (g *guiAppState) saltarMapaEnHexdumpGUI() {
-	if g == nil || g.ecu == nil || g.img == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+	if g == nil || g.ecu == nil || g.img == nil {
 		return
 	}
-	c := &g.ecu.Caracteristicas[g.selCharIdx]
+	idx := g.resolverObjetivoContextoLista()
+	if idx < 0 || idx >= len(g.ecu.Caracteristicas) {
+		return
+	}
+	c := &g.ecu.Caracteristicas[idx]
 	if c.Address == nil {
 		return
 	}
@@ -233,7 +262,7 @@ func (g *guiAppState) saltarMapaEnHexdumpGUI() {
 	if !ok {
 		off = *c.Address
 	}
-	g.irADireccionGUI(off)
+	g.irADireccionConRangoGUI(off, off, true)
 }
 
 func (g *guiAppState) listSelectFilteredIndex(idx int) {
@@ -768,30 +797,29 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			return 0
 		}
 	case gWMRButtonUp:
-		// K12 + K16 + K18: Menú contextual clic derecho en Selección de mapas
+		// T9 + K12 + K16 + K18: Menú contextual clic derecho en Selección de mapas SIN abrir ni cambiar el mapa activo
 		if guiApp != nil {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
 			topOff := guiApp.listRecentStripHeightPx() + listHdrH
 			rowH := guiApp.listRowHeightPx()
-			hitMap := false
+			hitCharIdx := -1
 			if y >= topOff {
 				idx := guiApp.listScroll + int((y-topOff)/rowH)
 				if idx >= 0 && idx < len(guiApp.listDisplayRows) {
 					row := guiApp.listDisplayRows[idx]
-					if !row.isFolder {
-						guiApp.listSelectFilteredIndex(row.filtIdx)
-						hitMap = true
+					if !row.isFolder && row.charIdx >= 0 {
+						hitCharIdx = row.charIdx
 					}
 				} else if idx >= 0 && idx < len(guiApp.filtradas) {
-					guiApp.listSelectFilteredIndex(idx)
-					hitMap = true
+					hitCharIdx = guiApp.filtradas[idx]
 				}
 			}
+			guiApp.listContextCharIdx = hitCharIdx
 			var items []darkMenuItem
-			if hitMap && guiApp.ecu != nil && guiApp.selCharIdx >= 0 && guiApp.selCharIdx < len(guiApp.ecu.Caracteristicas) {
+			if hitCharIdx >= 0 && guiApp.ecu != nil && hitCharIdx < len(guiApp.ecu.Caracteristicas) {
 				items = append(items,
-					darkMenuItem{id: idMenuMapProp, label: tr("map_props", "Propiedades del mapa (F2 / K)..."), shortcut: "F2"},
+					darkMenuItem{id: idMenuListMapProp, label: tr("map_props", "Propiedades del mapa..."), shortcut: "F2"},
 					darkMenuItem{id: idMenuOpenMapPinned, label: tr("ctx_open_map_win", "Abrir en ventana separada (Pin multi-mapa)")},
 					darkMenuItem{id: idMenuListJumpHex, label: tr("ctx_jump_hex", "Saltar a dirección en Hexdump")},
 					darkMenuItem{id: idMenuListDupMap, label: tr("ctx_dup_map", "Duplicar mapa")},
@@ -809,7 +837,7 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 					darkMenuItem{id: idMenuCollapseAllFolders, label: tr("ctx_collapse_all", "Colapsar todas las carpetas")},
 				)
 			}
-			if hitMap {
+			if hitCharIdx >= 0 {
 				items = append(items,
 					darkMenuItem{isSep: true},
 					darkMenuItem{id: idMenuListDelMap, label: tr("ctx_del_map", "Eliminar mapa de la lista")},

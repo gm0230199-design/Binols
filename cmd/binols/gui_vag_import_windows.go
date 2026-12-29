@@ -447,7 +447,7 @@ func vagImportDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 	case gWMCommand:
 		switch int(wParam & 0xFFFF) {
 		case idVagBtnPick:
-			flt := makeFilterUTF16("VAG Flash (*.frf;*.sgo;*.odx;*.odx-f)", "*.frf;*.sgo;*.odx;*.odx-f", "Todos (*.*)", "*.*")
+			flt := makeFilterUTF16("VAG Flash (*.frf;*.sgo;*.odx;*.odx-f)", "*.frf;*.sgo;*.odx;*.odx-f", tr("flt_all", "All Files (*.*)"), "*.*")
 			if p, ok := dialogAbrirArchivo(hwnd, tr("vag_dlg_title", "Extractor Flash VAG (.frf / .sgo / .odx)"), flt); ok {
 				dlg.filePath = p
 				dlg.tryExtract()

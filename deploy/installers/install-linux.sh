@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador sin dependencias para Binols 7.2.4 en Linux x86_64 (CGO_ENABLED=0, X11 puro Go).
+# Instalador sin dependencias para Binols 7.2.5 en Linux x86_64 (CGO_ENABLED=0, X11 puro Go).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,12 +24,12 @@ ln -sf "$INSTALL_DIR/binols" "$BIN_DIR/binols"
 cat > "$APP_DIR/binols.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Binols 7.2.4
+Name=Binols 7.2.5
 Comment=Native ECU Calibration & Map Editor
 Exec=$INSTALL_DIR/binols ui
 Terminal=false
 Categories=Development;Engineering;
 EOF
 
-echo "Binols 7.2.4 instalado en $INSTALL_DIR"
+echo "Binols 7.2.5 instalado en $INSTALL_DIR"
 echo "Ejecuta 'binols ui' o 'binols --help' (asegura ~/.local/bin en tu PATH)."

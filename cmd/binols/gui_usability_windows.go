@@ -517,7 +517,7 @@ func (g *guiAppState) construirMenuContextualCanvas() []darkMenuItem {
 	isBin2D := g.tabActiva == 1 && (g.viewBin2D || g.ecu == nil || g.selCharIdx < 0)
 	if isBin2D {
 		add(idMenuSnapMap, tr("ctx_snap_map", "Ajustar a bordes de mapa"), "E")
-		add(idMenuMapProp, tr("map_props", "Crear / Editar Mapa (My Maps)..."), "K")
+		add(idMenuMapProp, tr("map_props", "Propiedades del mapa..."), "K")
 		add(idMenuDetectarMapas, tr("detect_maps", "Detectar mapas potenciales (Bosch/Estadístico)"), "")
 		sep()
 		add(idMenuCopiar, tr("m_copy", "Copiar"), "Ctrl+C")
@@ -548,7 +548,7 @@ func (g *guiAppState) construirMenuContextualCanvas() []darkMenuItem {
 		add(idMenuMenosPct, "-1%", "Shift+-")
 		add(idMenuRestaurar, tr("restore_orig", "Restaurar original (Orig)"), "Del")
 		sep()
-		add(idMenuMapProp, tr("map_props", "Crear / Editar Mapa (My Maps)..."), "K")
+		add(idMenuMapProp, tr("map_props", "Propiedades del mapa..."), "K")
 		add(idMenuDetectarMapas, tr("detect_maps", "Detectar mapas potenciales (Bosch/Estadístico)"), "")
 	} else if g.tabActiva == 0 || g.tabActiva == 1 || g.tabActiva == 2 {
 		add(idMenuCopiar, tr("m_copy", "Copiar"), "Ctrl+C")
@@ -575,7 +575,7 @@ func (g *guiAppState) construirMenuContextualCanvas() []darkMenuItem {
 		sep()
 		add(idMenuDiffPanel, tr("m_diff_panel", "Panel de Diferencias (en vivo)"), "U")
 		add(idMenuTriView, tr("m_triview", "Tri-View (Tabla + 3D/2D + Hex)"), "Ctrl+3")
-		add(idMenuMapProp, tr("map_props", "Crear / Editar Mapa (My Maps)..."), "F2 / K")
+		add(idMenuMapProp, tr("map_props", "Propiedades del mapa..."), "F2 / K")
 		add(idMenuParallelMaps, tr("m_parallel_maps", "Mapas paralelos (gemelos)..."), "Ctrl+Alt+P")
 		add(idMenuCopyProps, tr("m_copy_props", "Copiar propiedades selectivo..."), "Ctrl+Alt+C")
 		add(idMenuMarkMap, tr("mark_map", "Marcar / Desmarcar mapa candidato"), "M")

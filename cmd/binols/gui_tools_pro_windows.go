@@ -525,8 +525,8 @@ func (g *guiAppState) exportarParcheDiffJSON() {
 	if g.binPath != "" {
 		defName = strings.TrimSuffix(filepath.Base(g.binPath), filepath.Ext(g.binPath)) + ".patch.json"
 	}
-	flt := makeFilterUTF16("Diff Patch JSON (*.json)", "*.json", "Todos (*.*)", "*.*")
-	dst, ok := dialogGuardarArchivo(g.hwnd, "Exportar parche Diff (.json)", defName, flt)
+	flt := makeFilterUTF16("Diff Patch JSON (*.json)", "*.json", tr("flt_all", "All Files (*.*)"), "*.*")
+	dst, ok := dialogGuardarArchivo(g.hwnd, tr("exp_patch", "Export Diff Patch (.json)..."), defName, flt)
 	if !ok {
 		return
 	}
@@ -556,8 +556,8 @@ func (g *guiAppState) aplicarParcheDiffJSON() {
 		g.actualizarTituloYEstado(tr("st_no_bin", "No hay binario cargado para guardar."))
 		return
 	}
-	flt := makeFilterUTF16("Diff Patch JSON (*.json)", "*.json", "Todos (*.*)", "*.*")
-	src, ok := dialogAbrirArchivo(g.hwnd, "Aplicar parche Diff (.json)", flt)
+	flt := makeFilterUTF16("Diff Patch JSON (*.json)", "*.json", tr("flt_all", "All Files (*.*)"), "*.*")
+	src, ok := dialogAbrirArchivo(g.hwnd, tr("imp_patch", "Apply Diff Patch (.json)..."), flt)
 	if !ok {
 		return
 	}

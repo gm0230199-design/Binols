@@ -1130,7 +1130,7 @@ func themeEditorWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 			}
 			return 0
 		case idTeBtnImport:
-			flt := makeFilterUTF16("Temas (*.btheme;*.rx14theme;*.json)", "*.btheme;*.rx14theme;*.json", "Todos (*.*)", "*.*")
+			flt := makeFilterUTF16(tr("flt_themes", "Themes (*.btheme;*.rx14theme;*.json)"), "*.btheme;*.rx14theme;*.json", tr("flt_all", "All Files (*.*)"), "*.*")
 			if p, ok := dialogAbrirArchivo(hwnd, tr("te_imp_title", "Importar tema (.btheme / .rx14theme)"), flt); ok {
 				if raw, err := os.ReadFile(p); err == nil {
 					if tf, gt, errP := ParsearArchivoTemaPortable(raw); errP == nil {
@@ -1147,7 +1147,7 @@ func themeEditorWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 			return 0
 		case idTeBtnExport:
 			tf, _ := dlg.collectCurrentThemeFile()
-			flt := makeFilterUTF16("Tema Binols (*.btheme)", "*.btheme", "JSON (*.json)", "*.json")
+			flt := makeFilterUTF16(tr("flt_btheme", "Binols Theme (*.btheme)"), "*.btheme", "JSON (*.json)", "*.json")
 			if p, ok := dialogGuardarArchivo(hwnd, tr("te_exp_title", "Exportar tema (.btheme)"), tf.ID+".btheme", flt); ok {
 				if filepath.Ext(p) == "" {
 					p += ".btheme"

@@ -136,6 +136,29 @@ func uiPx32(px int32) int32 {
 	return int32(uiPx(int(px)))
 }
 
+// uiClampClientToScreen asegura que un diámetro de diálogo escalado por Text Zoom/HiDPI
+// quepa siempre dentro del monitor principal (con margen cómodo), evitando ventanas más grandes que la pantalla.
+func uiClampClientToScreen(cw, ch int32) (int32, int32) {
+	scrW, _, _ := fnGetSystemMetrics.Call(0)
+	scrH, _, _ := fnGetSystemMetrics.Call(1)
+	sw, sh := int32(scrW), int32(scrH)
+	if sw < 640 {
+		sw = 1280
+	}
+	if sh < 480 {
+		sh = 720
+	}
+	maxW := sw - 64
+	maxH := sh - 110
+	if cw > maxW {
+		cw = maxW
+	}
+	if ch > maxH {
+		ch = maxH
+	}
+	return cw, ch
+}
+
 func uiFontPx(px uint32) uint32 {
 	v := int(math.Round(float64(px) * uiScaleFactor()))
 	if v < 9 {
@@ -247,6 +270,24 @@ func (g *guiAppState) reconstruirFuentesYLayout() {
 	if g.hwnd != 0 {
 		g.layout()
 		fnRedrawWindow.Call(uintptr(g.hwnd), 0, 0, 0x0185)
+	}
+	// Propagar fuentes y relayout a diálogos secundarios abiertos si el usuario cambia el Text Zoom en vivo (T12)
+	if activeProjPropsDlg != nil && activeProjPropsDlg.hwnd != 0 {
+		activeProjPropsDlg.relayout()
+	}
+	if activeMapPropsDlg != nil && activeMapPropsDlg.hwnd != 0 {
+		activeMapPropsDlg.relayout()
+	}
+	if activeValueSearchDlg != nil && activeValueSearchDlg.hwnd != 0 {
+		activeValueSearchDlg.relayout()
+	}
+	if activeBookmarksDlg != nil && activeBookmarksDlg.hwnd != 0 {
+		activeBookmarksDlg.relayout()
+	}
+	for _, fv := range activeFloatViews {
+		if fv != nil && fv.hwnd != 0 {
+			fv.relayout()
+		}
 	}
 }
 
