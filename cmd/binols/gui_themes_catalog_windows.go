@@ -163,8 +163,11 @@ type uiConfig struct {
 	BackdropMode   string          `json:"backdrop_mode"`              // "off" | "blur" | "acrylic" | "mica"
 	OpacityPct           int             `json:"opacity_pct"`                      // 75..100 (100 = opaco)
 	TextScalePct         int             `json:"text_scale_pct,omitempty"`         // 0 = Auto (DPI) | 85..225 (%)
-	AutoDetectMapsOnOpen bool            `json:"auto_detect_maps_on_open"`         // false por defecto (opcional)
-	HexNoPadZeros        bool            `json:"hex_no_pad_zeros,omitempty"`       // false => ceros a la izquierda ON (00515)
+	AutoDetectMapsOnOpen     bool            `json:"auto_detect_maps_on_open"`         // false por defecto (opcional)
+	ShowProjPropsOnImport    bool            `json:"show_proj_props_on_import"`        // K14: popup Propiedades + Catálogo al importar .bin
+	ShowProjPropsOnImportSet bool            `json:"show_proj_props_on_import_set,omitempty"`
+	ProjectsDir              string          `json:"projects_dir,omitempty"`           // K14: carpeta biblioteca .bproj
+	HexNoPadZeros            bool            `json:"hex_no_pad_zeros,omitempty"`       // false => ceros a la izquierda ON (00515)
 	HexRowDensity        int             `json:"hex_row_density,omitempty"`        // -1=Compacto, 0=Normal, 1=Amplio, 2=Grande
 	HeatmapPalette       string          `json:"heatmap_palette,omitempty"`        // "classic" | "viridis" | "plasma" | "mono" | "custom"
 	CustomHeatCold [3]uint8        `json:"custom_heat_cold,omitempty"` // RGB frío cuando heatmap_palette="custom"
@@ -477,6 +480,13 @@ func applyLoadedUIConfig(cfg uiConfig) {
 	}
 	activeUIConfig.TextScalePct = normalizeTextScalePct(cfg.TextScalePct)
 	activeUIConfig.AutoDetectMapsOnOpen = cfg.AutoDetectMapsOnOpen
+	if cfg.ShowProjPropsOnImportSet {
+		activeUIConfig.ShowProjPropsOnImport = cfg.ShowProjPropsOnImport
+		activeUIConfig.ShowProjPropsOnImportSet = true
+	} else {
+		activeUIConfig.ShowProjPropsOnImport = true
+	}
+	activeUIConfig.ProjectsDir = cfg.ProjectsDir
 	activeUIConfig.HexNoPadZeros = cfg.HexNoPadZeros
 	if cfg.HexRowDensity >= -1 && cfg.HexRowDensity <= 2 {
 		activeUIConfig.HexRowDensity = cfg.HexRowDensity

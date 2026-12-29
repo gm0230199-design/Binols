@@ -13,6 +13,8 @@ package main
 import (
 	"syscall"
 	"unsafe"
+
+	"binols"
 )
 
 var (
@@ -208,7 +210,7 @@ func (t *startupToastState) pintar(hwnd syscall.Handle) {
 	drawTextAt(mdc, t.fontTitle, "Binols", 124, 16, 198, 41, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine)
 
 	drawRoundedBox(mdc, 200, 19, 266, 39, th.Radius+2, th.Surface.r, th.Surface.g, th.Surface.b, th.Border.r, th.Border.g, th.Border.b)
-	drawTextAt(mdc, t.fontBadge, "v7.2.2", 200, 19, 266, 39, th.Text.r, th.Text.g, th.Text.b, gDTCenter|gDTVCenter|gDTSingleLine)
+	drawTextAt(mdc, t.fontBadge, "v"+binols.AppVersion, 200, 19, 266, 39, th.Text.r, th.Text.g, th.Text.b, gDTCenter|gDTVCenter|gDTSingleLine)
 
 	// 4) Close button '×'
 	rcX := toastCloseRect(w)

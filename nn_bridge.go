@@ -665,6 +665,21 @@ func (ne *NeuralEngine) EvaluateWithEnsemble(match WaveformMapMatch, ch *Charact
 
 	if !pred.IsOOD && pred.MapClass > 0 && pred.MapConf >= 0.58 {
 		nnConf := int(math.Round(float64(pred.MapConf) * 100.0))
+		// Calibración anti-sesgo Driver Wish / Pedal (clase 1): evitar etiquetar mapas ciegos
+		// (sin ejes pedal/RPM) con topología irregular/picos altos como Driver Wish al 90-100%.
+		if pred.MapClass == 1 {
+			axHint := strings.ToLower(match.EjeXNombre + " " + match.EjeYNombre)
+			hasPedalAxis := strings.Contains(axHint, "app") || strings.Contains(axHint, "pedal") || strings.Contains(axHint, "tps") || strings.Contains(axHint, "wped")
+			if !hasPedalAxis && (match.Laplaciano > 600 || match.Entropia > 6.2 || match.Confianza < 55) {
+				nnConf = int(float64(nnConf) * 0.62)
+				if nnConf < 58 {
+					res.FinalMapType = "Potential Map"
+					res.FinalConf = match.Confianza
+					res.Source = "heuristic"
+					return res
+				}
+			}
+		}
 		lowTipo := strings.ToLower(match.TipoMapa)
 		isGeneric := match.TipoMapa == "" || strings.Contains(lowTipo, "unknown") ||
 			strings.Contains(lowTipo, "generic") || strings.Contains(lowTipo, "genérico") ||

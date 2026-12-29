@@ -14,6 +14,12 @@ const (
 	gWMDropFiles     = 0x0233
 	idMenuRecentBase = 1950
 	maxRecentFiles   = 6
+
+	// Acciones al arrastrar/soltar un segundo binario sobre un proyecto abierto (K3)
+	idDropAsVersion = 1710
+	idDropAsCompare = 1711
+	idDropNewTab    = 1712
+	idDropReplace   = 1713
 )
 
 var (
@@ -68,8 +74,46 @@ func (g *guiAppState) abrirArchivoPorExtension(ruta string) {
 	case ".a2l", ".xdf", ".kp", ".olc", ".ols", ".olsx", ".zip":
 		g.cargarA2L(ruta)
 	default:
+		// K3: Si ya hay un binario cargado y el usuario suelta otro archivo binario,
+		// ofrecer en 1 clic importarlo como nueva versión para comparar, referencia Cmp, nueva pestaña o reemplazar.
+		if g.img != nil && g.hwnd != 0 {
+			g.pendingDropBinPath = ruta
+			var pt gPoint
+			fnGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+			items := []darkMenuItem{
+				{id: idDropAsVersion, label: tr("drop_as_ver", "Importar como nueva versión (Comparar)") + " — " + filepath.Base(ruta)},
+				{id: idDropAsCompare, label: tr("drop_as_cmp", "Cargar como referencia de comparación (Cmp: Diff)")},
+				{id: idDropNewTab, label: tr("drop_new_tab", "Abrir en nueva pestaña de proyecto")},
+				{isSep: true},
+				{id: idDropReplace, label: tr("drop_replace", "Reemplazar binario principal actual")},
+			}
+			g.mostrarPopupOscuroEnXY(pt.X, pt.Y, items)
+			return
+		}
 		g.cargarBinario(ruta)
 	}
+}
+
+func (g *guiAppState) ejecutarAccionDropBinario(cmdID uint16) bool {
+	if g == nil || g.pendingDropBinPath == "" {
+		return false
+	}
+	ruta := g.pendingDropBinPath
+	g.pendingDropBinPath = ""
+	switch cmdID {
+	case idDropAsVersion:
+		return g.importarRutaComoVersionComparar(ruta)
+	case idDropAsCompare:
+		return g.compararConRutaBinario(ruta)
+	case idDropNewTab:
+		g.nuevaPestanaProyecto()
+		g.cargarBinario(ruta)
+		return true
+	case idDropReplace:
+		g.cargarBinario(ruta)
+		return true
+	}
+	return false
 }
 
 func rutaRecientesBinols() string {

@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"unsafe"
+
+	"binols"
 )
 
 const (
@@ -27,6 +29,7 @@ const (
 	idFltBtnSavePer = 4284
 	idFltBtnLoadPer = 4285
 	idFltBtnClose   = 4286
+	idFltBtnPin     = 4287
 )
 
 // WorkspacePerspective persiste las geometrías de ventana principal, docks y vistas flotantes multi-monitor.
@@ -49,15 +52,17 @@ type FloatViewLayout struct {
 }
 
 type floatViewWindowState struct {
-	parent     *guiAppState
-	hwnd       syscall.Handle
-	viewMode   int // 0=2D, 1=Chart2D, 2=3D, 3=Hex
-	statusText string
+	parent        *guiAppState
+	hwnd          syscall.Handle
+	viewMode      int // 0=2D, 1=Chart2D, 2=3D, 3=Hex
+	pinnedCharIdx int // -1 = sigue al mapa activo; >=0 = mapa fijado independiente (K18 multi-mapa)
+	statusText    string
 
 	btn2D      syscall.Handle
 	btnChart   syscall.Handle
 	btn3D      syscall.Handle
 	btnHex     syscall.Handle
+	btnPin     syscall.Handle
 	btnSavePer syscall.Handle
 	btnLoadPer syscall.Handle
 	btnClose   syscall.Handle
@@ -88,6 +93,12 @@ func (g *guiAppState) notificarVistasFlotantes() {
 }
 
 func (g *guiAppState) abrirVistaFlotante(initialMode int, customRect *[4]int32) {
+	g.abrirVistaFlotanteMapa(initialMode, -1, customRect)
+}
+
+// abrirVistaFlotanteMapa abre una ventana flotante independiente; si pinCharIdx >= 0, fija ese mapa
+// para permitir ver 2, 3 o más mapas distintos simultáneamente (K18).
+func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, customRect *[4]int32) {
 	cls := utf16Ptr("BinolsFloatViewClass")
 	hCur, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
 	hIconBig, hIconSm := crearIconosPikachu()
@@ -107,23 +118,47 @@ func (g *guiAppState) abrirVistaFlotante(initialMode int, customRect *[4]int32) 
 		initialMode = 2 // Vista 3D por defecto al desacoplar
 	}
 	fv := &floatViewWindowState{
-		parent:   g,
-		viewMode: initialMode,
+		parent:        g,
+		viewMode:      initialMode,
+		pinnedCharIdx: pinCharIdx,
 	}
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
 	w, h := ajustarTamanoVentanaCliente(1040, 560, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, w, h)
+	if customRect == nil {
+		// Auto-restaurar última perspectiva guardada para ventanas desacopladas (K17)
+		if p, err := cargarPerspectivaGuardada(""); err == nil && len(p.FloatViews) > 0 {
+			idxP := len(activeFloatViews)
+			if idxP >= len(p.FloatViews) {
+				idxP = len(p.FloatViews) - 1
+			}
+			r := p.FloatViews[idxP].Rect
+			if r[2]-r[0] >= 480 && r[3]-r[1] >= 320 {
+				px, py = r[0], r[1]
+				w, h = r[2]-r[0], r[3]-r[1]
+				if len(activeFloatViews) > 0 {
+					px += 28
+					py += 28
+				}
+			}
+		}
+	}
 	if customRect != nil && customRect[2]-customRect[0] >= 480 && customRect[3]-customRect[1] >= 320 {
 		px, py = customRect[0], customRect[1]
 		w, h = customRect[2]-customRect[0], customRect[3]-customRect[1]
 	}
 
+	winTitle := "Binols " + binols.AppVersion + " — " + tr("flt_dlg_title", "Detached Multi-Monitor View")
+	if pinCharIdx >= 0 && g.ecu != nil && pinCharIdx < len(g.ecu.Caracteristicas) {
+		mc := &g.ecu.Caracteristicas[pinCharIdx]
+		winTitle = fmt.Sprintf("%s (%s) — Binols %s", mc.Nombre, formatDimsShort(mc.Dims), binols.AppVersion)
+	}
 	// Owner = 0 (top-level independent Win32 window draggable freely onto a second monitor!)
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("flt_dlg_title", "Detached Multi-Monitor View")))),
+		uintptr(unsafe.Pointer(utf16Ptr(winTitle))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(w), uintptr(h),
 		0, 0, uintptr(g.hInst), 0,
@@ -147,17 +182,35 @@ func (g *guiAppState) abrirVistaFlotante(initialMode int, customRect *[4]int32) 
 		return syscall.Handle(ch)
 	}
 
-	fv.btn2D = mkBtn(tr("tab_2d", "Tabla 2D"), 12, 10, 120, 28, idFltBtn2D)
-	fv.btnChart = mkBtn(tr("tab_g2d", "Gráfica 2D"), 138, 10, 120, 28, idFltBtnChart)
-	fv.btn3D = mkBtn(tr("tab_3d", "Vista 3D"), 264, 10, 120, 28, idFltBtn3D)
-	fv.btnHex = mkBtn(tr("tab_hex", "Hexdump"), 390, 10, 120, 28, idFltBtnHex)
-	fv.btnSavePer = mkBtn(tr("flt_save_per", "Save Perspective"), 520, 10, 156, 28, idFltBtnSavePer)
-	fv.btnLoadPer = mkBtn(tr("flt_load_per", "Load Perspective"), 682, 10, 156, 28, idFltBtnLoadPer)
-	fv.btnClose = mkBtn(tr("btn_close", "Close"), 844, 10, 104, 28, idFltBtnClose)
+	fv.btn2D = mkBtn(tr("tab_2d", "Tabla 2D"), 12, 10, 100, 28, idFltBtn2D)
+	fv.btnChart = mkBtn(tr("tab_g2d", "Gráfica 2D"), 118, 10, 100, 28, idFltBtnChart)
+	fv.btn3D = mkBtn(tr("tab_3d", "Vista 3D"), 224, 10, 100, 28, idFltBtn3D)
+	fv.btnHex = mkBtn(tr("tab_hex", "Hexdump"), 330, 10, 100, 28, idFltBtnHex)
+	fv.btnPin = mkBtn(fv.pinButtonLabel(), 436, 10, 126, 28, idFltBtnPin)
+	fv.btnSavePer = mkBtn(tr("flt_save_per", "Save Perspective"), 568, 10, 146, 28, idFltBtnSavePer)
+	fv.btnLoadPer = mkBtn(tr("flt_load_per", "Load Perspective"), 720, 10, 146, 28, idFltBtnLoadPer)
+	fv.btnClose = mkBtn(tr("btn_close", "Close"), 872, 10, 96, 28, idFltBtnClose)
 
 	fv.relayout()
 	fnShowWindow.Call(uintptr(fv.hwnd), gSWShow)
 	fnUpdateWindow.Call(uintptr(fv.hwnd))
+}
+
+func (fv *floatViewWindowState) pinButtonLabel() string {
+	if fv != nil && fv.pinnedCharIdx >= 0 {
+		return tr("flt_pinned_on", "Pin: Fijado")
+	}
+	return tr("flt_pinned_off", "Pin: Seguir")
+}
+
+func (fv *floatViewWindowState) activeMapIndex() int {
+	if fv != nil && fv.pinnedCharIdx >= 0 && fv.parent != nil && fv.parent.ecu != nil && fv.pinnedCharIdx < len(fv.parent.ecu.Caracteristicas) {
+		return fv.pinnedCharIdx
+	}
+	if fv != nil && fv.parent != nil {
+		return fv.parent.selCharIdx
+	}
+	return -1
 }
 
 func findFloatViewByHwnd(hwnd syscall.Handle) *floatViewWindowState {
@@ -180,14 +233,24 @@ func (fv *floatViewWindowState) relayout() {
 		return
 	}
 	const pad = int32(12)
-	btnW := int32(114)
+	btnW := int32(96)
+	pinW := int32(118)
 	fnMoveWindow.Call(uintptr(fv.btn2D), uintptr(pad), 10, uintptr(btnW), 28, 1)
 	fnMoveWindow.Call(uintptr(fv.btnChart), uintptr(pad+btnW+6), 10, uintptr(btnW), 28, 1)
 	fnMoveWindow.Call(uintptr(fv.btn3D), uintptr(pad+2*(btnW+6)), 10, uintptr(btnW), 28, 1)
 	fnMoveWindow.Call(uintptr(fv.btnHex), uintptr(pad+3*(btnW+6)), 10, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(fv.btnPin), uintptr(pad+4*(btnW+6)), 10, uintptr(pinW), 28, 1)
 
-	closeW := int32(104)
-	perW := int32(200)
+	closeW := int32(94)
+	perW := int32(160)
+	leftEnd := pad + 4*(btnW+6) + pinW + 8
+	availRight := cw - pad - closeW - 6 - leftEnd
+	if availRight < 2*perW+6 {
+		perW = (availRight - 6) / 2
+		if perW < 92 {
+			perW = 92
+		}
+	}
 	fnMoveWindow.Call(uintptr(fv.btnClose), uintptr(cw-pad-closeW), 10, uintptr(closeW), 28, 1)
 	fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-6-perW), 10, uintptr(perW), 28, 1)
 	fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-6-perW-6-perW), 10, uintptr(perW), 28, 1)
@@ -270,6 +333,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 	case gWMSize:
 		fv.relayout()
 		return 0
+	case 0x0232: // WM_EXITSIZEMOVE: auto-actualizar perspectiva al mover o redimensionar ventana desacoplada
+		_ = guardarPerspectivaActual(g, "")
+		return 0
 	case gWMEraseBkgnd:
 		return 1
 	case gWMDrawItem:
@@ -278,7 +344,8 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			isP := (dis.ctlID == idFltBtn2D && fv.viewMode == 0) ||
 				(dis.ctlID == idFltBtnChart && fv.viewMode == 1) ||
 				(dis.ctlID == idFltBtn3D && fv.viewMode == 2) ||
-				(dis.ctlID == idFltBtnHex && fv.viewMode == 3)
+				(dis.ctlID == idFltBtnHex && fv.viewMode == 3) ||
+				(dis.ctlID == idFltBtnPin && fv.pinnedCharIdx >= 0)
 			dibujarBotonDialogoOscuro(dis, isP, false, g.fontUI)
 			return 1
 		}
@@ -306,23 +373,24 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					oldV, _, _ := fnSelectObject.Call(vdc, vbm)
 					vHandle := syscall.Handle(vdc)
 					fillSolidRect(vHandle, 0, 0, vw, vh, th.Bg.r, th.Bg.g, th.Bg.b)
+					mapIdx := fv.activeMapIndex()
 					switch fv.viewMode {
 					case 0:
-						d := g.cargarDatosMapaActual()
+						d := g.cargarDatosMapaPorIndice(mapIdx)
 						if d.filas > 0 && d.cols > 0 {
 							g.pintarHeatmap2D(vHandle, vw, vh, &d)
 						} else {
 							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
 						}
 					case 1:
-						d := g.cargarDatosMapaActual()
+						d := g.cargarDatosMapaPorIndice(mapIdx)
 						if d.filas > 0 && d.cols > 0 {
 							g.pintarGrafica2D(vHandle, vw, vh, &d)
 						} else {
 							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
 						}
 					case 2:
-						d := g.cargarDatosMapaActual()
+						d := g.cargarDatosMapaPorIndice(mapIdx)
 						if d.filas > 0 && d.cols > 0 {
 							g.pintarSuperficie3D(vHandle, vw, vh, &d)
 						} else {
@@ -357,18 +425,37 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idFltBtn2D:
 			fv.viewMode = 0
 			fv.redrawHeaderAndCanvas()
+			_ = guardarPerspectivaActual(g, "")
 			return 0
 		case idFltBtnChart:
 			fv.viewMode = 1
 			fv.redrawHeaderAndCanvas()
+			_ = guardarPerspectivaActual(g, "")
 			return 0
 		case idFltBtn3D:
 			fv.viewMode = 2
 			fv.redrawHeaderAndCanvas()
+			_ = guardarPerspectivaActual(g, "")
 			return 0
 		case idFltBtnHex:
 			fv.viewMode = 3
 			fv.redrawHeaderAndCanvas()
+			_ = guardarPerspectivaActual(g, "")
+			return 0
+		case idFltBtnPin:
+			if fv.pinnedCharIdx >= 0 {
+				fv.pinnedCharIdx = -1
+				setCtrlText(fv.hwnd, "Binols "+binols.AppVersion+" — "+tr("flt_dlg_title", "Detached Multi-Monitor View"))
+				fv.statusText = tr("flt_pin_follow_st", "Siguiendo al mapa activo (modo espejo).")
+			} else if g.selCharIdx >= 0 && g.ecu != nil && g.selCharIdx < len(g.ecu.Caracteristicas) {
+				fv.pinnedCharIdx = g.selCharIdx
+				mc := &g.ecu.Caracteristicas[fv.pinnedCharIdx]
+				setCtrlText(fv.hwnd, fmt.Sprintf("%s (%s) — Binols %s", mc.Nombre, formatDimsShort(mc.Dims), binols.AppVersion))
+				fv.statusText = fmt.Sprintf(tr("flt_pin_locked_st", "Mapa fijado: %s — selecciona otros mapas en la ventana principal para ver varios a la vez."), mc.Nombre)
+			}
+			setCtrlText(fv.btnPin, fv.pinButtonLabel())
+			fnInvalidateRect.Call(uintptr(fv.btnPin), 0, 1)
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		case idFltBtnSavePer:
 			if err := guardarPerspectivaActual(g, ""); err != nil {
@@ -406,6 +493,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				activeFloatViews = append(activeFloatViews[:i], activeFloatViews[i+1:]...)
 				break
 			}
+		}
+		if g != nil {
+			_ = guardarPerspectivaActual(g, "")
 		}
 		return 0
 	}

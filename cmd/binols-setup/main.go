@@ -112,52 +112,52 @@ type setupStrings struct {
 }
 
 var langs = []setupStrings{
-	{"es", "Español", "Instalador de Binols 7.2.3", "Editor nativo de mapas ECU (Win10/Win11 — Cero dependencias — Co-Dev: pucho)",
+	{"es", "Español", "Instalador de Binols 7.2.4", "Editor nativo de mapas ECU (Win10/Win11 — Cero dependencias — Co-Dev: pucho)",
 		"Idioma de instalación y aplicación:", "Carpeta de destino:", "Acepto los términos de la Licencia PolyForm-NC 1.0 (Open Source)",
 		"Crear acceso directo en el Escritorio", "Crear acceso directo en el Menú Inicio", "Abrir binols al finalizar",
 		"Instalar ahora", "Desinstalar", "Salir", "Debes aceptar la Licencia PolyForm-NC para continuar.",
 		"¡Instalación completada sin dependencias!\n\nIdioma guardado y accesos directos creados.", "binols ha sido desinstalado correctamente.", "Error durante la instalación:"},
-	{"en", "English", "Binols 7.2.3 Setup", "Native ECU Map Editor (Win10/Win11 — Zero dependencies — Co-Dev: pucho)",
+	{"en", "English", "Binols 7.2.4 Setup", "Native ECU Map Editor (Win10/Win11 — Zero dependencies — Co-Dev: pucho)",
 		"Installer & application language:", "Install directory:", "I accept the terms of the PolyForm Noncommercial 1.0.0 (Open Source)",
 		"Create Desktop shortcut", "Create Start Menu shortcut", "Launch binols when finished",
 		"Install Now", "Uninstall", "Exit", "You must accept the PolyForm Noncommercial 1.0.0 to continue.",
 		"Installation completed with zero dependencies!\n\nLanguage saved and shortcuts created.", "binols has been uninstalled cleanly.", "Installation error:"},
-	{"de", "Deutsch", "Binols 7.2.3 Einrichtung", "Nativer ECU-Kennfeldeditor (Win10/Win11 — Keine Abhängigkeiten — Co-Dev: pucho)",
+	{"de", "Deutsch", "Binols 7.2.4 Einrichtung", "Nativer ECU-Kennfeldeditor (Win10/Win11 — Keine Abhängigkeiten — Co-Dev: pucho)",
 		"Sprache für Installer & App:", "Zielordner:", "Ich akzeptiere die PolyForm Noncommercial 1.0.0-Lizenz (Open Source)",
 		"Desktop-Verknüpfung erstellen", "Startmenü-Verknüpfung erstellen", "binols nach Abschluss starten",
 		"Jetzt installieren", "Deinstallieren", "Beenden", "Bitte akzeptieren Sie die PolyForm Noncommercial 1.0.0-Lizenz.",
 		"Installation ohne Abhängigkeiten abgeschlossen!", "binols wurde erfolgreich deinstalliert.", "Installationsfehler:"},
-	{"fr", "Français", "Installation de Binols 7.2.3", "Éditeur natif de cartes ECU (Win10/Win11 — Zéro dépendance — Co-Dev: pucho)",
+	{"fr", "Français", "Installation de Binols 7.2.4", "Éditeur natif de cartes ECU (Win10/Win11 — Zéro dépendance — Co-Dev: pucho)",
 		"Langue de l'application :", "Dossier d'installation :", "J'accepte les termes de la licence PolyForm Noncommercial 1.0.0 (Open Source)",
 		"Créer un raccourci sur le Bureau", "Créer un raccourci dans le Menu Démarrer", "Lancer binols à la fin",
 		"Installer", "Désinstaller", "Quitter", "Vous devez accepter la licence PolyForm Noncommercial 1.0.0 pour continuer.",
 		"Installation terminée sans aucune dépendance !", "binols a été désinstallé.", "Erreur d'installation :"},
-	{"pt", "Português", "Instalador do Binols 7.2.3", "Editor nativo de mapas ECU (Win10/Win11 — Zero dependências — Co-Dev: pucho)",
+	{"pt", "Português", "Instalador do Binols 7.2.4", "Editor nativo de mapas ECU (Win10/Win11 — Zero dependências — Co-Dev: pucho)",
 		"Idioma da instalação e do app:", "Pasta de destino:", "Aceito os termos da Licença PolyForm-NC 1.0 (Open Source)",
 		"Criar atalho na Área de Trabalho", "Criar atalho no Menu Iniciar", "Abrir binols ao concluir",
 		"Instalar agora", "Desinstalar", "Sair", "Você deve aceitar a Licença PolyForm-NC para continuar.",
 		"Instalação concluída sem dependências!", "binols foi desinstalado com sucesso.", "Erro na instalação:"},
-	{"it", "Italiano", "Installazione di Binols 7.2.3", "Editor nativo mappe ECU (Win10/Win11 — Zero dipendenze — Co-Dev: pucho)",
+	{"it", "Italiano", "Installazione di Binols 7.2.4", "Editor nativo mappe ECU (Win10/Win11 — Zero dipendenze — Co-Dev: pucho)",
 		"Lingua di installazione e app:", "Cartella di destinazione:", "Accetto i termini della Licenza PolyForm-NC 1.0 (Open Source)",
 		"Crea collegamento sul Desktop", "Crea collegamento nel Menu Start", "Avvia binols al termine",
 		"Installa ora", "Disinstalla", "Esci", "Devi accettare la Licenza PolyForm-NC per continuare.",
 		"Installazione completata senza dipendenze!", "binols è stato disinstallato.", "Errore di installazione:"},
-	{"zh", "中文 (简体)", "Binols 7.2.3 安装程序", "原生 ECU 地图编辑器 (Win10/Win11 — 零依赖 — 联合开发: pucho)",
+	{"zh", "中文 (简体)", "Binols 7.2.4 安装程序", "原生 ECU 地图编辑器 (Win10/Win11 — 零依赖 — 联合开发: pucho)",
 		"安装与界面语言:", "安装目录:", "我接受 PolyForm-NC 开源许可证条款",
 		"创建桌面快捷方式", "创建开始菜单快捷方式", "安装完成后启动 binols",
 		"立即安装", "卸载", "退出", "请先接受 PolyForm 非商业 1.0 许可证以继续。",
 		"安装完成（零外部依赖）！", "binols 已成功卸载。", "安装出错:"},
-	{"ja", "日本語", "Binols 7.2.3 セットアップ", "ネイティブECUマップエディタ (Win10/Win11 — 依存関係ゼロ — 共同開発: pucho)",
+	{"ja", "日本語", "Binols 7.2.4 セットアップ", "ネイティブECUマップエディタ (Win10/Win11 — 依存関係ゼロ — 共同開発: pucho)",
 		"言語の選択:", "インストール先:", "PolyForm-NCライセンス（オープンソース）に同意します",
 		"デスクトップにショートカットを作成", "スタートメニューにショートカットを作成", "完了後に binols を起動",
 		"インストール", "アンインストール", "終了", "続行するにはPolyForm-NCライセンスに同意してください。",
 		"依存関係なしでインストールが完了しました！", "binols をアンインストールしました。", "インストールエラー:"},
-	{"ru", "Русский", "Установка Binols 7.2.3", "Нативный редактор карт ЭБУ (Win10/Win11 — Без зависимостей — Соавтор: pucho)",
+	{"ru", "Русский", "Установка Binols 7.2.4", "Нативный редактор карт ЭБУ (Win10/Win11 — Без зависимостей — Соавтор: pucho)",
 		"Язык установки и программы:", "Папка установки:", "Я принимаю условия лицензии PolyForm Noncommercial 1.0.0 (Open Source)",
 		"Создать ярлык на Рабочем столе", "Создать ярлык в меню Пуск", "Запустить binols после установки",
 		"Установить", "Удалить", "Выход", "Для продолжения необходимо принять лицензию PolyForm Noncommercial 1.0.0.",
 		"Установка успешно завершена без внешних зависимостей!", "binols успешно удалён.", "Ошибка установки:"},
-	{"ar", "العربية", "مثبت Binols 7.2.3", "محرر خرائط ECU أصلي (Win10/Win11 — بدون تبعيات — مطور مشارك: pucho)",
+	{"ar", "العربية", "مثبت Binols 7.2.4", "محرر خرائط ECU أصلي (Win10/Win11 — بدون تبعيات — مطور مشارك: pucho)",
 		"لغة التثبيت والتطبيق:", "مجلد التثبيت:", "أوافق على شروط ترخيص PolyForm غير التجاري 1.0.0",
 		"إنشاء اختصار على سطح المكتب", "إنشاء اختصار في قائمة ابدأ", "تشغيل binols عند الانتهاء",
 		"تثبيت الآن", "إلغاء التثبيت", "خروج", "يجب الموافقة على ترخيص PolyForm غير التجاري 1.0.0 للمتابعة.",
@@ -253,7 +253,7 @@ func (a *setupApp) doInstall() {
 		ps += `$sc2 = $sh.CreateShortcut([Environment]::GetFolderPath('Programs') + '\Binols.lnk'); $sc2.TargetPath = "$dst\binols-gui.exe"; $sc2.WorkingDirectory = $dst; $sc2.IconLocation = "$dst\binols.ico,0"; $sc2.WindowStyle = 1; $sc2.Save(); `
 	}
 	// Register standard Windows Uninstall entry (HKCU, no admin required)
-	ps += `$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\binols'; New-Item -Path $k -Force | Out-Null; Set-ItemProperty $k DisplayName 'Binols 7.2.3 (ECU Map Editor)'; Set-ItemProperty $k DisplayVersion '7.2.3'; Set-ItemProperty $k Publisher 'pucho & binols contributors (PolyForm-NC 1.0)'; Set-ItemProperty $k InstallLocation $dst; Set-ItemProperty $k DisplayIcon "$dst\binols.ico"; Set-ItemProperty $k UninstallString "$dst\binols-setup.exe"`
+	ps += `$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\binols'; New-Item -Path $k -Force | Out-Null; Set-ItemProperty $k DisplayName 'Binols 7.2.4 (ECU Map Editor)'; Set-ItemProperty $k DisplayVersion '7.2.4'; Set-ItemProperty $k Publisher 'pucho & binols contributors (PolyForm-NC 1.0)'; Set-ItemProperty $k InstallLocation $dst; Set-ItemProperty $k DisplayIcon "$dst\binols.ico"; Set-ItemProperty $k UninstallString "$dst\binols-setup.exe"`
 	_ = runPSHidden(ps)
 
 	fnMsgBox.Call(uintptr(a.hwnd), uintptr(unsafe.Pointer(u16(L.msgDone))), uintptr(unsafe.Pointer(u16(L.title))), 0x40)
@@ -362,7 +362,7 @@ func main() {
 		hInst: syscall.Handle(hInst), fontTitle: syscall.Handle(fT), fontUI: syscall.Handle(fUI),
 		fontMono: syscall.Handle(fM), brBg: syscall.Handle(brBg), brEdit: syscall.Handle(brEd),
 	}
-	hwnd, _, _ := fnCreateW.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Binols 7.2.3 Setup"))),
+	hwnd, _, _ := fnCreateW.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Binols 7.2.4 Setup"))),
 		wsOverlapped|wsVisible, 220, 140, 620, 500, 0, 0, hInst, 0)
 	if hwnd == 0 {
 		return

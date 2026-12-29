@@ -264,8 +264,9 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 
 	switch idx {
 	case 0: // Proyecto
-		add(idMenuNewTab, tr("ws_new_tab", "Nueva pestaña de proyecto")+"\tCtrl+T")
+		add(idMenuNewTab, tr("ws_new_tab", "Nueva pestaña de proyecto")+"\tCtrl+Shift+T")
 		add(idMenuCloseTab, tr("ws_close_tab", "Cerrar pestaña actual")+"\tCtrl+W")
+		add(idMenuProjectsMgr, tr("m_projects_mgr", "Gestor de proyectos en PC (.bproj)..."))
 		sep()
 		add(idMenuAbrirA2L, tr("open_a2l", "Abrir archivo A2L / XDF...")+"\tCtrl+O")
 		add(idMenuAbrirA2LSelectivo, tr("m_open_a2l_sel", "Importar A2L selectivo (Filtro y Compatibilidad)..."))

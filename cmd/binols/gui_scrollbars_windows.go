@@ -363,10 +363,16 @@ func (g *guiAppState) confirmarEdicionCeldaInline() {
 			g.aplicarValorEjeInline(kind == 2, axIdx, txt)
 		}
 	} else {
-		g.selRow = g.inlineCellRow
-		g.selCol = g.inlineCellCol
-		g.selRowStart = g.inlineCellRow
-		g.selColStart = g.inlineCellCol
+		// Conservar selección múltiple activa (rango rectangular o máscara) cuando se pulsa Enter
+		// sobre una celda perteneciente a la selección; solo colapsar si era una celda individual.
+		r0, c0, r1, c1 := g.rango2DSeleccionado()
+		hasMulti := g.tieneMascaraSeleccion() || r1 > r0 || c1 > c0
+		if !hasMulti || !g.celdaEnSeleccion2D(g.inlineCellRow, g.inlineCellCol) {
+			g.selRow = g.inlineCellRow
+			g.selCol = g.inlineCellCol
+			g.selRowStart = g.inlineCellRow
+			g.selColStart = g.inlineCellCol
+		}
 		if txt != "" {
 			setCtrlText(g.edtValor, txt)
 			g.aplicarValorEditadoTexto(txt)

@@ -777,6 +777,7 @@ func ParsearEcuDesdeKpBinario(raw []byte, nombreArchivo string) (*Ecu, bool) {
 		ch := Characteristic{
 			Nombre:      uniqName,
 			Descripcion: desc,
+			Folder:      strings.TrimSpace(folders[folderID]),
 			Address:     &addrCopy,
 			Format:      vf,
 			ByteOrder:   bo,

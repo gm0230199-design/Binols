@@ -614,12 +614,21 @@ func extraerMapasKennfeldOLS(data []byte, nombreProyecto string, romSize uint64)
 			convName := ""
 			if math.Abs(factor-1.0) > 1e-9 || math.Abs(offset) > 1e-9 || unit != "" {
 				convName = fmt.Sprintf("CM_OLS_%d", len(ecu.Caracteristicas)+1)
+				// Detectar fórmulas recíprocas clásicas en proyectos WinOLS (ej. Digifant/Motronic Rev. Limiter 30000000 / X rpm)
+				lowUnit := strings.ToLower(strings.TrimSpace(unit))
+				isRecip := factor >= 100000.0 && math.Abs(offset) < 1e-6 &&
+					(lowUnit == "rpm" || lowUnit == "1/min" || lowUnit == "u/min" || lowUnit == "ms" || lowUnit == "us" || lowUnit == "km/h")
+				convType := "LINEAR"
+				if isRecip {
+					convType = "RECIPROCAL"
+				}
 				ecu.CompuMethods[convName] = CompuMethod{
 					Nombre:         convName,
-					ConversionType: "LINEAR",
+					ConversionType: convType,
 					Unit:           unit,
 					CoeffsLinear:   [2]float64{factor, offset},
 					TieneLinear:    true,
+					Reciprocal:     isRecip,
 				}
 			}
 			ecu.Caracteristicas = append(ecu.Caracteristicas, Characteristic{

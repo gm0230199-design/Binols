@@ -377,6 +377,33 @@ func (a *A2l) ValorEnBloque(b *Block, clave string) (string, bool) {
 			return v, true
 		}
 	}
+	// Soporte para bloques /begin ... /end en una sola línea (ej. CHARACTERISTIC ... MATRIX_DIM 8 8 1 /end CHARACTERISTIC)
+	if b.Start == b.KeyLine && b.End == b.Start+1 && len(b.Params) > 1 {
+		for idx := 0; idx < len(b.Params)-1; idx++ {
+			if strings.EqualFold(b.Params[idx], clave) {
+				var vals []string
+				for j := idx + 1; j < len(b.Params); j++ {
+					tok := b.Params[j]
+					if strings.HasPrefix(tok, "/") {
+						break
+					}
+					if strings.EqualFold(clave, "MATRIX_DIM") || strings.EqualFold(clave, "COEFFS") || strings.EqualFold(clave, "COEFFS_LINEAR") {
+						c0 := tok[0]
+						if !((c0 >= '0' && c0 <= '9') || c0 == '-' || c0 == '+' || c0 == '.') {
+							break
+						}
+					}
+					vals = append(vals, strings.Trim(tok, "\""))
+					if !strings.EqualFold(clave, "MATRIX_DIM") && !strings.EqualFold(clave, "COEFFS") && !strings.EqualFold(clave, "COEFFS_LINEAR") {
+						break
+					}
+				}
+				if len(vals) > 0 {
+					return strings.Join(vals, " "), true
+				}
+			}
+		}
+	}
 	return "", false
 }
 

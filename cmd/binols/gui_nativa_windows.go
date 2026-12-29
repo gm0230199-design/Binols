@@ -1,6 +1,6 @@
 //go:build windows
 
-// Main Win32 native GUI controller for Binols 7.2.3:
+// Main Win32 native GUI controller for Binols 7.2.4:
 // manages window lifecycle, layout, native menus, keyboard shortcuts,
 // saturation-clamped cell editing, atomic file saving with .bak backups,
 // unsaved-changes close confirmation, and asynchronous checksum scanning.
@@ -463,13 +463,18 @@ type guiAppState struct {
 
 	// Area derecha: pestanas oscuras owner-draw + barra inline contexto + edicion + visor + lienzo grafico nativo
 	tabBtns      [8]syscall.Handle
-	btnCtxVer    syscall.Handle
-	btnCtxNewVer syscall.Handle
-	btnCtxCmp    syscall.Handle
-	lblCtxGoto   syscall.Handle
-	edtCtxGoto   syscall.Handle
-	btnCtxGoto   syscall.Handle
-	cmpRefLabel  string
+	btnCtxVer      syscall.Handle
+	btnCtxNewVer   syscall.Handle
+	btnCtxCmp      syscall.Handle
+	btnCtxViewOrig syscall.Handle
+	lblCtxGoto     syscall.Handle
+	edtCtxGoto     syscall.Handle
+	btnCtxGoto     syscall.Handle
+	cmpRefLabel    string
+	viewOrigPreview bool
+	pan3DStartX    int32
+	pan3DStartY    int32
+	lastCustomPct  float64
 
 	// Panel izquierdo Pro: historial MRU de mapas recientes + zoom de fuente
 	recentMapIdxs  []int
@@ -789,10 +794,17 @@ type guiAppState struct {
 	hexPillLeg      gRect
 	hexPillPadZeros gRect
 	hexPillRows     gRect
-	hexPillColsDec  gRect
-	hexPillColsInc  gRect
-	hexPillFind     gRect
-	hdrPillTriView  gRect
+	hexPillColsDec      gRect
+	hexPillColsInc      gRect
+	hexPillFind         gRect
+	hexPillBin2D        gRect
+	hexPillMaps         gRect
+	hexHideMapHighlight bool
+	hdrPillTriView      gRect
+	pendingDropBinPath  string
+	listFoldersMode     bool
+	listCollapsedFolders map[string]bool
+	listDisplayRows     []listDisplayRow
 	hdrPillDiffs    gRect
 
 	// Fase 1: Autosave asíncrono 1.5 s (.bproj v2)
@@ -1090,7 +1102,7 @@ func (g *guiAppState) crearMenuNativo() syscall.Handle {
 
 	hAyu, _, _ := fnCreatePopupMenu.Call()
 	fnAppendMenuW.Call(hAyu, gMFString, idMenuAyuda, uintptr(unsafe.Pointer(utf16Ptr("&Guia rapida"))))
-	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.3"))))
+	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.4"))))
 
 	fnAppendMenuW.Call(hBar, gMFPopup, hProy, uintptr(unsafe.Pointer(utf16Ptr("&Proyecto"))))
 	fnAppendMenuW.Call(hBar, gMFPopup, hEdit, uintptr(unsafe.Pointer(utf16Ptr("&Editar"))))
@@ -1654,7 +1666,7 @@ func (g *guiAppState) modoVistaTexto() string {
 }
 
 func (g *guiAppState) actualizarTituloYEstado(msg string) {
-	partes := []string{"Binols 7.2.3"}
+	partes := []string{"Binols 7.2.4"}
 	if g.a2lPath != "" {
 		partes = append(partes, filepath.Base(g.a2lPath))
 	}
@@ -1758,6 +1770,8 @@ func (g *guiAppState) refrescarLista() {
 					continue
 				}
 			} else if !strings.Contains(strings.ToLower(c.Nombre), q) &&
+				!strings.Contains(strings.ToLower(c.Descripcion), q) &&
+				!strings.Contains(strings.ToLower(c.Folder), q) &&
 				!strings.Contains(strings.ToLower(c.Unit), q) &&
 				!strings.Contains(catStr, q) {
 				continue
@@ -1807,6 +1821,7 @@ func (g *guiAppState) refrescarLista() {
 	} else if g.listSelIdx < 0 || g.listSelIdx >= len(g.filtradas) {
 		g.listSelIdx = 0
 	}
+	g.reconstruirFilasExplorador()
 	if g.lvCaracts != 0 {
 		fnInvalidateRect.Call(uintptr(g.lvCaracts), 0, 0)
 	}
@@ -1843,8 +1858,17 @@ func (g *guiAppState) cargarA2L(ruta string) {
 			g.ecu = ecu
 			g.selCharIdx = -1
 			g.sincronizarEndianDesdeEcu()
+			if g.detectarCarpetasRealesEnEcu() {
+				g.listFoldersMode = true
+			}
 			setCtrlText(g.btnSesion, tr("session", "Sesión")+": "+filepath.Base(ruta))
 			g.refrescarLista()
+			if g.img != nil && len(g.filtradas) > 0 {
+				g.listSelectFilteredIndex(0)
+				g.seleccionarTab(0)
+				g.actualizarTituloYEstado(fmt.Sprintf("WinOLS %s: %s (%d mapas)", strings.ToUpper(ext), filepath.Base(ruta), len(g.ecu.Caracteristicas)))
+				return
+			}
 		}
 		g.seleccionarTab(4)
 		setCtrlText(g.edtDetalle, resumen)
@@ -1889,15 +1913,127 @@ func (g *guiAppState) cargarA2L(ruta string) {
 	}
 	g.selCharIdx = -1
 	g.sincronizarEndianDesdeEcu()
+	g.postCargarDefinicionECU(ruta, "A2L")
+}
+
+// autoAlinearFlashBaseA2L detecta si el A2L/definición usa direcciones de flash mapeadas
+// (ej. 0x800000 / 0x80000 / 0x100000 / 0x80000000) sin MEMORY_SEGMENT compatible con el .bin cargado,
+// y registra un segmento virtual automático para que los mapas se resuelvan de inmediato.
+func (g *guiAppState) autoAlinearFlashBaseA2L() (uint64, bool) {
+	if g == nil || g.ecu == nil || g.img == nil || len(g.ecu.Caracteristicas) == 0 {
+		return 0, false
+	}
+	total, inRange := 0, 0
+	for i := range g.ecu.Caracteristicas {
+		c := &g.ecu.Caracteristicas[i]
+		if c.Address == nil {
+			continue
+		}
+		total++
+		if _, ok := g.ecu.ResolverDireccion(g.img, *c.Address); ok {
+			inRange++
+		}
+	}
+	if total == 0 || inRange*4 >= total {
+		return 0, false
+	}
+	imgSize := uint64(g.img.TotalBytes())
+	imgBase := uint64(0)
+	if len(g.img.Segmentos) > 0 {
+		imgBase = g.img.Segmentos[0].Inicio
+	}
+	candidates := []uint64{0x800000, 0x80000, 0x40000, 0x100000, 0x200000, 0x400000, 0x80000000, 0xA0000000, 0x80040000}
+	bestBase := uint64(0)
+	bestHits := inRange
+	for _, base := range candidates {
+		hits := 0
+		for i := range g.ecu.Caracteristicas {
+			c := &g.ecu.Caracteristicas[i]
+			if c.Address == nil || *c.Address < base {
+				continue
+			}
+			rel := *c.Address - base
+			if rel < imgSize {
+				hits++
+			}
+		}
+		if hits > bestHits {
+			bestHits = hits
+			bestBase = base
+		}
+	}
+	if bestBase == 0 || bestHits <= inRange {
+		return 0, false
+	}
+	addrCopy := bestBase
+	sizeCopy := imgSize
+	g.ecu.Segmentos = append(g.ecu.Segmentos, binols.MemorySegment{
+		Nombre:       "AUTO_FLASH_BASE",
+		Address:      &addrCopy,
+		Size:         &sizeCopy,
+		MemoryType:   "FLASH",
+		TieneOffsets: true,
+		Offsets:      [5]int64{int64(imgBase), -1, -1, -1, -1},
+	})
+	return bestBase, true
+}
+
+// postCargarDefinicionECU normaliza filtros, auto-alinea flashBase si aplica, selecciona el primer mapa
+// válido y abre Tabla 2D cuando hay un binario cargado (evita la sensación de "no pasó nada" al cargar A2L).
+func (g *guiAppState) postCargarDefinicionECU(ruta, kindTag string) {
+	if g == nil || g.ecu == nil {
+		return
+	}
 	sesName := filepath.Base(ruta)
 	if len(sesName) > 22 {
 		sesName = sesName[:19] + "..."
 	}
 	setCtrlText(g.btnSesion, tr("session", "Sesión")+": "+sesName)
+
+	autoBase, aligned := g.autoAlinearFlashBaseA2L()
+	if g.detectarCarpetasRealesEnEcu() {
+		g.listFoldersMode = true
+	}
 	g.refrescarLista()
-	g.seleccionarTab(4)
-	g.actualizarTituloYEstado(fmt.Sprintf("A2L: %s | %d características | %d segmentos",
-		filepath.Base(ruta), len(g.ecu.Caracteristicas), len(g.ecu.Segmentos)))
+	// Si un filtro previo ocultó todos los mapas del nuevo archivo, limpiarlo automáticamente
+	if len(g.filtradas) == 0 && len(g.ecu.Caracteristicas) > 0 {
+		g.vistaFiltro = 0
+		if g.edtFiltro != 0 {
+			setCtrlText(g.edtFiltro, "")
+		}
+		g.refrescarLista()
+	}
+
+	if g.img != nil && len(g.filtradas) > 0 {
+		// Priorizar el primer mapa 2D/3D válido dentro del binario para mostrar algo inmediato
+		pickIdx := 0
+		for i, ci := range g.filtradas {
+			c := &g.ecu.Caracteristicas[ci]
+			if c.Address != nil && len(c.Dims) >= 2 {
+				if _, ok := g.ecu.ResolverDireccion(g.img, *c.Address); ok {
+					pickIdx = i
+					break
+				}
+			}
+		}
+		g.listSelectFilteredIndex(pickIdx)
+		g.seleccionarTab(0)
+	} else {
+		g.seleccionarTab(4)
+	}
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	if len(g.ecu.Caracteristicas) == 0 {
+		g.actualizarTituloYEstado(fmt.Sprintf("%s: %s — %s", kindTag, filepath.Base(ruta), tr("st_def_empty", "0 mapas/características detectados en el archivo.")))
+		return
+	}
+	extra := ""
+	if aligned {
+		extra = fmt.Sprintf(" | Auto-Base 0x%X", autoBase)
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf("%s: %s | %d %s | %d segs%s",
+		kindTag, filepath.Base(ruta), len(g.ecu.Caracteristicas), tr("maps_word", "mapas"), len(g.ecu.Segmentos), extra))
 }
 
 func (g *guiAppState) sincronizarEndianDesdeEcu() {
@@ -1958,7 +2094,7 @@ func (g *guiAppState) cargarDesdeZIP(rutaZip string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(rutaZip)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.3 — ZIP", "ZIP", msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.4 — ZIP", "ZIP", msg)
 			if !ok {
 				g.actualizarTituloYEstado("ZIP")
 				return
@@ -2027,7 +2163,7 @@ func (g *guiAppState) cargarProyectoOLS(ruta string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(ruta)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.3 — "+extUpper, extUpper, msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.4 — "+extUpper, extUpper, msg)
 			if !ok {
 				g.actualizarTituloYEstado(extUpper)
 				return
@@ -2213,6 +2349,11 @@ func (g *guiAppState) cargarBinario(ruta string) {
 	if g.ecu == nil && g.hwnd != 0 && activeUIConfig.AutoDetectMapsOnOpen {
 		g.iniciarDeteccionMapasPotenciales(true)
 	}
+	// K14: Popup Propiedades del Proyecto + Catálogo de Vehículos al importar un binario real (desactivable en 1 clic)
+	if g.hwnd != 0 && activeUIConfig.ShowProjPropsOnImport && os.Getenv("BINOLS_NO_IMPORT_POPUP") != "1" &&
+		!strings.HasPrefix(strings.ToLower(ruta), strings.ToLower(os.TempDir())) {
+		fnPostMessageW.Call(uintptr(g.hwnd), gWMCommand, idMenuProjProps, 0)
+	}
 }
 
 func nombreFormatoI18n(f binols.Formato) string {
@@ -2244,7 +2385,7 @@ func (g *guiAppState) origByteAt(rel int) (byte, bool) {
 
 func (g *guiAppState) mostrarResumenProyecto() {
 	var sb strings.Builder
-	sb.WriteString("=== PROYECTO BINOLS 7.2.3 ===\n")
+	sb.WriteString("=== PROYECTO BINOLS 7.2.4 ===\n")
 	if g.ecu == nil {
 		sb.WriteString("Ningún archivo A2L cargado.\nPulsa 'Abrir A2L' y 'Abrir Bin' en la barra superior para trabajar con tu ECU.\n")
 	} else {
@@ -3291,32 +3432,75 @@ func (g *guiAppState) exportarXLSX() {
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_exp_xlsx", "Exportado Excel (.xlsx): %s"), filepath.Base(dst)))
 }
 
-// compararConOtroBinario carga un binario de referencia en g.imgOrig y abre el
-// comparador Diff (activando también el resaltado Diff en Tabla 2D, Hexdump y Vista 3D).
+// compararConOtroBinario carga un binario de referencia en g.imgOrig, lo registra en Cmp:/Ver:,
+// actualiza el panel de diferencias y refleja las diferencias en vivo en todos los mapas y Hexdump.
 func (g *guiAppState) compararConOtroBinario() {
 	if g.img == nil {
 		g.actualizarTituloYEstado(tr("st_open_bin_first", "Open a main binary (Ctrl+B) first."))
 		return
 	}
-	flt := makeFilterUTF16("ECU Images (*.bin;*.ori;*.mod;*.hex;*.s19)", "*.bin;*.ori;*.mod;*.hex;*.s19", "All (*.*)", "*.*")
+	flt := makeFilterUTF16("ECU Images (*.bin;*.ori;*.mod;*.bak;*.hex;*.s19;*.s28;*.s37)", "*.bin;*.ori;*.mod;*.bak;*.hex;*.s19;*.s28;*.s37", "All (*.*)", "*.*")
 	p, ok := dialogAbrirArchivo(g.hwnd, tr("cmp_bin", "Comparar con otro binario (Diff)..."), flt)
-	if !ok {
+	if !ok || p == "" {
 		return
+	}
+	g.compararConRutaBinario(p)
+}
+
+func (g *guiAppState) compararConRutaBinario(p string) bool {
+	if g == nil || g.img == nil || p == "" {
+		return false
 	}
 	refImg, _, err := binols.LeerImagenConFormato(p)
 	if err != nil {
 		g.actualizarTituloYEstado(fmt.Sprintf("Error: %v", err))
-		return
+		return false
 	}
-	g.imgOrig = append([]byte(nil), refImg.ABin()...)
+	refBytes := append([]byte(nil), refImg.ABin()...)
+	g.imgOrig = refBytes
+	refName := filepath.Base(p)
+	g.cmpRefLabel = refName
+
+	// Registrar también en el proyecto para que aparezca en Ver: y Cmp: manteniendo activa la imagen actual
+	if g.asegurarProyectoInicializado() && g.proyecto != nil {
+		prevActive := g.proyecto.ActiveVersion
+		exists := false
+		for _, v := range g.proyecto.Versions {
+			if strings.EqualFold(v.Name, refName) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			g.proyecto.AgregarVersion(refName, "Compare reference binary", refBytes)
+			if prevActive >= 0 && prevActive < len(g.proyecto.Versions) {
+				g.proyecto.ActiveVersion = prevActive
+			}
+		}
+	}
+
 	// Si los tamaños difieren (p.ej. lectura Boot completa vs lectura OBD parcial), auto-alinear diffOffset
 	if curBytes := g.img.ABin(); len(curBytes) != len(g.imgOrig) {
 		g.diffOffset = autoDetectarDiffOffset(curBytes, g.imgOrig)
 	} else {
 		g.diffOffset = 0
 	}
-	g.mostrarDiferenciasBinario()
-	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_diff_active", "Diff active: %s vs %s"), filepath.Base(p), filepath.Base(g.binPath)))
+	g.sincronizarBarraContextoInline()
+	g.recalcularListaDiferencias()
+	g.refrescarLista()
+	if !g.diffPanelVisible && g.hwnd != 0 {
+		g.togglePanelDiferencias()
+	}
+	if g.tabActiva >= 4 && g.ecu != nil && len(g.ecu.Caracteristicas) > 0 && g.selCharIdx >= 0 {
+		g.seleccionarTab(0)
+	} else if g.tabActiva >= 4 {
+		g.mostrarDiferenciasBinario()
+	}
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_diff_active", "Diff active: %s vs %s (%d diffs)"), refName, filepath.Base(g.binPath), len(g.diffEntries)))
+	return true
 }
 
 // detectarMapasPotencialesGUI escanea el binario actual sin A2L/XDF y carga
@@ -4011,6 +4195,59 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idCtxBtnCmp:
 			guiApp.abrirPopupCompararInline()
 			return 0
+		case idCtxBtnViewOrig, idMenuToggleOrigView:
+			guiApp.toggleVistaOriginalPreview()
+			return 0
+		case idMenuCustomPct:
+			guiApp.abrirDialogoCambioPorcentual()
+			return 0
+		case idMenuSwapAxes:
+			guiApp.alternarTransponerEjesMapa()
+			return 0
+		case idDropAsVersion, idDropAsCompare, idDropNewTab, idDropReplace:
+			guiApp.ejecutarAccionDropBinario(id)
+			return 0
+		case idMenuProjectsMgr:
+			guiApp.abrirGestorProyectosLocales()
+			return 0
+		case idMenuOpenMapPinned:
+			if guiApp.selCharIdx >= 0 {
+				guiApp.abrirVistaFlotanteMapa(0, guiApp.selCharIdx, nil)
+			}
+			return 0
+		case idMenuListJumpHex:
+			guiApp.saltarMapaEnHexdumpGUI()
+			return 0
+		case idMenuListDupMap:
+			guiApp.duplicarMapaSeleccionadoGUI()
+			return 0
+		case idMenuListDelMap:
+			guiApp.eliminarMapaSeleccionadoGUI()
+			return 0
+		case idMenuToggleFolders:
+			guiApp.toggleModoCarpetasExplorador()
+			return 0
+		case idMenuExpandAllFolders:
+			guiApp.listCollapsedFolders = map[string]bool{}
+			guiApp.reconstruirFilasExplorador()
+			if guiApp.lvCaracts != 0 {
+				fnInvalidateRect.Call(uintptr(guiApp.lvCaracts), 0, 0)
+			}
+			return 0
+		case idMenuCollapseAllFolders:
+			if guiApp.listCollapsedFolders == nil {
+				guiApp.listCollapsedFolders = map[string]bool{}
+			}
+			for _, row := range guiApp.listDisplayRows {
+				if row.isFolder {
+					guiApp.listCollapsedFolders[row.folderName] = true
+				}
+			}
+			guiApp.reconstruirFilasExplorador()
+			if guiApp.lvCaracts != 0 {
+				fnInvalidateRect.Call(uintptr(guiApp.lvCaracts), 0, 0)
+			}
+			return 0
 		case idCtxBtnGoto:
 			guiApp.ejecutarSaltoInlineHex()
 			return 0
@@ -4626,8 +4863,8 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuAcercaDe:
 			mostrarDialogoOscuro(
 				hwnd,
-				tr("about_title", "Acerca de Binols 7.2.3"),
-				"Binols 7.2.3 — Native ECU Map Editor",
+				tr("about_title", "Acerca de Binols 7.2.4"),
+				"Binols 7.2.4 — Native ECU Map Editor",
 				tr("about_body", "Editor nativo de mapas ECU para Windows x64 (Win32 oscuro, 36 idiomas, licencia PolyForm-NC 1.0 — pucho)."),
 				false,
 				false,
@@ -4642,7 +4879,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			}
 			res := mostrarDialogoOscuro(
 				hwnd,
-				tr("unsaved_title", "Binols 7.2.3 — Cambios sin guardar"),
+				tr("unsaved_title", "Binols 7.2.4 — Cambios sin guardar"),
 				tr("unsaved_heading", "Hay cambios sin guardar"),
 				fmt.Sprintf(tr("unsaved_body", "El archivo '%s' tiene modificaciones pendientes.\n¿Deseas guardar los cambios antes de salir?"), bn),
 				true,
@@ -4666,7 +4903,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			if hasDirtyTab, dirtyName := guiApp.hayOtrasPestanasSucias(); hasDirtyTab && !guiApp.dirty {
 				res := mostrarDialogoOscuro(
 					hwnd,
-					tr("unsaved_title", "Binols 7.2.3 — Cambios sin guardar"),
+					tr("unsaved_title", "Binols 7.2.4 — Cambios sin guardar"),
 					tr("unsaved_heading", "Hay cambios sin guardar"),
 					fmt.Sprintf(tr("ws_exit_dirty_tabs", "La pestaña '%s' tiene cambios sin guardar.\n¿Salir igualmente descartando cambios?"), dirtyName),
 					true,
@@ -4889,7 +5126,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	hwnd, _, errCreate := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.3"))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.4"))),
 		gWSOverlappedWindow|gWSClipChildren,
 		40, 36, uintptr(initW), uintptr(initH),
 		0, 0, hInst, 0,
@@ -4928,17 +5165,17 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	if os.Getenv("BINOLS_PREVIEW_UPDATE_DLG") == "1" {
 		guiApp.abrirDialogoActualizacionDisponible(binols.AppUpdateInfo{
 			CurrentVersion:    binols.AppVersion,
-			LatestVersion:     "7.2.3",
-			TagName:           "v7.2.3",
-			ReleaseName:       "Binols 7.2.3",
+			LatestVersion:     "7.2.4",
+			TagName:           "v7.2.4",
+			ReleaseName:       "Binols 7.2.4",
 			PublishedAt:       "2026-12-28",
-			InstallerName:     "Binols-7.2.3-Windows-Setup.exe",
+			InstallerName:     "Binols-7.2.4-Windows-Setup.exe",
 			InstallerSize:     16859136,
 			HTMLURL:           binols.DefaultAppReleasesPageURL,
 			UpdateAvailable:   true,
 			NeuralUpdated:     true,
 			NeuralPackVersion: 4,
-			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.2.3\n" +
+			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.2.4\n" +
 				"- **HiDPI & Adjustable Text Size (90%–200%)**: Automatic Per-Monitor V2 DPI scaling plus live text/UI scale presets for compact 13.3\" laptops (Dell XPS, ThinkPad, Surface) without restarting.\n" +
 				"- **Daily Auto-Updater**: Automatic 24h update checks for Binols releases alongside the automatic Neural Engine v3 OTA compatibility pack.\n" +
 				"- **SHA-256 Verified Downloads**: Official installer downloads are verified against SHA256SUMS.txt before launch.\n\n" +
@@ -5352,8 +5589,12 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 					}
 				case 'T':
 					altDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(0x12); return r }()) < 0
+					shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 					if altDown {
 						guiApp.traducirDAMOS1Clic()
+					} else if !shiftDown && guiApp.ecu != nil && guiApp.img != nil && guiApp.selCharIdx >= 0 && (guiApp.tabActiva == 0 || (guiApp.tabActiva == 1 && !guiApp.viewBin2D) || guiApp.tabActiva == 2) {
+						// WinOLS standard: Ctrl+T intercambia ejes X<->Y en el mapa activo
+						guiApp.alternarTransponerEjesMapa()
 					} else {
 						guiApp.nuevaPestanaProyecto()
 					}
@@ -5498,19 +5739,22 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 				foc, _, _ := fnGetFocus.Call()
 				fh := syscall.Handle(foc)
 				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && activeMapPropsDlg == nil {
-					guiApp.viewTranspose = !guiApp.viewTranspose
-					if guiApp.selCharIdx >= 0 && guiApp.selCharIdx < len(guiApp.ecu.Caracteristicas) {
-						guiApp.ecu.Caracteristicas[guiApp.selCharIdx].Transposed = guiApp.viewTranspose
-					}
-					guiApp.selRow, guiApp.selCol = guiApp.selCol, guiApp.selRow
-					guiApp.selRowStart, guiApp.selColStart = guiApp.selRow, guiApp.selCol
-					guiApp.sincronizarValorCeldaSeleccionada()
-					fnInvalidateRect.Call(uintptr(guiApp.canvas), 0, 0)
-					if guiApp.viewTranspose {
-						guiApp.actualizarTituloYEstado(tr("st_transpose_on", "Orientación transpuesta: ON (guardada en mapa)"))
-					} else {
-						guiApp.actualizarTituloYEstado(tr("st_transpose_off", "Orientación transpuesta: OFF (guardada en mapa)"))
-					}
+					guiApp.alternarTransponerEjesMapa()
+					handled = true
+				}
+			} else if m.wParam == 'O' && !ctrlDown && (guiApp.tabActiva == 0 || (guiApp.tabActiva == 1 && !guiApp.viewBin2D) || guiApp.tabActiva == 2) && guiApp.img != nil {
+				foc, _, _ := fnGetFocus.Call()
+				fh := syscall.Handle(foc)
+				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && activeMapPropsDlg == nil {
+					guiApp.toggleVistaOriginalPreview()
+					handled = true
+				}
+			} else if m.wParam == '5' && !ctrlDown && guiApp.img != nil && guiApp.tabActiva <= 3 {
+				shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
+				foc, _, _ := fnGetFocus.Call()
+				fh := syscall.Handle(foc)
+				if shiftDown && fh != guiApp.edtFiltro && fh != guiApp.edtValor && fh != guiApp.edtCellInline && activeMapPropsDlg == nil && !isWin32EditControl(fh) {
+					guiApp.abrirDialogoCambioPorcentual()
 					handled = true
 				}
 			} else if !ctrlDown && guiApp.tabActiva == 1 && guiApp.img != nil && (guiApp.viewBin2D || guiApp.ecu == nil || guiApp.selCharIdx < 0) {

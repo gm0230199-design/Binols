@@ -24,6 +24,8 @@ const (
 	DAMOSDisplayIDOnly     DAMOSDisplayMode = 0 // KFMIOP
 	DAMOSDisplayTranslated DAMOSDisplayMode = 1 // Mapa: Par motor óptimo
 	DAMOSDisplayBoth       DAMOSDisplayMode = 2 // KFMIOP — Mapa: Par motor óptimo
+	DAMOSDisplayDescWinOLS DAMOSDisplayMode = 3 // Descripción nativa WinOLS / DAMOS (fallback a ID)
+	DAMOSDisplayIDAndDesc  DAMOSDisplayMode = 4 // KFMIOP — Descripción nativa WinOLS / DAMOS
 )
 
 // DAMOSTranslationResult describe la traducción de un símbolo o descripción DAMOS.
@@ -615,9 +617,9 @@ func FormatMapExplorerLabel(symbol, translated string, mode DAMOSDisplayMode) st
 		return symbol
 	}
 	switch mode {
-	case DAMOSDisplayTranslated:
+	case DAMOSDisplayTranslated, DAMOSDisplayDescWinOLS:
 		return translated
-	case DAMOSDisplayBoth:
+	case DAMOSDisplayBoth, DAMOSDisplayIDAndDesc:
 		return symbol + " — " + translated
 	default:
 		return symbol

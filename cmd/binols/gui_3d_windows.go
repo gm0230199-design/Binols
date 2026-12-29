@@ -62,11 +62,23 @@ type triVert struct {
 	zNorm  float64 // normalized map height 0..1 for isolines
 }
 
+type gBitmapInfo3D struct {
+	bmiHeader gBitmapInfoHeader3D
+	bmiColors [1]uint32
+}
+
 type engine3D struct {
 	w, h      int
-	fb        []uint32  // BGRA 32-bit pixels
+	fb        []uint32  // BGRA 32-bit pixels (backed by Win32 DIBSection when dibOK)
 	zb        []float32 // per-pixel depth buffer
 	zbClear   []float32 // pre-filled 1e9 buffer for fast SIMD copy reset
+	dibDC     uintptr
+	dibBmp    uintptr
+	dibOldBmp uintptr
+	dibBits   unsafe.Pointer
+	dibW      int
+	dibH      int
+	dibOK     bool
 	pickVerts []pick3DVert
 	pickOffX  int32
 	pickOffY  int32
@@ -79,6 +91,34 @@ type engine3D struct {
 	baseCage [][2]triVert
 }
 
+func (e *engine3D) freeDIB() {
+	if e == nil {
+		return
+	}
+	if e.dibDC != 0 {
+		if e.dibOldBmp != 0 {
+			fnSelectObject.Call(e.dibDC, e.dibOldBmp)
+			e.dibOldBmp = 0
+		}
+		if e.dibBmp != 0 {
+			fnDeleteObject.Call(e.dibBmp)
+			e.dibBmp = 0
+		}
+		fnDeleteDC.Call(e.dibDC)
+		e.dibDC = 0
+	} else if e.dibBmp != 0 {
+		fnDeleteObject.Call(e.dibBmp)
+		e.dibBmp = 0
+	}
+	e.dibBits = nil
+	e.dibW = 0
+	e.dibH = 0
+	if e.dibOK {
+		e.fb = nil
+		e.dibOK = false
+	}
+}
+
 func (e *engine3D) ensure(w, h int) {
 	if w < 1 {
 		w = 1
@@ -87,15 +127,92 @@ func (e *engine3D) ensure(w, h int) {
 		h = 1
 	}
 	n := w * h
-	if e.w != w || e.h != h || len(e.fb) < n {
-		e.w, e.h = w, h
-		e.fb = make([]uint32, n)
-		e.zb = make([]float32, n)
-		e.zbClear = make([]float32, n)
-		for i := range e.zbClear {
-			e.zbClear[i] = 1e9
+	if e.w == w && e.h == h && len(e.fb) >= n {
+		return
+	}
+	e.freeDIB()
+	e.w, e.h = w, h
+	// Intentar respaldar fb directamente en un CreateDIBSection persistente de GDI
+	// (elimina fallos intermitentes de StretchDIBits sobre slices del heap Go en Windows 10/11).
+	mdc, _, _ := fnCreateCompatibleDC.Call(0)
+	if mdc != 0 {
+		bmi := gBitmapInfo3D{
+			bmiHeader: gBitmapInfoHeader3D{
+				biSize:      uint32(unsafe.Sizeof(gBitmapInfoHeader3D{})),
+				biWidth:     int32(w),
+				biHeight:    -int32(h), // top-down
+				biPlanes:    1,
+				biBitCount:  32,
+				biSizeImage: uint32(n * 4),
+			},
+		}
+		var bits unsafe.Pointer
+		hbmp, _, _ := fnCreateDIB.Call(mdc, uintptr(unsafe.Pointer(&bmi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+		if hbmp != 0 && bits != nil {
+			oldBmp, _, _ := fnSelectObject.Call(mdc, hbmp)
+			e.dibDC = mdc
+			e.dibBmp = hbmp
+			e.dibOldBmp = oldBmp
+			e.dibBits = bits
+			e.dibW = w
+			e.dibH = h
+			e.dibOK = true
+			e.fb = unsafe.Slice((*uint32)(bits), n)
+		} else {
+			if hbmp != 0 {
+				fnDeleteObject.Call(hbmp)
+			}
+			fnDeleteDC.Call(mdc)
 		}
 	}
+	if !e.dibOK {
+		e.fb = make([]uint32, n)
+	}
+	e.zb = make([]float32, n)
+	e.zbClear = make([]float32, n)
+	for i := range e.zbClear {
+		e.zbClear[i] = 1e9
+	}
+}
+
+func (e *engine3D) blitTo(hdc syscall.Handle, vpX, vpY int32, vpW, vpH int) bool {
+	if e == nil || vpW < 1 || vpH < 1 || len(e.fb) < vpW*vpH {
+		return false
+	}
+	if e.dibOK && e.dibDC != 0 && e.dibW == vpW && e.dibH == vpH {
+		if ret, _, _ := fnBitBlt.Call(uintptr(hdc), uintptr(vpX), uintptr(vpY), uintptr(vpW), uintptr(vpH), e.dibDC, 0, 0, gSRCCOPY); ret != 0 {
+			return true
+		}
+	}
+	bmi := gBitmapInfo3D{
+		bmiHeader: gBitmapInfoHeader3D{
+			biSize:      uint32(unsafe.Sizeof(gBitmapInfoHeader3D{})),
+			biWidth:     int32(vpW),
+			biHeight:    -int32(vpH),
+			biPlanes:    1,
+			biBitCount:  32,
+			biSizeImage: uint32(vpW * vpH * 4),
+		},
+	}
+	if ret, _, _ := fnSetDIBitsToDev.Call(
+		uintptr(hdc),
+		uintptr(vpX), uintptr(vpY), uintptr(vpW), uintptr(vpH),
+		0, 0, 0, uintptr(vpH),
+		uintptr(unsafe.Pointer(&e.fb[0])),
+		uintptr(unsafe.Pointer(&bmi)),
+		dibRGBColors,
+	); ret != 0 {
+		return true
+	}
+	ret, _, _ := fnStretchDIBits.Call(
+		uintptr(hdc),
+		uintptr(vpX), uintptr(vpY), uintptr(vpW), uintptr(vpH),
+		0, 0, uintptr(vpW), uintptr(vpH),
+		uintptr(unsafe.Pointer(&e.fb[0])),
+		uintptr(unsafe.Pointer(&bmi)),
+		dibRGBColors, gSRCCOPY,
+	)
+	return ret != 0
 }
 
 func (e *engine3D) clear(bg uint32) {
@@ -773,7 +890,8 @@ var (
 	fnGlFinish    = oglDLL.NewProc("glFinish")
 	fnChoosePF    = g32.NewProc("ChoosePixelFormat")
 	fnSetPF       = g32.NewProc("SetPixelFormat")
-	fnCreateDIB   = g32.NewProc("CreateDIBSection")
+	fnCreateDIB      = g32.NewProc("CreateDIBSection")
+	fnSetDIBitsToDev = g32.NewProc("SetDIBitsToDevice")
 	fnLstrlenA    = k32.NewProc("lstrlenA")
 	fnRtlMoveMem  = k32.NewProc("RtlMoveMemory")
 )
@@ -1113,16 +1231,21 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 		}
 		return fmt.Sprintf("%.2f", v)
 	}
-	maxLegW := int32(46)
+	maxLegW := uiPx32(62)
 	for _, s := range []string{fmtPre(zMaxPre), fmtPre(zMinPre), fmtPre((zMinPre + zMaxPre) * 0.5), d.unidad} {
 		if tw := medirTxt3D(g.fontMono, s) + 8; tw > maxLegW {
 			maxLegW = tw
 		}
 	}
-	if maxLegW > 96 {
-		maxLegW = 96
+	if maxLegW > uiPx32(104) {
+		maxLegW = uiPx32(104)
 	}
-	legReserve := maxLegW + 26
+	// Cuantizar legReserve en múltiplos de 24px para que vpW permanezca constante al cambiar entre mapas
+	// (evita recrear DIBSection y reescalar taller_bg.jpg cuando zMax cambia de 4 a 5 dígitos).
+	legReserve := ((maxLegW + 26 + 23) / 24) * 24
+	if legReserve < uiPx32(88) {
+		legReserve = uiPx32(88)
+	}
 	legX := w - legReserve
 
 	// Área del viewport 3D (debajo de telemetría y=55, izquierda de la leyenda x=legX-8)
@@ -1476,19 +1599,23 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 				g.eng3D.drawLineZAA(ln[0].sx, ln[0].sy, ln[0].sz, ln[1].sx, ln[1].sy, ln[1].sz, wThick, wr, wg, wb, wa, 0.010)
 			}
 		}
-		// Resaltado del bloque seleccionado [r0..r1, c0..c1] en 3D
-		r0, c0, r1, c1 := g.rango2DSeleccionado()
-		if (r1 > r0 || c1 > c0) && r1 < d.filas && c1 < d.cols {
-			for r := r0; r <= r1; r++ {
-				for c := c0; c < c1; c++ {
-					a, b := litGrid[r][c], litGrid[r][c+1]
-					g.eng3D.drawLineZAA(a.sx, a.sy, a.sz, b.sx, b.sy, b.sz, 1.5, 0xFB, 0xBF, 0x24, 0.94, 0.020)
-				}
-			}
-			for r := r0; r < r1; r++ {
-				for c := c0; c <= c1; c++ {
-					a, b := litGrid[r][c], litGrid[r+1][c]
-					g.eng3D.drawLineZAA(a.sx, a.sy, a.sz, b.sx, b.sy, b.sz, 1.5, 0xFB, 0xBF, 0x24, 0.94, 0.020)
+		// Resaltado completo de la selección sincronizada 2D/3D (rango rectangular 1D/2D o máscara condicional)
+		if g.celdasSeleccionadasCount(d.filas, d.cols) > 1 {
+			for r := 0; r < d.filas; r++ {
+				for c := 0; c < d.cols; c++ {
+					if !g.celdaEnSeleccion2D(r, c) {
+						continue
+					}
+					a := litGrid[r][c]
+					if c+1 < d.cols && g.celdaEnSeleccion2D(r, c+1) {
+						b := litGrid[r][c+1]
+						g.eng3D.drawLineZAA(a.sx, a.sy, a.sz, b.sx, b.sy, b.sz, 1.8, 0xFB, 0xBF, 0x24, 0.96, 0.022)
+					}
+					if r+1 < d.filas && g.celdaEnSeleccion2D(r+1, c) {
+						b := litGrid[r+1][c]
+						g.eng3D.drawLineZAA(a.sx, a.sy, a.sz, b.sx, b.sy, b.sz, 1.8, 0xFB, 0xBF, 0x24, 0.96, 0.022)
+					}
+					g.eng3D.drawCircleAA(a.sx, a.sy, 2.7, 0xFB, 0xBF, 0x24, 0.92)
 				}
 			}
 		}
@@ -1556,22 +1683,8 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 			g.eng3D.drawRingAA(selFX, selFY, 5.2, 1.8, 0x0D, 0x10, 0x16, 0.95)
 		}
 
-		// Blit del framebuffer al HDC doble-buffer del canvas
-		bih := gBitmapInfoHeader3D{
-			biSize:     uint32(unsafe.Sizeof(gBitmapInfoHeader3D{})),
-			biWidth:    int32(vpW),
-			biHeight:   -int32(vpH), // top-down
-			biPlanes:   1,
-			biBitCount: 32,
-		}
-		fnStretchDIBits.Call(
-			uintptr(hdc),
-			uintptr(vpX), uintptr(vpY), uintptr(vpW), uintptr(vpH),
-			0, 0, uintptr(vpW), uintptr(vpH),
-			uintptr(unsafe.Pointer(&g.eng3D.fb[0])),
-			uintptr(unsafe.Pointer(&bih)),
-			dibRGBColors, gSRCCOPY,
-		)
+		// Blit robusto vía CreateDIBSection + BitBlt (con fallback automático SetDIBitsToDevice / StretchDIBits)
+		g.eng3D.blitTo(hdc, vpX, vpY, vpW, vpH)
 	}
 
 	// 4. HUD nítido GDI encima: etiquetas de escala numérica X/Y/Z, tarjeta de datos y barra térmica

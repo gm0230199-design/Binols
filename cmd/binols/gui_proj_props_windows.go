@@ -49,8 +49,9 @@ const (
 	idPpEdtCustName = 3725
 	idPpEdtCustID   = 3726
 	idPpEdtLicense  = 3727
-	idPpEdtVIN      = 3728
-	idPpEdtUserBase = 3730 // 3730..3735
+	idPpEdtVIN       = 3728
+	idPpEdtUserBase  = 3730 // 3730..3735
+	idPpBtnAutoPopup = 3736 // K14: toggle Mostrar al importar binario
 )
 
 type projPropsDialogState struct {
@@ -86,9 +87,10 @@ type projPropsDialogState struct {
 	lblStats, edtStats syscall.Handle
 
 	// Footer
-	btnVehDB syscall.Handle
-	btnSave  syscall.Handle
-	btnClose syscall.Handle
+	btnVehDB     syscall.Handle
+	btnAutoPopup syscall.Handle
+	btnSave      syscall.Handle
+	btnClose     syscall.Handle
 }
 
 var activeProjPropsDlg *projPropsDialogState
@@ -148,13 +150,13 @@ func (g *guiAppState) abrirDialogoPropiedadesProyecto() {
 	activeProjPropsDlg = dlg
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dlgW, dlgH := ajustarTamanoVentanaCliente(680, 460, style, 0)
+	dlgW, dlgH := ajustarTamanoVentanaCliente(740, 460, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("pp_dlg_title", "Propiedades del Proyecto")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols "+binols.AppVersion+" — "+tr("pp_dlg_title", "Propiedades del Proyecto")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -308,6 +310,7 @@ func (g *guiAppState) abrirDialogoPropiedadesProyecto() {
 	setCtrlText(dlg.edtStats, statsTxt)
 
 	dlg.btnVehDB = mkBtn(tr("pp_btn_vehdb", "Catálogo Vehículos..."), idPpBtnVehDB)
+	dlg.btnAutoPopup = mkBtn(ppAutoPopupLabel(), idPpBtnAutoPopup)
 	dlg.btnSave = mkBtn(tr("pp_btn_save", "Guardar metadatos"), idPpBtnSave)
 	dlg.btnClose = mkBtn(tr("btn_close", "Cerrar"), idPpBtnClose)
 
@@ -456,11 +459,21 @@ func (dlg *projPropsDialogState) relayout() {
 
 	// Footer
 	if dlg.btnVehDB != 0 {
-		fnMoveWindow.Call(uintptr(dlg.btnVehDB), uintptr(pad), uintptr(footY), 184, 30, 1)
+		fnMoveWindow.Call(uintptr(dlg.btnVehDB), uintptr(pad), uintptr(footY), 198, 30, 1)
+	}
+	if dlg.btnAutoPopup != 0 {
+		fnMoveWindow.Call(uintptr(dlg.btnAutoPopup), uintptr(pad+204), uintptr(footY), 166, 30, 1)
 	}
 	fnMoveWindow.Call(uintptr(dlg.btnClose), uintptr(cw-pad-closeW), uintptr(footY), uintptr(closeW), 30, 1)
 	fnMoveWindow.Call(uintptr(dlg.btnSave), uintptr(cw-pad-closeW-8-saveW), uintptr(footY), uintptr(saveW), 30, 1)
 	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 1)
+}
+
+func ppAutoPopupLabel() string {
+	if activeUIConfig.ShowProjPropsOnImport {
+		return tr("pp_on_import_on", "Al importar: ON")
+	}
+	return tr("pp_on_import_off", "Al importar: OFF")
 }
 
 func projPropsDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
@@ -474,7 +487,7 @@ func projPropsDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 560
+			mmi.MinTrackSize.X = 720
 			mmi.MinTrackSize.Y = 420
 			return 0
 		}
@@ -544,6 +557,13 @@ func projPropsDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 			return 0
 		case idPpBtnVehDB:
 			g.abrirDialogoCatalogoVehiculos()
+			return 0
+		case idPpBtnAutoPopup:
+			activeUIConfig.ShowProjPropsOnImport = !activeUIConfig.ShowProjPropsOnImport
+			activeUIConfig.ShowProjPropsOnImportSet = true
+			saveUIConfig()
+			setCtrlText(dlg.btnAutoPopup, ppAutoPopupLabel())
+			fnInvalidateRect.Call(uintptr(dlg.btnAutoPopup), 0, 1)
 			return 0
 		case idPpBtnSave:
 			parseI := func(h syscall.Handle) int {

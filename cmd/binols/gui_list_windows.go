@@ -11,6 +11,8 @@ package main
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -20,7 +22,219 @@ import (
 const (
 	listHdrH = 28
 	listRowH = 26
+
+	// Acciones de menú contextual en Map Selection (K12 + K16 + K18)
+	idMenuOpenMapPinned      = 1714
+	idMenuListJumpHex        = 1715
+	idMenuListDupMap         = 1716
+	idMenuListDelMap         = 1717
+	idMenuToggleFolders      = 1718
+	idMenuProjectsMgr        = 1719
+	idMenuExpandAllFolders   = 1720
+	idMenuCollapseAllFolders = 1721
 )
+
+type listDisplayRow struct {
+	isFolder   bool
+	folderName string
+	count      int
+	charIdx    int
+	filtIdx    int
+}
+
+func carpetaEfectivaMapa(c *binols.Characteristic) string {
+	if c == nil {
+		return ""
+	}
+	if f := strings.TrimSpace(c.Folder); f != "" {
+		return f
+	}
+	// Extraer sufijo "[Folder]" en Descripción si viene de .kp/.a2l antiguos
+	desc := strings.TrimSpace(c.Descripcion)
+	if i := strings.LastIndex(desc, "["); i >= 0 && strings.HasSuffix(desc, "]") {
+		if inner := strings.TrimSpace(desc[i+1 : len(desc)-1]); inner != "" {
+			return inner
+		}
+	}
+	// Fallback limpio por categoría técnica
+	return binols.ClasificarMapa(*c).Nombre
+}
+
+// reconstruirFilasExplorador construye la lista visual (plana o agrupada por carpetas estilo WinOLS).
+func (g *guiAppState) reconstruirFilasExplorador() {
+	if g == nil {
+		return
+	}
+	g.listDisplayRows = g.listDisplayRows[:0]
+	if g.ecu == nil || len(g.filtradas) == 0 {
+		return
+	}
+	if !g.listFoldersMode {
+		for fi, ci := range g.filtradas {
+			g.listDisplayRows = append(g.listDisplayRows, listDisplayRow{
+				isFolder: false,
+				charIdx:  ci,
+				filtIdx:  fi,
+			})
+		}
+		return
+	}
+	if g.listCollapsedFolders == nil {
+		g.listCollapsedFolders = map[string]bool{}
+	}
+	type grp struct {
+		name  string
+		items []listDisplayRow
+	}
+	byName := map[string]int{}
+	var groups []grp
+	for fi, ci := range g.filtradas {
+		c := &g.ecu.Caracteristicas[ci]
+		fn := carpetaEfectivaMapa(c)
+		if fn == "" {
+			fn = "General"
+		}
+		gi, ok := byName[fn]
+		if !ok {
+			gi = len(groups)
+			byName[fn] = gi
+			groups = append(groups, grp{name: fn})
+		}
+		groups[gi].items = append(groups[gi].items, listDisplayRow{
+			isFolder:   false,
+			folderName: fn,
+			charIdx:    ci,
+			filtIdx:    fi,
+		})
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		return strings.ToLower(groups[i].name) < strings.ToLower(groups[j].name)
+	})
+	for _, gr := range groups {
+		g.listDisplayRows = append(g.listDisplayRows, listDisplayRow{
+			isFolder:   true,
+			folderName: gr.name,
+			count:      len(gr.items),
+			charIdx:    -1,
+			filtIdx:    -1,
+		})
+		if !g.listCollapsedFolders[gr.name] {
+			g.listDisplayRows = append(g.listDisplayRows, gr.items...)
+		}
+	}
+}
+
+func (g *guiAppState) detectarCarpetasRealesEnEcu() bool {
+	if g == nil || g.ecu == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for i := range g.ecu.Caracteristicas {
+		f := strings.TrimSpace(g.ecu.Caracteristicas[i].Folder)
+		if f != "" {
+			seen[f] = true
+			if len(seen) >= 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (g *guiAppState) toggleModoCarpetasExplorador() {
+	if g == nil {
+		return
+	}
+	g.listFoldersMode = !g.listFoldersMode
+	g.listScroll = 0
+	g.reconstruirFilasExplorador()
+	if g.lvCaracts != 0 {
+		fnInvalidateRect.Call(uintptr(g.lvCaracts), 0, 0)
+	}
+	if g.listFoldersMode {
+		g.actualizarTituloYEstado(tr("st_folders_on", "Carpetas en Selección de mapas: ON"))
+	} else {
+		g.actualizarTituloYEstado(tr("st_folders_off", "Carpetas en Selección de mapas: OFF (lista plana)"))
+	}
+}
+
+func (g *guiAppState) eliminarMapaSeleccionadoGUI() bool {
+	if g == nil || g.ecu == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+		return false
+	}
+	idx := g.selCharIdx
+	removed := g.ecu.Caracteristicas[idx]
+	g.ecu.Caracteristicas = append(g.ecu.Caracteristicas[:idx], g.ecu.Caracteristicas[idx+1:]...)
+	// Limpiar MRU recientes que apunten a índices desplazados
+	g.recentMapIdxs = nil
+	if len(g.ecu.Caracteristicas) == 0 {
+		g.selCharIdx = -1
+		g.listSelIdx = -1
+	} else {
+		if idx >= len(g.ecu.Caracteristicas) {
+			idx = len(g.ecu.Caracteristicas) - 1
+		}
+		g.selCharIdx = idx
+	}
+	g.dirty = true
+	g.refrescarLista()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	g.notificarVistasFlotantes()
+	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_map_deleted", "Mapa eliminado: %s (%d restantes)"), removed.Nombre, len(g.ecu.Caracteristicas)))
+	return true
+}
+
+func (g *guiAppState) duplicarMapaSeleccionadoGUI() bool {
+	if g == nil || g.ecu == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+		return false
+	}
+	src := g.ecu.Caracteristicas[g.selCharIdx]
+	dup := src
+	dup.Nombre = src.Nombre + "_copy"
+	if src.Address != nil {
+		a := *src.Address
+		dup.Address = &a
+	}
+	if len(src.Dims) > 0 {
+		dup.Dims = append([]int(nil), src.Dims...)
+	}
+	if len(src.AxisX) > 0 {
+		dup.AxisX = append([]float64(nil), src.AxisX...)
+	}
+	if len(src.AxisY) > 0 {
+		dup.AxisY = append([]float64(nil), src.AxisY...)
+	}
+	dup.EsPotencial = false
+	g.ecu.Caracteristicas = append(g.ecu.Caracteristicas, dup)
+	newCharIdx := len(g.ecu.Caracteristicas) - 1
+	g.dirty = true
+	g.refrescarLista()
+	for fi, ci := range g.filtradas {
+		if ci == newCharIdx {
+			g.listSelectFilteredIndex(fi)
+			break
+		}
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_map_duplicated", "Mapa duplicado: %s"), dup.Nombre))
+	return true
+}
+
+func (g *guiAppState) saltarMapaEnHexdumpGUI() {
+	if g == nil || g.ecu == nil || g.img == nil || g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+		return
+	}
+	c := &g.ecu.Caracteristicas[g.selCharIdx]
+	if c.Address == nil {
+		return
+	}
+	off, ok := g.ecu.ResolverDireccion(g.img, *c.Address)
+	if !ok {
+		off = *c.Address
+	}
+	g.irADireccionGUI(off)
+}
 
 func (g *guiAppState) listSelectFilteredIndex(idx int) {
 	if len(g.filtradas) == 0 {
@@ -54,12 +268,26 @@ func (g *guiAppState) ensureListVisible(idx int) {
 	if visRows < 1 {
 		visRows = 1
 	}
-	if idx < g.listScroll {
-		g.listScroll = idx
-	} else if idx >= g.listScroll+visRows {
-		g.listScroll = idx - visRows + 1
+	// Mapear índice filtrado a fila visual en listDisplayRows (soporta carpetas K16)
+	rowPos := idx
+	if len(g.listDisplayRows) > 0 {
+		for ri, row := range g.listDisplayRows {
+			if !row.isFolder && row.filtIdx == idx {
+				rowPos = ri
+				break
+			}
+		}
 	}
-	maxScroll := len(g.filtradas) - visRows
+	totalVis := len(g.listDisplayRows)
+	if totalVis == 0 {
+		totalVis = len(g.filtradas)
+	}
+	if rowPos < g.listScroll {
+		g.listScroll = rowPos
+	} else if rowPos >= g.listScroll+visRows {
+		g.listScroll = rowPos - visRows + 1
+	}
+	maxScroll := totalVis - visRows
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
@@ -200,11 +428,15 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 		return
 	}
 
+	if len(g.listDisplayRows) == 0 && len(g.filtradas) > 0 {
+		g.reconstruirFilasExplorador()
+	}
+	totalRows := len(g.listDisplayRows)
 	visRows := int((h - topOff) / rowH)
 	if visRows < 1 {
 		visRows = 1
 	}
-	maxScroll := len(g.filtradas) - visRows
+	maxScroll := totalRows - visRows
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
@@ -217,17 +449,36 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 
 	for r := 0; r < visRows+1; r++ {
 		idx := g.listScroll + r
-		if idx >= len(g.filtradas) {
+		if idx >= totalRows {
 			break
 		}
 		y := topOff + int32(r)*rowH
 		if y >= h-1 {
 			break
 		}
-		ci := g.filtradas[idx]
+		row := g.listDisplayRows[idx]
+		if row.isFolder {
+			// Cabecera de carpeta colapsable estilo WinOLS (K16)
+			collapsed := g.listCollapsedFolders[row.folderName]
+			fldBg := blendRGB(th.Panel, rgbColor{0xF5, 0x9E, 0x0B}, 0.14)
+			if idx == g.listHoverIdx {
+				fldBg = blendRGB(th.Surface, rgbColor{0xF5, 0x9E, 0x0B}, 0.24)
+			}
+			fillSolidRect(mdc, 1, y, w-sbW-1, y+rowH, fldBg.r, fldBg.g, fldBg.b)
+			glyph := "▾"
+			if collapsed {
+				glyph = "▸"
+			}
+			fldTxt := fmt.Sprintf("%s %s (%d)", glyph, row.folderName, row.count)
+			drawTextAt(mdc, uiF, fldTxt, x0+6, y, w-sbW-6, y+rowH, 0xFB, 0xBF, 0x24, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+			sepC := blendRGB(th.Bg, th.Border, 0.60)
+			drawLine(mdc, 1, y+rowH-1, w-sbW-1, y+rowH-1, 1, sepC.r, sepC.g, sepC.b)
+			continue
+		}
+		ci := row.charIdx
 		c := &g.ecu.Caracteristicas[ci]
 		catInfo := binols.ClasificarMapa(*c)
-		sel := idx == g.listSelIdx
+		sel := row.filtIdx == g.listSelIdx
 
 		if sel {
 			selL := blendRGB(th.Surface, th.Accent, 0.22)
@@ -285,10 +536,10 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 
 	// Scrollbar oscura interactiva (acorde a currentTheme)
 	trackH := h - topOff - 2
-	if len(g.filtradas) > visRows && trackH > 20 {
+	if totalRows > visRows && trackH > 20 {
 		trackBg := darkenRGB(th.Panel, 0.16)
 		fillSolidRect(mdc, w-sbW, topOff, w-1, h-1, trackBg.r, trackBg.g, trackBg.b)
-		thumbH := int32(float64(visRows) / float64(len(g.filtradas)) * float64(trackH))
+		thumbH := int32(float64(visRows) / float64(totalRows) * float64(trackH))
 		if thumbH < 24 {
 			thumbH = 24
 		}
@@ -323,6 +574,10 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			y := int32(int16((lParam >> 16) & 0xFFFF))
 			topOff := listHdrH + guiApp.listRecentStripHeightPx()
 			rowH := guiApp.listRowHeightPx()
+			totalRows := len(guiApp.listDisplayRows)
+			if totalRows == 0 {
+				totalRows = len(guiApp.filtradas)
+			}
 			if guiApp.listSBDragging {
 				var rc gRect
 				fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&rc)))
@@ -331,10 +586,10 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 				if visRows < 1 {
 					visRows = 1
 				}
-				maxScroll := len(guiApp.filtradas) - visRows
+				maxScroll := totalRows - visRows
 				trackH := h - topOff - 2
 				if maxScroll > 0 && trackH > 20 {
-					thumbH := int32(float64(visRows) / float64(len(guiApp.filtradas)) * float64(trackH))
+					thumbH := int32(float64(visRows) / float64(totalRows) * float64(trackH))
 					if thumbH < 24 {
 						thumbH = 24
 					}
@@ -355,13 +610,17 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			newHover := -1
 			if y >= topOff {
 				idx := guiApp.listScroll + int((y-topOff)/rowH)
-				if idx >= 0 && idx < len(guiApp.filtradas) {
+				if idx >= 0 && idx < totalRows {
 					newHover = idx
 				}
 			}
 			if newHover != guiApp.listHoverIdx {
 				guiApp.listHoverIdx = newHover
-				guiApp.actualizarTooltipLista(newHover)
+				if newHover >= 0 && newHover < len(guiApp.listDisplayRows) && !guiApp.listDisplayRows[newHover].isFolder {
+					guiApp.actualizarTooltipLista(guiApp.listDisplayRows[newHover].filtIdx)
+				} else if newHover < len(guiApp.filtradas) && len(guiApp.listDisplayRows) == 0 {
+					guiApp.actualizarTooltipLista(newHover)
+				}
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			}
 			return 0
@@ -427,10 +686,14 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			if visRows < 1 {
 				visRows = 1
 			}
-			if y >= topOff && x >= w-sbW-2 && len(guiApp.filtradas) > visRows {
-				maxScroll := len(guiApp.filtradas) - visRows
+			totalRows := len(guiApp.listDisplayRows)
+			if totalRows == 0 {
+				totalRows = len(guiApp.filtradas)
+			}
+			if y >= topOff && x >= w-sbW-2 && totalRows > visRows {
+				maxScroll := totalRows - visRows
 				trackH := h - topOff - 2
-				thumbH := int32(float64(visRows) / float64(len(guiApp.filtradas)) * float64(trackH))
+				thumbH := int32(float64(visRows) / float64(totalRows) * float64(trackH))
 				if thumbH < 24 {
 					thumbH = 24
 				}
@@ -486,10 +749,75 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			}
 			if y >= topOff {
 				idx := guiApp.listScroll + int((y-topOff)/rowH)
-				if idx >= 0 && idx < len(guiApp.filtradas) {
+				if idx >= 0 && idx < len(guiApp.listDisplayRows) {
+					row := guiApp.listDisplayRows[idx]
+					if row.isFolder {
+						if guiApp.listCollapsedFolders == nil {
+							guiApp.listCollapsedFolders = map[string]bool{}
+						}
+						guiApp.listCollapsedFolders[row.folderName] = !guiApp.listCollapsedFolders[row.folderName]
+						guiApp.reconstruirFilasExplorador()
+						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+					} else {
+						guiApp.listSelectFilteredIndex(row.filtIdx)
+					}
+				} else if idx >= 0 && idx < len(guiApp.filtradas) {
 					guiApp.listSelectFilteredIndex(idx)
 				}
 			}
+			return 0
+		}
+	case gWMRButtonUp:
+		// K12 + K16 + K18: Menú contextual clic derecho en Selección de mapas
+		if guiApp != nil {
+			x := int32(int16(lParam & 0xFFFF))
+			y := int32(int16((lParam >> 16) & 0xFFFF))
+			topOff := guiApp.listRecentStripHeightPx() + listHdrH
+			rowH := guiApp.listRowHeightPx()
+			hitMap := false
+			if y >= topOff {
+				idx := guiApp.listScroll + int((y-topOff)/rowH)
+				if idx >= 0 && idx < len(guiApp.listDisplayRows) {
+					row := guiApp.listDisplayRows[idx]
+					if !row.isFolder {
+						guiApp.listSelectFilteredIndex(row.filtIdx)
+						hitMap = true
+					}
+				} else if idx >= 0 && idx < len(guiApp.filtradas) {
+					guiApp.listSelectFilteredIndex(idx)
+					hitMap = true
+				}
+			}
+			var items []darkMenuItem
+			if hitMap && guiApp.ecu != nil && guiApp.selCharIdx >= 0 && guiApp.selCharIdx < len(guiApp.ecu.Caracteristicas) {
+				items = append(items,
+					darkMenuItem{id: idMenuMapProp, label: tr("map_props", "Propiedades del mapa (F2 / K)..."), shortcut: "F2"},
+					darkMenuItem{id: idMenuOpenMapPinned, label: tr("ctx_open_map_win", "Abrir en ventana separada (Pin multi-mapa)")},
+					darkMenuItem{id: idMenuListJumpHex, label: tr("ctx_jump_hex", "Saltar a dirección en Hexdump")},
+					darkMenuItem{id: idMenuListDupMap, label: tr("ctx_dup_map", "Duplicar mapa")},
+					darkMenuItem{id: idMenuMarkMap, label: tr("mark_map", "Marcar / Desmarcar mapa candidato"), shortcut: "M"},
+					darkMenuItem{isSep: true},
+				)
+			}
+			items = append(items,
+				darkMenuItem{id: idMenuDAMOSDisplayMode, label: tr("ctx_cycle_desc", "Modo nombre: ID / Descripción WinOLS / Traducido")},
+				darkMenuItem{id: idMenuToggleFolders, label: tr("ctx_toggle_folders", "Agrupar en carpetas (estilo WinOLS)"), checked: guiApp.listFoldersMode},
+			)
+			if guiApp.listFoldersMode {
+				items = append(items,
+					darkMenuItem{id: idMenuExpandAllFolders, label: tr("ctx_expand_all", "Expandir todas las carpetas")},
+					darkMenuItem{id: idMenuCollapseAllFolders, label: tr("ctx_collapse_all", "Colapsar todas las carpetas")},
+				)
+			}
+			if hitMap {
+				items = append(items,
+					darkMenuItem{isSep: true},
+					darkMenuItem{id: idMenuListDelMap, label: tr("ctx_del_map", "Eliminar mapa de la lista")},
+				)
+			}
+			pt := gPoint{X: x, Y: y}
+			fnClientToScreen.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&pt)))
+			guiApp.mostrarPopupOscuroEnXY(pt.X, pt.Y, items)
 			return 0
 		}
 	case gWMMouseWhl:

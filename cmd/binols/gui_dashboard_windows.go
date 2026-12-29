@@ -589,7 +589,8 @@ func (g *guiAppState) pintarDashProyecto(hdc syscall.Handle, w, h, pad, scrollY 
 
 		// Título y llamada a la acción alineados con claridad tipográfica
 		txLeft := pad + 78
-		drawTextAt(hdc, g.fontTitle, tr("welcome", "Bienvenido a Binols 7.2.2"), txLeft, y+16, textRight, y+44, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+		welcomeTxt := strings.ReplaceAll(tr("welcome", "Bienvenido a Binols "+binols.AppVersion), "7.2.2", binols.AppVersion)
+		drawTextAt(hdc, g.fontTitle, welcomeTxt, txLeft, y+16, textRight, y+44, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 		ctaCol := blendRGB(th.Text, th.Accent, 0.42)
 		if heroHover {
 			ctaCol = th.Accent

@@ -131,7 +131,7 @@ func (g *guiAppState) abrirDialogoImportarA2LSelectivo(ruta string, a2l *binols.
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("a2l_imp_title", "Importación Selectiva A2L y Compatibilidad ROM")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols "+binols.AppVersion+" — "+tr("a2l_imp_title", "Importación Selectiva A2L y Compatibilidad ROM")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -510,13 +510,7 @@ func (dlg *a2lImportDialogState) confirmarImportacion() {
 	g.selCharIdx = -1
 	g.recentMapIdxs = nil
 	g.sincronizarEndianDesdeEcu()
-	sesName := filepath.Base(dlg.ruta)
-	if len(sesName) > 22 {
-		sesName = sesName[:19] + "..."
-	}
-	setCtrlText(g.btnSesion, tr("session", "Sesión")+": "+sesName)
-	g.refrescarLista()
-	g.seleccionarTab(4)
+	g.postCargarDefinicionECU(dlg.ruta, "A2L")
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("a2l_imp_loaded_st", "A2L selectivo: %s | %d/%d mapas importados"),
 		filepath.Base(dlg.ruta), len(ecuFiltrada.Caracteristicas), len(dlg.ecu.Caracteristicas)))
 	fnDestroyWindow.Call(uintptr(dlg.hwnd))

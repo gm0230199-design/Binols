@@ -75,13 +75,15 @@ func (g *guiAppState) traducirDAMOS1Clic() {
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("damos_done_fmt", "DAMOS 1-Click translated %d map(s) offline [%s]"), len(g.damosTranslated), strings.ToUpper(activeLang)))
 }
 
-// alternarModoVisualizacionDAMOS cicla en el explorador entre ID técnico, Nombre traducido y Ambos.
+// alternarModoVisualizacionDAMOS cicla en el explorador entre ID técnico, Descripción WinOLS,
+// ID + Descripción, Traducido y ID + Traducido.
 func (g *guiAppState) alternarModoVisualizacionDAMOS() {
 	if g == nil {
 		return
 	}
-	g.damosDisplayMode = (g.damosDisplayMode + 1) % 3
-	if g.damosDisplayMode != binols.DAMOSDisplayIDOnly && len(g.damosTranslated) == 0 && g.ecu != nil {
+	g.damosDisplayMode = (g.damosDisplayMode + 1) % 5
+	if (g.damosDisplayMode == binols.DAMOSDisplayTranslated || g.damosDisplayMode == binols.DAMOSDisplayBoth) &&
+		len(g.damosTranslated) == 0 && g.ecu != nil {
 		if g.damosCache == nil {
 			g.damosCache = binols.NewDAMOSTranslationCache("")
 		}
@@ -96,19 +98,34 @@ func (g *guiAppState) alternarModoVisualizacionDAMOS() {
 		modeLbl = tr("damos_mode_tr", "Translated")
 	case binols.DAMOSDisplayBoth:
 		modeLbl = tr("damos_mode_both", "ID + Translated")
+	case binols.DAMOSDisplayDescWinOLS:
+		modeLbl = tr("damos_mode_desc", "Description (WinOLS)")
+	case binols.DAMOSDisplayIDAndDesc:
+		modeLbl = tr("damos_mode_id_desc", "ID + Description")
 	default:
 		modeLbl = tr("damos_mode_id", "Technical ID")
 	}
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("damos_mode_fmt", "Map Explorer display: %s"), modeLbl))
 }
 
-// nombreMapaExplorador devuelve la etiqueta visible de un mapa en el explorador según el modo DAMOS.
+// nombreMapaExplorador devuelve la etiqueta visible de un mapa en el explorador según el modo DAMOS/WinOLS.
 func (g *guiAppState) nombreMapaExplorador(c *binols.Characteristic) string {
 	if c == nil {
 		return ""
 	}
 	if g == nil || g.damosDisplayMode == binols.DAMOSDisplayIDOnly {
 		return c.Nombre
+	}
+	if g.damosDisplayMode == binols.DAMOSDisplayDescWinOLS || g.damosDisplayMode == binols.DAMOSDisplayIDAndDesc {
+		desc := strings.TrimSpace(c.Descripcion)
+		// Quitar sufijo de carpeta "[Folder]" al mostrar descripción limpia estilo WinOLS
+		if idx := strings.LastIndex(desc, "["); idx > 0 && strings.HasSuffix(desc, "]") {
+			desc = strings.TrimSpace(desc[:idx])
+		}
+		if desc == "" {
+			return c.Nombre
+		}
+		return binols.FormatMapExplorerLabel(c.Nombre, desc, g.damosDisplayMode)
 	}
 	trName := g.damosTranslated[c.Nombre]
 	if trName == "" {

@@ -26,12 +26,13 @@ const (
 	idListZoomIn   = 1427
 
 	// Inline Project Context Bar control IDs
-	idCtxBtnVer    = 1430
-	idCtxBtnNewVer = 1431
-	idCtxBtnCmp    = 1432
-	idCtxLblGoto   = 1433
-	idCtxEdtGoto   = 1434
-	idCtxBtnGoto   = 1435
+	idCtxBtnVer      = 1430
+	idCtxBtnNewVer   = 1431
+	idCtxBtnCmp      = 1432
+	idCtxLblGoto     = 1433
+	idCtxEdtGoto     = 1434
+	idCtxBtnGoto     = 1435
+	idCtxBtnViewOrig = 1436
 
 	// Dynamic popup IDs for Compare dropdown (original / versions / load binary)
 	idCmpOrigBase = 1970 // 1970 = Original, 1971..1994 = version index (id-1971), 1995 = Load file
@@ -55,6 +56,7 @@ func (g *guiAppState) crearBarraContextoInline() {
 	g.btnCtxVer = g.mkCtrl(0, "BUTTON", g.textoBotonVersionInline(), btnStyle, idCtxBtnVer, g.fontUI)
 	g.btnCtxNewVer = g.mkCtrl(0, "BUTTON", tr("ctx_ver_new", "+ Ver"), btnStyle, idCtxBtnNewVer, g.fontUI)
 	g.btnCtxCmp = g.mkCtrl(0, "BUTTON", g.textoBotonCompararInline(), btnStyle, idCtxBtnCmp, g.fontUI)
+	g.btnCtxViewOrig = g.mkCtrl(0, "BUTTON", tr("ctx_view_orig", "Ver Orig"), btnStyle, idCtxBtnViewOrig, g.fontUI)
 	g.lblCtxGoto = g.mkCtrl(0, "STATIC", tr("ctx_goto_lbl", "Ir a:"), gWSChild|gWSVisible|gSSLeft|0x0080, idCtxLblGoto, g.fontUI)
 	g.edtCtxGoto = g.mkCtrl(0, "EDIT", "", gWSChild|gWSVisible|gWSTabStop|gWSBorder|gESAutoHScroll, idCtxEdtGoto, g.fontMono)
 	g.btnCtxGoto = g.mkCtrl(0, "BUTTON", tr("ctx_goto_btn", "Ir"), btnStyle, idCtxBtnGoto, g.fontUI)
@@ -93,6 +95,14 @@ func (g *guiAppState) sincronizarBarraContextoInline() {
 		setCtrlText(g.btnCtxCmp, g.textoBotonCompararInline())
 		fnInvalidateRect.Call(uintptr(g.btnCtxCmp), 0, 1)
 	}
+	if g.btnCtxViewOrig != 0 {
+		lblOrig := tr("ctx_view_orig", "Ver Orig")
+		if g.viewOrigPreview {
+			lblOrig = "● " + lblOrig
+		}
+		setCtrlText(g.btnCtxViewOrig, lblOrig)
+		fnInvalidateRect.Call(uintptr(g.btnCtxViewOrig), 0, 1)
+	}
 }
 
 func (g *guiAppState) actualizarTextosBarraContexto() {
@@ -128,25 +138,27 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 	compact := rightW < uiPx(620)
 	verW := uiPx(168)
 	newW := uiPx(56)
-	cmpW := uiPx(156)
+	cmpW := uiPx(148)
+	origW := uiPx(82)
 	lblW := uiPx(38)
-	edtW := uiPx(104)
+	edtW := uiPx(100)
 	goW := uiPx(36)
 	gap := 4
 
 	if compact {
-		verW = uiPx(128)
-		newW = uiPx(48)
-		cmpW = uiPx(118)
+		verW = uiPx(118)
+		newW = uiPx(46)
+		cmpW = uiPx(110)
+		origW = uiPx(68)
 		lblW = uiPx(34)
-		edtW = uiPx(78)
+		edtW = uiPx(72)
 		goW = uiPx(32)
 	}
 	// Ajuste proporcional si el ancho sigue apretado
-	need := verW + newW + cmpW + lblW + edtW + goW + gap*5
+	need := verW + newW + cmpW + origW + lblW + edtW + goW + gap*6
 	if need > rightW {
 		excess := need - rightW
-		minVer := uiPx(88)
+		minVer := uiPx(84)
 		takeVer := excess / 2
 		if verW-takeVer < minVer {
 			takeVer = verW - minVer
@@ -157,7 +169,7 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 		verW -= takeVer
 		excess -= takeVer
 		if excess > 0 {
-			minCmp := uiPx(84)
+			minCmp := uiPx(80)
 			takeCmp := excess
 			if cmpW-takeCmp < minCmp {
 				takeCmp = cmpW - minCmp
@@ -168,7 +180,11 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 			cmpW -= takeCmp
 			excess -= takeCmp
 		}
-		if excess > 0 && edtW-excess >= uiPx(52) {
+		if excess > 0 && origW-excess >= uiPx(56) {
+			origW -= excess
+			excess = 0
+		}
+		if excess > 0 && edtW-excess >= uiPx(48) {
 			edtW -= excess
 		}
 	}
@@ -179,7 +195,9 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 	fnMoveWindow.Call(uintptr(g.btnCtxNewVer), uintptr(x), uintptr(ctxY), uintptr(newW), uintptr(ctrlH), 1)
 	x += newW + gap*2
 	fnMoveWindow.Call(uintptr(g.btnCtxCmp), uintptr(x), uintptr(ctxY), uintptr(cmpW), uintptr(ctrlH), 1)
-	x += cmpW + gap*2
+	x += cmpW + gap
+	fnMoveWindow.Call(uintptr(g.btnCtxViewOrig), uintptr(x), uintptr(ctxY), uintptr(origW), uintptr(ctrlH), 1)
+	x += origW + gap*2
 
 	// Colocar "Ir a:" a la derecha o inmediatamente después si hay espacio (nunca desbordar sobre Diff Panel)
 	maxRight := rightX + rightW
@@ -492,7 +510,7 @@ func (g *guiAppState) listMonoFont() syscall.Handle {
 
 func (g *guiAppState) dibujarBotonContextoInline(dis *drawItemStruct) bool {
 	id := dis.ctlID
-	if id != idCtxBtnVer && id != idCtxBtnNewVer && id != idCtxBtnCmp && id != idCtxBtnGoto &&
+	if id != idCtxBtnVer && id != idCtxBtnNewVer && id != idCtxBtnCmp && id != idCtxBtnViewOrig && id != idCtxBtnGoto &&
 		id != idListZoomOut && id != idListZoomIn {
 		return false
 	}
@@ -501,13 +519,20 @@ func (g *guiAppState) dibujarBotonContextoInline(dis *drawItemStruct) bool {
 	th := currentTheme()
 	pres := (dis.itemState & gODSSelected) != 0
 	isAccent := id == idCtxBtnNewVer || id == idCtxBtnGoto
+	isOrigActive := id == idCtxBtnViewOrig && g.viewOrigPreview
 
 	fillSolidRect(hdc, rc.Left, rc.Top, rc.Right, rc.Bottom, th.Bg.r, th.Bg.g, th.Bg.b)
 	topC := th.Surface
 	botC := th.Panel
 	bdC := th.Border
 	txtC := th.Text
-	if isAccent {
+	if isOrigActive {
+		origCol := rgbColor{0xF5, 0x9E, 0x0B}
+		topC = blendRGB(th.Surface, origCol, 0.36)
+		botC = blendRGB(th.Panel, origCol, 0.22)
+		bdC = origCol
+		txtC = rgbColor{0xFE, 0xF3, 0xC7}
+	} else if isAccent {
 		topC = blendRGB(th.Surface, th.Accent, 0.24)
 		botC = blendRGB(th.Panel, th.Accent, 0.14)
 		bdC = blendRGB(th.Border, th.Accent, 0.55)

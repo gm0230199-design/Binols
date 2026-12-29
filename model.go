@@ -159,6 +159,7 @@ type MemorySegment struct {
 type Characteristic struct {
 	Nombre         string
 	Descripcion    string
+	Folder         string      // carpeta / grupo WinOLS (.kp / .a2l / .xdf)
 	TipoASAP2      string
 	Address        *uint64
 	Format      ValueFormat

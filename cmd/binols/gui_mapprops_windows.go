@@ -81,6 +81,9 @@ type mapProOptions struct {
 	Reciprocal   bool
 	SkipBytes    int
 	RowSkipBytes int
+	Description  string
+	HasDesc      bool
+	Precision    int // -1 = auto, 0..6 = explícito
 }
 
 const (
@@ -157,6 +160,7 @@ type mapPropsDialogState struct {
 	// Controles de pestaña 0: Mapa (Z)
 	zCtrls       []syscall.Handle
 	edtNombre    syscall.Handle
+	edtDesc      syscall.Handle
 	edtAddr      syscall.Handle
 	btnHexCur    syscall.Handle
 	edtFilas     syscall.Handle
@@ -169,6 +173,7 @@ type mapPropsDialogState struct {
 	selOrdIdx    int
 	edtFactor    syscall.Handle
 	edtOffset    syscall.Handle
+	edtPrec      syscall.Handle
 	btnRecip     syscall.Handle
 	reciprocal   bool
 	edtUnidad    syscall.Handle
@@ -202,7 +207,7 @@ func (st *mapPropsDialogState) esControlEditPropio(h syscall.Handle) bool {
 		return false
 	}
 	switch h {
-	case st.edtNombre, st.edtAddr, st.edtFilas, st.edtCols, st.edtSkipBytes, st.edtRowSkip, st.edtFactor, st.edtOffset, st.edtUnidad,
+	case st.edtNombre, st.edtDesc, st.edtAddr, st.edtFilas, st.edtCols, st.edtSkipBytes, st.edtRowSkip, st.edtFactor, st.edtOffset, st.edtPrec, st.edtUnidad,
 		st.axX.edtName, st.axX.edtUnit, st.axX.edtStart, st.axX.edtEnd, st.axX.edtValues, st.axX.edtAddr, st.axX.edtFactor, st.axX.edtOffset,
 		st.axY.edtName, st.axY.edtUnit, st.axY.edtStart, st.axY.edtEnd, st.axY.edtValues, st.axY.edtAddr, st.axY.edtFactor, st.axY.edtOffset:
 		return true
@@ -378,6 +383,10 @@ func (g *guiAppState) guardarPropiedadesMapaPro(editIdx int, nombre string, addr
 	}
 	unitTrim := strings.TrimSpace(unidad)
 	recip := pro != nil && pro.Reciprocal
+	wantPrec := -1
+	if pro != nil && pro.Precision >= 0 && pro.Precision <= 6 {
+		wantPrec = pro.Precision
+	}
 	cmName := ""
 	reusePrevCM := false
 	if editIdx >= 0 && editIdx < len(g.ecu.Caracteristicas) {
@@ -385,7 +394,8 @@ func (g *guiAppState) guardarPropiedadesMapaPro(editIdx int, nombre string, addr
 		if prev.Conversion != "" && !strings.EqualFold(prev.Conversion, "NO_COMPU_METHOD") {
 			if prevCM, ok := g.ecu.CompuMethods[prev.Conversion]; ok {
 				_, _, prevRecip := prevCM.EsReciproco()
-				if prevRecip == recip && prevCM.TieneLinear &&
+				precMatch := wantPrec < 0 || prevCM.Decimales() == wantPrec
+				if prevRecip == recip && precMatch && prevCM.TieneLinear &&
 					math.Abs(prevCM.CoeffsLinear[0]-factor) <= 1e-9 &&
 					math.Abs(prevCM.CoeffsLinear[1]-offset) <= 1e-9 &&
 					strings.TrimSpace(prevCM.Unit) == unitTrim {
@@ -395,15 +405,20 @@ func (g *guiAppState) guardarPropiedadesMapaPro(editIdx int, nombre string, addr
 			}
 		}
 	}
-	if !reusePrevCM && (recip || math.Abs(factor-1.0) > 1e-9 || math.Abs(offset) > 1e-9) {
+	if !reusePrevCM && (recip || wantPrec >= 0 || math.Abs(factor-1.0) > 1e-9 || math.Abs(offset) > 1e-9 || unitTrim != "") {
 		cmName = fmt.Sprintf("CM_USER_%X", addr)
 		convType := "LINEAR"
 		if recip {
 			convType = "RECIPROCAL"
 		}
+		fmtStr := ""
+		if wantPrec >= 0 {
+			fmtStr = fmt.Sprintf("%%.%d", wantPrec)
+		}
 		g.ecu.CompuMethods[cmName] = binols.CompuMethod{
 			Nombre:         cmName,
 			ConversionType: convType,
+			Format:         fmtStr,
 			Unit:           unitTrim,
 			TieneLinear:    true,
 			CoeffsLinear:   [2]float64{factor, offset},
@@ -440,6 +455,7 @@ func (g *guiAppState) guardarPropiedadesMapaPro(editIdx int, nombre string, addr
 	if editIdx >= 0 && editIdx < len(g.ecu.Caracteristicas) {
 		prev := g.ecu.Caracteristicas[editIdx]
 		nuevo.Descripcion = prev.Descripcion
+		nuevo.Folder = prev.Folder
 		nuevo.TipoASAP2 = prev.TipoASAP2
 		nuevo.Lower = prev.Lower
 		nuevo.Upper = prev.Upper
@@ -477,6 +493,12 @@ func (g *guiAppState) guardarPropiedadesMapaPro(editIdx int, nombre string, addr
 			nuevo.AxisYByteOrder = prev.AxisYByteOrder
 			nuevo.AxisYMirror = prev.AxisYMirror
 		}
+	}
+	if pro != nil && pro.HasDesc {
+		nuevo.Descripcion = strings.TrimSpace(pro.Description)
+	}
+	if filas == 1 && cols == 1 {
+		nuevo.Dims = nil
 	}
 	if axX != nil {
 		nuevo.AxisXMirror = axX.Mirror
@@ -607,6 +629,8 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	defBigEnd := g.viewBigEnd
 	defFactor, defOffset := 1.0, 0.0
 	defUnit := ""
+	defDesc := ""
+	defPrec := -1
 	defTransposed := false
 	defReciprocal := false
 	defSkipBytes := 0
@@ -740,6 +764,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 		c := &g.ecu.Caracteristicas[g.selCharIdx]
 		editIdx = g.selCharIdx
 		defNombre = c.Nombre
+		defDesc = c.Descripcion
 		if c.Address != nil {
 			defAddr = *c.Address
 		}
@@ -747,6 +772,8 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 			defFilas, defCols = c.Dims[0], c.Dims[1]
 		} else if len(c.Dims) == 1 && c.Dims[0] > 0 {
 			defFilas, defCols = 1, c.Dims[0]
+		} else {
+			defFilas, defCols = 1, 1
 		}
 		defFmt = c.Format
 		defBigEnd = strings.EqualFold(c.ByteOrder, "MSB_LAST")
@@ -761,6 +788,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 		// Cargar Factor/Offset existentes de Z (LINEAR, RECIPROCAL o RAT_FUNC) en vez de resetear a 1/0
 		if c.Conversion != "" && g.ecu.CompuMethods != nil {
 			if cm, ok := g.ecu.CompuMethods[c.Conversion]; ok {
+				defPrec = cm.Decimales()
 				if fac, off, isRecip := cm.EsReciproco(); isRecip {
 					defFactor, defOffset = fac, off
 					defReciprocal = true
@@ -849,7 +877,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dw, dh := ajustarTamanoVentanaCliente(642, 472, style, 0)
+	dw, dh := ajustarTamanoVentanaCliente(642, 508, style, 0)
 	dx, dy := centrarVentanaSobrePadre(g.hwnd, dw, dh)
 
 	title := tr("mp_title_new", "Crear Mapa (Map Pack)")
@@ -920,12 +948,16 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	y := int32(58)
 	addZ(mk("STATIC", tr("mp_name", "Nombre:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtNombre = addZ(mk("EDIT", defNombre, edtS, 0, 220, y, 406, 26, g.fontUI))
-	y += 36
+	y += 34
+
+	addZ(mk("STATIC", tr("mp_desc", "Descripción:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.edtDesc = addZ(mk("EDIT", defDesc, edtS, 0, 220, y, 406, 26, g.fontUI))
+	y += 34
 
 	addZ(mk("STATIC", tr("mp_addr", "Dirección (hex):"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtAddr = addZ(mk("EDIT", fmt.Sprintf("0x%06X", defAddr), edtS, 0, 220, y, 210, 26, g.fontMono))
 	st.btnHexCur = addZ(mk("BUTTON", tr("mp_from_hex", "Desde cursor Hex"), btnS, idMpBtnHexCur, 440, y, 186, 26, g.fontUI))
-	y += 36
+	y += 34
 
 	addZ(mk("STATIC", tr("mp_dims", "Filas × Cols:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	st.edtFilas = addZ(mk("EDIT", strconv.Itoa(defFilas), edtS, 0, 220, y, 72, 26, g.fontMono))
@@ -936,7 +968,7 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 		transLbl = tr("mp_orient_trans", "Orientación: Transp. (T)")
 	}
 	st.btnTrans = addZ(mk("BUTTON", transLbl, btnS, idMpBtnTrans, 408, y, 218, 26, g.fontUI))
-	y += 36
+	y += 34
 
 	addZ(mk("STATIC", tr("mp_fmt", "Formato / Orden:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	ordLbl := "LoHi (LE)"
@@ -945,23 +977,28 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 	}
 	st.btnFmt = addZ(mk("BUTTON", mapPropFormatList[selFmt].Nombre(), btnS, idMpBtnFmt, 220, y, 196, 26, g.fontUI))
 	st.btnOrd = addZ(mk("BUTTON", ordLbl, btnS, idMpBtnOrd, 426, y, 200, 26, g.fontUI))
-	y += 36
+	y += 34
 
-	addZ(mk("STATIC", tr("mp_fac", "Factor / Offset:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
-	st.edtFactor = addZ(mk("EDIT", fmt.Sprintf("%g", defFactor), edtS, 0, 220, y, 120, 26, g.fontMono))
-	st.edtOffset = addZ(mk("EDIT", fmt.Sprintf("%g", defOffset), edtS, 0, 348, y, 120, 26, g.fontMono))
+	addZ(mk("STATIC", tr("mp_fac_prec", "Factor / Offset / Dec:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
+	st.edtFactor = addZ(mk("EDIT", fmt.Sprintf("%g", defFactor), edtS, 0, 220, y, 100, 26, g.fontMono))
+	st.edtOffset = addZ(mk("EDIT", fmt.Sprintf("%g", defOffset), edtS, 0, 326, y, 90, 26, g.fontMono))
+	precInit := ""
+	if defPrec >= 0 {
+		precInit = strconv.Itoa(defPrec)
+	}
+	st.edtPrec = addZ(mk("EDIT", precInit, edtS, 0, 422, y, 48, 26, g.fontMono))
 	recipLbl := tr("mp_recip_off", "Recíproco: OFF")
 	if defReciprocal {
 		recipLbl = tr("mp_recip_on", "Recíproco: ON (F/X)")
 	}
 	st.btnRecip = addZ(mk("BUTTON", recipLbl, btnS, idMpBtnRecip, 476, y, 150, 26, g.fontUI))
-	y += 36
+	y += 34
 
 	addZ(mk("STATIC", tr("mp_unit_skip", "Unidad / Saltar B / Fila:"), lblS, 0, 16, y+4, 200, 20, g.fontUI))
 	st.edtUnidad = addZ(mk("EDIT", defUnit, edtS, 0, 220, y, 172, 26, g.fontUI))
 	st.edtSkipBytes = addZ(mk("EDIT", strconv.Itoa(defSkipBytes), edtS, 0, 402, y, 106, 26, g.fontMono))
 	st.edtRowSkip = addZ(mk("EDIT", strconv.Itoa(defRowSkipBytes), edtS, 0, 518, y, 108, 26, g.fontMono))
-	y += 36
+	y += 34
 
 	addZ(mk("STATIC", tr("mp_presets_lbl", "Presets físicos:"), lblS, 0, 16, y+4, 198, 20, g.fontUI))
 	for pi, pr := range mapPhysicalPresets {
@@ -972,9 +1009,9 @@ func (g *guiAppState) abrirDialogoPropiedadesMapaTab(initialTab int) {
 		}
 		st.btnPresets[pi] = addZ(mk("BUTTON", pr.Label, btnS, uintptr(idMpPresetBase+pi), px, y, bw, 26, g.fontUI))
 	}
-	y += 38
+	y += 34
 
-	st.lblZHint = addZ(mk("STATIC", tr("mp_z_hint_pro", "Recíproco aplica Factor/Raw+Offset. Saltar B (stride entre celdas) y Fila (bytes al fin de línea) admiten mapas intercalados. Usa pestañas X/Y para ejes y espejo."), lblS, 0, 16, y, 610, 54, g.fontUI))
+	st.lblZHint = addZ(mk("STATIC", tr("mp_z_hint_pro", "Recíproco aplica Factor/Raw+Offset. Dec fija decimales (0..6). Saltar B y Fila admiten mapas intercalados. Usa pestañas X/Y para ejes."), lblS, 0, 16, y, 610, 46, g.fontUI))
 
 	// ===== Pestañas 1 & 2: Eje X y Eje Y =====
 	crearControlesEje := func(ax *mapAxisControls, def mapAxisConfig, isY bool, idSrc, idGen, idFmt, idOrd, idMir, idHex uintptr) {
@@ -1099,7 +1136,10 @@ func (st *mapPropsDialogState) relayout() {
 	}
 	y := int32(58)
 	fnMoveWindow.Call(uintptr(st.edtNombre), uintptr(zFieldX), uintptr(y), uintptr(zFieldW), 26, 1)
-	y += 36
+	y += 34
+
+	fnMoveWindow.Call(uintptr(st.edtDesc), uintptr(zFieldX), uintptr(y), uintptr(zFieldW), 26, 1)
+	y += 34
 
 	hexBtnW := int32(186)
 	if hexBtnW > zFieldW/2 {
@@ -1107,7 +1147,7 @@ func (st *mapPropsDialogState) relayout() {
 	}
 	fnMoveWindow.Call(uintptr(st.edtAddr), uintptr(zFieldX), uintptr(y), uintptr(zFieldW-hexBtnW-10), 26, 1)
 	fnMoveWindow.Call(uintptr(st.btnHexCur), uintptr(cw-pad-hexBtnW), uintptr(y), uintptr(hexBtnW), 26, 1)
-	y += 36
+	y += 34
 
 	transX := zFieldX + 188
 	transW := cw - pad - transX
@@ -1115,22 +1155,24 @@ func (st *mapPropsDialogState) relayout() {
 		transW = 150
 	}
 	fnMoveWindow.Call(uintptr(st.btnTrans), uintptr(transX), uintptr(y), uintptr(transW), 26, 1)
-	y += 36
+	y += 34
 
 	halfZ := (zFieldW - 10) / 2
 	fnMoveWindow.Call(uintptr(st.btnFmt), uintptr(zFieldX), uintptr(y), uintptr(halfZ), 26, 1)
 	fnMoveWindow.Call(uintptr(st.btnOrd), uintptr(zFieldX+halfZ+10), uintptr(y), uintptr(zFieldW-halfZ-10), 26, 1)
-	y += 36
+	y += 34
 
-	recipW := int32(150)
-	facW := (zFieldW - recipW - 16) / 2
-	if facW < 72 {
-		facW = 72
+	recipW := int32(146)
+	precW := int32(46)
+	facW := (zFieldW - recipW - precW - 22) / 2
+	if facW < 64 {
+		facW = 64
 	}
 	fnMoveWindow.Call(uintptr(st.edtFactor), uintptr(zFieldX), uintptr(y), uintptr(facW), 26, 1)
-	fnMoveWindow.Call(uintptr(st.edtOffset), uintptr(zFieldX+facW+8), uintptr(y), uintptr(facW), 26, 1)
+	fnMoveWindow.Call(uintptr(st.edtOffset), uintptr(zFieldX+facW+6), uintptr(y), uintptr(facW), 26, 1)
+	fnMoveWindow.Call(uintptr(st.edtPrec), uintptr(zFieldX+2*facW+12), uintptr(y), uintptr(precW), 26, 1)
 	fnMoveWindow.Call(uintptr(st.btnRecip), uintptr(cw-pad-recipW), uintptr(y), uintptr(recipW), 26, 1)
-	y += 36
+	y += 34
 
 	skipW := int32(106)
 	unitW := zFieldW - 2*skipW - 20
@@ -1140,7 +1182,7 @@ func (st *mapPropsDialogState) relayout() {
 	fnMoveWindow.Call(uintptr(st.edtUnidad), uintptr(zFieldX), uintptr(y), uintptr(unitW), 26, 1)
 	fnMoveWindow.Call(uintptr(st.edtSkipBytes), uintptr(zFieldX+unitW+10), uintptr(y), uintptr(skipW), 26, 1)
 	fnMoveWindow.Call(uintptr(st.edtRowSkip), uintptr(cw-pad-skipW), uintptr(y), uintptr(skipW), 26, 1)
-	y += 36
+	y += 34
 
 	nPre := int32(len(st.btnPresets))
 	preGap := int32(4)
@@ -1410,7 +1452,7 @@ func guiMapPropsWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
 			mmi.MinTrackSize.X = 560
-			mmi.MinTrackSize.Y = 440
+			mmi.MinTrackSize.Y = 476
 			return 0
 		}
 	case gWMSize:
@@ -1734,10 +1776,19 @@ func guiMapPropsWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 				}
 				bigEnd := st.selOrdIdx == 1
 				unidad := getCtrlText(st.edtUnidad)
+				precVal := -1
+				if pStr := strings.TrimSpace(getCtrlText(st.edtPrec)); pStr != "" {
+					if pv, errP := strconv.Atoi(pStr); errP == nil && pv >= 0 && pv <= 6 {
+						precVal = pv
+					}
+				}
 				pro := &mapProOptions{
 					Reciprocal:   st.reciprocal,
 					SkipBytes:    skipB,
 					RowSkipBytes: rowSk,
+					Description:  getCtrlText(st.edtDesc),
+					HasDesc:      true,
+					Precision:    precVal,
 				}
 				if err := st.parent.guardarPropiedadesMapaPro(st.editIdx, nombre, addr, filas, cols, fmtVal, bigEnd, factor, offset, unidad, cfgX, cfgY, pro); err == nil {
 					if st.parent.ecu != nil && st.parent.selCharIdx >= 0 && st.parent.selCharIdx < len(st.parent.ecu.Caracteristicas) {

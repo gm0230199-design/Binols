@@ -2,6 +2,31 @@
 
 All notable changes to **Binols** are documented in this file.
 
+## [7.2.4] — 2026-12-29
+
+### Added
+- **Original View Preview (`View Orig` / `O`)**: Non-destructive instant toggle next to `Cmp:` to inspect Original/Reference values in 2D Table and 3D View without overwriting edits.
+- **Custom Percentage Dialog (`%` / `Shift+5`)**: Quick custom percentage adjustment over multi-cell selections with presets (`-10%`, `-5%`, `-2%`, `+2%`, `+5%`, `+10%`) and last-percentage memory.
+- **WinOLS Collapsible Folders & Descriptions in `Map Selection`**: Displays WinOLS `.kp`/`.ols` folder trees (`Characteristic.Folder`) and description modes (`ID`, `WinOLS Description`, `ID + Description`, `Translated`) plus a right-click context menu (`Edit Properties`, `Open in Separate Window (Pin)`, `Jump to Hexdump`, `Duplicate`, `Mark`, `Folders`, `Delete`).
+- **Multi-Map Simultaneous Viewing (`Pin`) & Auto-Saved Detached Perspective**: Pin independent maps in detached floating windows side-by-side while automatically persisting/restoring window layout on move/resize/close.
+- **Defined Maps Highlighted in Hexdump + `2D Wave` Pill**: Color-highlights defined maps directly inside Hexdump (`Maps` pill) and provides 1-click access to the continuous whole-ROM 2D waveform (`2D Wave` pill synced to current offset).
+- **Drag & Drop Second `.bin` Dialog**: Dropping another binary onto an open project prompts with 4 actions (*Import as new version*, *Load as compare reference*, *Open in new tab*, or *Replace current binary*).
+- **Local Projects Manager (`.bproj`) & Import Project Properties Toggle**: Browse/search/open local `.bproj` libraries (`Documents\Binols Projects`, `%APPDATA%\Binols`) and optionally open Project Properties / Vehicle Catalog on `.bin` import (`On import: ON/OFF`).
+- **Complete English User Manual (`MANUAL_EN.md`) + `EN / ES` Toggle**: `? → Full User Manual` now automatically opens in English for English/non-Spanish UI languages with an in-dialog `EN / ES` toggle, including Windows SmartScreen and BinECU Hub privacy documentation.
+- **Pops & Bangs `TVSAG0`/`TVSAGO`**: Added `TVSAG0`, `TVSAGO`, and `SCHUBABSCHALTUNG` recognition to the offline Pops & Bangs recipe.
+- **36-Language Community i18n**: 52 new strings translated across all 36 languages (`gui_i18n_community_windows.go`).
+
+### Fixed
+- **3D Surface Intermittent Disappearance**: Replaced heap-pointer `StretchDIBits` with a persistent Win32 `CreateDIBSection` + `BitBlt` compositor and quantized `legReserve`, eliminating blank 3D frames when switching rapidly across maps.
+- **True `1x1` Scalars & Reciprocal Scaling**: `1x1` scalar values now open as true `1x1` tables instead of `8x8`; classic WinOLS reciprocal scaling (e.g. Digifant `Rev. Limiter`) is auto-detected in `.ols`.
+- **Multi-Cell `Enter` Editing & Synchronized 2D ↔ 3D Selection**: Pressing `Enter` applies edits across the full active multi-cell range/mask instead of collapsing to 1 cell; 2D selections persist in 3D View with `Ctrl+Click` range extend and `Shift+Drag` multi-cell Z editing.
+- **Compare With Another Binary & Cross-Tab Command Collision**: Fixed command ID collision (`idCmpTabBase` moved `1940..1955` → `1920..1935`), synced `Cmp:`/`Ver:`/Diff panel updates, and strengthened directional 2D diff borders.
+- **Hexdump `Ctrl+F` Decimal Sequences**: Fixed inverted `initFmt` (8/16-bit), added explicit `Decimal (8/16/32) | Hex Bytes | ASCII` mode selector, and added space-separated decimal sequence search (e.g. `"515 1284 3340"`).
+- **Contextual `Ctrl+T` Axis Swap**: `Ctrl+T` transposes X↔Y axes when a 2D/3D map is active (`Ctrl+Shift+T` opens a new project tab).
+- **`.a2l` Load Over `.bin` & Single-Line `MATRIX_DIM`**: Auto-aligns virtual flash base offsets (`0x800000`, etc.), clears stale filters, selects the first valid 2D map, and parses `MATRIX_DIM` inside single-line `/begin CHARACTERISTIC ... /end CHARACTERISTIC` blocks.
+- **Map Properties (`F2`/`K`)**: Added `Description` and decimal `Precision` (`0..6`) fields, preserved `Folder` metadata and `1x1` scalar status on save.
+- **Neural Engine v3 Anti-Bias**: Penalized blind `Driver Wish / Pedal` classifications on high-roughness maps without pedal/APP axes.
+
 ## [7.2.3] — 2026-12-28
 
 ### Added

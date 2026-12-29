@@ -1,4 +1,4 @@
-# Binols 7.2.3 — Native ECU Calibration & Map Editor
+# Binols 7.2.4 — Native ECU Calibration & Map Editor
 
 **Co-Developer:** `pucho`  
 **License:** [PolyForm Noncommercial 1.0.0](LICENSE) *(Noncommercial only — commercial use and resale prohibited)*  
@@ -14,10 +14,10 @@ Choose the package for your operating system (all builds are self-contained `CGO
 
 | Download (Direct Link) | Platform | Type & Notes |
 |---|---|---|
-| [**`Binols-7.2.3-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.3-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & docs embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
-| [**`binols-7.2.3-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.3-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
-| [**`binols-7.2.3-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.3-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
-| [**`binols-7.2.3-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.3-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
+| [**`Binols-7.2.4-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.4-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
+| [**`binols-7.2.4-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.4-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
+| [**`binols-7.2.4-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.4-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
+| [**`binols-7.2.4-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.4-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All platforms** | Cryptographic SHA-256 verification checksums for every release asset. |
 
 *All releases and source archives (`zip` / `tar.gz`) are also listed on the [Releases page](https://github.com/gm0230199-design/Binols/releases).*
@@ -107,6 +107,7 @@ Launch `binols-gui.exe` (or install via `binols-setup.exe`), or run directly fro
 * `Ctrl+Shift+A` / `Ctrl+Alt+U` — Multi-Turn AI Assistant / Lua 5.4 Scripting Sandbox
 
 ### Documentation
+* User Manual (English): [MANUAL_EN.md](MANUAL_EN.md)
 * User Manual (Spanish): [MANUAL_DE_USO.md](MANUAL_DE_USO.md)
 * Architecture & Extensibility: [ARCHITECTURE.md](ARCHITECTURE.md)
 * Checksum & Plugin Catalog (90 profiles): [docs/PLUGINS.md](docs/PLUGINS.md)

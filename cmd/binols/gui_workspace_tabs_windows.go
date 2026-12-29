@@ -30,8 +30,8 @@ const (
 	idMenuCloseTab = 1672
 	idMenuNextTab  = 1673
 
-	idCmpTabBase = 1940 // 1940..1955: cross-tab compare reference (up to 16 tabs)
-	idCmpTabMax  = 1955
+	idCmpTabBase = 1920 // 1920..1935: cross-tab compare reference (up to 16 tabs, no collision with idMenuRecentBase 1950)
+	idCmpTabMax  = 1935
 )
 
 type docSession struct {

@@ -68,8 +68,6 @@ func mapCellDimsAndSpan(c *binols.Characteristic) (rows, cols, elemSize, byteSpa
 		rows, cols = c.Dims[0], c.Dims[1]
 	} else if len(c.Dims) == 1 && c.Dims[0] > 0 {
 		rows, cols = 1, c.Dims[0]
-	} else {
-		rows, cols = 8, 8
 	}
 	elemSize = c.Format.Tamano()
 	if elemSize < 1 {

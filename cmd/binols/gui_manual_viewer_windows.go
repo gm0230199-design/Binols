@@ -37,6 +37,7 @@ const (
 	idManBtnTopic2 = 9477 // Diff & Offsets
 	idManBtnTopic3 = 9478 // Hexdump & Ctrl+F
 	idManBtnTopic4 = 9479 // Auto-Updater & Neural Engine
+	idManBtnLang   = 9480 // Toggle English / Español manual language
 )
 
 type manualViewerState struct {
@@ -44,6 +45,7 @@ type manualViewerState struct {
 	hwnd      syscall.Handle
 	edtFind   syscall.Handle
 	btnFind   syscall.Handle
+	btnLang   syscall.Handle
 	btnTopics [5]syscall.Handle
 	edtBody   syscall.Handle
 	btnClose  syscall.Handle
@@ -53,8 +55,9 @@ type manualViewerState struct {
 	fontMono  syscall.Handle
 	editBrush syscall.Handle
 
-	fullText  string
-	lastMatch int
+	manualLang string // "en" or "es"
+	fullText   string
+	lastMatch  int
 }
 
 var (
@@ -84,24 +87,76 @@ func registerManualViewerClass() {
 }
 
 func cargarTextoManualCompleto() string {
-	candidates := []string{"MANUAL_DE_USO.md"}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		candidates = append(candidates,
-			filepath.Join(dir, "MANUAL_DE_USO.md"),
-			filepath.Join(dir, "..", "MANUAL_DE_USO.md"),
-		)
+	return cargarTextoManualPorIdioma(activeLang)
+}
+
+// cargarTextoManualPorIdioma devuelve el manual en español cuando lang=="es" y en inglés
+// (buscando MANUAL_EN.md o el manual completo embebido en inglés) para "en" y demás idiomas.
+func cargarTextoManualPorIdioma(lang string) string {
+	wantES := strings.EqualFold(strings.TrimSpace(lang), "es")
+	fileNames := []string{"MANUAL_EN.md"}
+	if wantES {
+		fileNames = []string{"MANUAL_DE_USO.md"}
+	}
+	var candidates []string
+	for _, fn := range fileNames {
+		candidates = append(candidates, fn)
+		if exe, err := os.Executable(); err == nil {
+			dir := filepath.Dir(exe)
+			candidates = append(candidates,
+				filepath.Join(dir, fn),
+				filepath.Join(dir, "..", fn),
+			)
+		}
 	}
 	for _, p := range candidates {
 		if b, err := os.ReadFile(p); err == nil && len(b) > 200 {
 			return binols.FormatReleaseNotesForUI(string(b))
 		}
 	}
+	if wantES {
+		return embeddedManualSummaryES()
+	}
 	return embeddedManualSummary()
 }
 
+func embeddedManualSummaryES() string {
+	return binols.FormatReleaseNotesForUI(`# Binols ` + binols.AppVersion + ` — Manual de Usuario (ES)
+
+## 1. Pantalla HiDPI y Tamaño de Texto (Portátiles 13.3" / Monitores 4K)
+- Abre Configuración de Apariencia (icono engranaje arriba a la derecha) o menú Vista -> Tamaño de texto.
+- Auto (DPI) detecta el escalado Per-Monitor V2 de Windows (100%..225%) y responde en vivo al mover entre monitores.
+- Presets manuales: 90%, 100%, 115%, 125%, 150%, 175%, 200% — aplicados en vivo sin reiniciar.
+
+## 2. Formatos Soportados (Importación y Exportación)
+- WinOLS Map Packs (.kp): Parser binario completo (v1xx inline, v2xx/v3xx/v5xx/v8xx ZIP "intern"), direcciones ROM reales, DataOrg, Reciprocal (F/X+O), carpetas y ejes X/Y + exportación .kp.
+- WinOLS Proyectos (.ols / .olsx): Original + Modificado, metadatos y mapas + exportación .ols v800.
+- ASAM ASAP2 / DAMOS (.a2l): Parser 1.61/1.71 + exportación A2L + traductor DAMOS offline (Ctrl+Alt+T).
+- TunerPro (.xdf): XML moderno v1.50-1.70 y texto legacy v1.11 + exportación XDF.
+- VAG Flash (.frf / .sgo / .odx): Extractor ISO 22901 ODX-F + BYO-key DPAPI local.
+- Binarios y Hex (.bin/.ori/.mod/.bak/.hex/.s19-.s37) + Proyectos/Parches (.bproj/.bpatch/.csv/.json/.xlsx/.olc/.pep).
+
+## 3. Diff, Offsets, Versiones y Vista Original
+- Comparar otro binario: Proyecto -> Comparar con otro binario (Diff), Cmp: -> Cargar binario, o arrastrar y soltar otro .bin sobre la ventana.
+- Botón "Ver Orig" (o tecla O en 2D/3D): alterna instantáneamente entre el binario actual y el Original/Referencia sin perder tus cambios.
+- Panel de Diferencias en vivo (U) y offsets duales (KP Import Pro / Sync Diff Offset).
+
+## 4. Edición 2D/3D, Hexdump y Búsqueda Ctrl+F
+- Selección múltiple + Enter: aplica el valor o fórmula (=, +, -, *, %) a todo el rango seleccionado.
+- Atajo % (cambio porcentual personalizado): aplica cualquier porcentaje (+5%, -3.5%, etc.) a la selección.
+- Ctrl+T (o T): intercambia ejes X<->Y (Axis Swap).
+- 2D Bin / Onda 2D: vista gráfica continua de todo el binario (botón "2D Bin" o píldora "Onda 2D" en Hexdump).
+- Selección 2D <-> 3D sincronizada + Shift+Arrastrar vertical en 3D edita toda la selección.
+- Ctrl+F en Hexdump: busca secuencias decimales 8/16/32-bit (ej. "515 1284 3340"), bytes Hex ("FA 00 70") o texto ASCII.
+
+## 5. Auto-Actualización Diaria, Motor Neuronal y Privacidad
+- Comprueba cada 24 h actualizaciones de Binols (SHA-256) y del Motor Neuronal v3 (.bpack Ed25519).
+- Privacidad BinECU Hub: NUNCA se envían binarios .bin ni archivos tuneados; solo metadatos anónimos/ubicaciones si Auto-Share está activo (desactivable en 1 clic en Motor Neuronal).
+- Nota Windows SmartScreen: si Windows 11 avisa sobre el instalador no firmado, puedes usar el paquete portable .zip y verificar su SHA-256 en SHA256SUMS.txt.`)
+}
+
 func embeddedManualSummary() string {
-	return binols.FormatReleaseNotesForUI(`# Binols 7.2.3 — Complete User Manual
+	return binols.FormatReleaseNotesForUI(`# Binols ` + binols.AppVersion + ` — Complete User Manual (English)
 
 ## 1. Display, HiDPI & Text Size (13.3" Laptops / 4K Monitors)
 - Open Appearance Settings (gear icon top-right) or View menu -> Text Size.
@@ -117,21 +172,32 @@ func embeddedManualSummary() string {
 - Binaries & Hex (.bin / .ori / .mod / .bak / .hex Intel HEX / .s19-.s37 Motorola S-Record): Atomic saving with automatic .bak backups, full round-trip export, and checksum verification (90 ECU profiles + ME7.1/7.5 + TriCore RSA).
 - Projects, Patches & Lists (.bproj v2 / .bpatch / .rxpatch / .csv / .json / .xlsx / .olc / .pep).
 
-## 3. Diff, Offsets & Importing Another File as a Version
-- To compare another ROM as a new version: click Ver: dropdown (or Cmp: dropdown or Project menu) -> "Import file as version to compare...". Binols adds the file as a version, aligns it against Original, and highlights every byte difference.
-- For shifted ROMs / different software revisions: use Sync / Compare Diff Offset (ECU menu) or KP Import Pro (Project -> Import Map Pack Pro) with dual Offset 1 + Offset 2 and Auto-Offset (automatically detects ECU flash base 0x800000/0x80000/0x100000 and fine byte alignment).
+## 3. Diff, Offsets, Versions & Original View
+- Compare another binary: use Project -> Compare with another binary (Diff), Cmp: dropdown -> Load compare binary, Ver:/Cmp: -> Import file as version, OR drag & drop a second .bin onto the open project window.
+- Original View toggle ("View Orig" button next to Cmp: or press O in 2D/3D): instantly toggles between Modified and Original/Reference values without overwriting your edits (unlike F11/Del which restores bytes).
+- For shifted ROMs / different software revisions: use Sync / Compare Diff Offset (ECU menu) or KP Import Pro (Project -> Import Map Pack Pro) with dual Offset 1 + Offset 2 and Auto-Offset.
 - Live Differences Panel (U): lists all modified addresses with filters, double-click jump, and +1/-1/Orig/+100/-100 edits.
 
-## 4. Hexdump Pro Controls & Ctrl+F Search
-- Leading Zeros (000 pill in Hexdump header, ON by default): pads 8-bit (%03d), 16-bit (%05d -> 00515), and 32-bit (%010d) decimal columns so every value aligns perfectly.
-- Row Density (Rows pill in Hexdump header): cycles Compact / Normal / Spacious / Large to control how many rows appear on screen.
-- Columns per row: click C- / C+ pills in the Hexdump header (or press M / W), plus Ctrl+Left/Right for byte phase alignment.
-- Search in Hexdump (Ctrl+F or Find pill): supports Hex byte sequences (e.g. "FA 00 70 6E" or "hex:FA0070"), ASCII text ("ascii:BOSCH"), and 8/16/32-bit decimal/signed/float values with ±tolerance.
-- Optional Auto Map Detection: disabled by default when opening raw .bin files so you start with a clean workspace; enable anytime in ECU -> Auto-detect potential maps on open [ON/OFF] or run on demand via ECU -> Detect potential maps.
+## 4. Map Editing (2D/3D), Folders, Multi-Map & Shortcuts
+- 1x1 Scalars open as true 1x1 tables; right-click any map in Map Selection to Edit Properties (F2), Rename, Open in Separate Window (Pin multiple maps visible simultaneously), Jump to Hexdump, or Delete.
+- Folders & Descriptions: toggle WinOLS-style Folder tree and Description display (ID / Description / ID + Description / Translated) right in Map Selection.
+- Multi-cell Enter & % Shortcut: select any range in 2D Table and press Enter to edit all selected cells at once (supports absolute, +val, -val, *factor, +5%, 0%..+10%). Press % for quick custom percentage change.
+- Axis Swap: press Ctrl+T (or T) in 2D/3D to transpose X<->Y axes.
+- Synchronized 2D <-> 3D Selection: selections made in 2D Table stay highlighted in 3D View; Shift+Drag vertically in 3D edits Z across the entire selection (Ctrl+Click extends selection in 3D).
+- Multi-Window / Detach Views: detach a view and pin any map so multiple maps stay visible side-by-side; detached window layouts auto-save their perspective automatically.
 
-## 5. Daily Auto-Updater & Neural Engine v3
-- Every 24 hours (and manually via ? -> Check for Updates), Binols checks GitHub Releases alongside the automatic Neural Engine v3 signed OTA pack (.bpack Ed25519).
-- When a new Binols release is available, the Update Available window displays the version diff, Neural Engine status, and scrollable release notes so you can choose Update Now (SHA-256 verified against SHA256SUMS.txt), Skip Version, or Later.`)
+## 5. Hexdump Pro Controls, 2D Whole-ROM Wave & Ctrl+F Search
+- 2D Whole-ROM Waveform View: click "2D Bin" in the top toolbar or the "2D Wave" pill in the Hexdump header to browse the entire binary as a continuous 8/16/32-bit curve and press K on any selection to define a map.
+- Highlighted Maps in Hexdump: defined maps (A2L/KP/XDF/My Maps) are color-highlighted directly inside the Hexdump (toggleable via the Maps pill).
+- Leading Zeros (000 pill, ON by default): pads 8-bit (%03d), 16-bit (%05d -> 00515), and 32-bit (%010d) decimal columns.
+- Row Density (Rows pill) & Columns (C-/C+ or M/W), plus Ctrl+Left/Right byte phase alignment.
+- Search in Hexdump (Ctrl+F or Find pill): explicit mode selector for Decimal 8/16/32-bit (single value OR space-separated sequence like "515 1284 3340"), Hex Bytes ("FA 00 70 6E"), and ASCII text.
+- Optional Auto Map Detection: disabled by default on .bin open; enable anytime in ECU -> Auto-detect potential maps on open [ON/OFF] or run on demand via ECU -> Detect potential maps.
+
+## 6. Daily Auto-Updater, Neural Engine v3, Privacy & SmartScreen
+- Every 24 hours (and manually via ? -> Check for Updates), Binols checks GitHub Releases alongside the Neural Engine v3 signed OTA pack (.bpack Ed25519). Updates are SHA-256 verified against SHA256SUMS.txt.
+- BinECU Hub Privacy: raw ECU binaries (.bin) and tuned files are NEVER uploaded. Only anonymized map coordinates/templates can be shared when Auto-Share is enabled (toggleable in 1 click inside Neural Engine).
+- Windows Defender / SmartScreen note: because Binols is open/free without a commercial EV Authenticode certificate, Windows 11 may warn on the Setup .exe. You can always use the portable binols-*-win64.zip package and verify hashes against SHA256SUMS.txt.`)
 }
 
 func (g *guiAppState) abrirVisorManualCompleto() {
@@ -142,9 +208,14 @@ func (g *guiAppState) abrirVisorManualCompleto() {
 	}
 	registerManualViewerClass()
 
+	initLang := "en"
+	if strings.EqualFold(activeLang, "es") {
+		initLang = "es"
+	}
 	st := &manualViewerState{
-		parent:   g,
-		fullText: cargarTextoManualCompleto(),
+		parent:     g,
+		manualLang: initLang,
+		fullText:   cargarTextoManualPorIdioma(initLang),
 	}
 	activeManualDlg = st
 
@@ -155,7 +226,7 @@ func (g *guiAppState) abrirVisorManualCompleto() {
 	}
 	style := uintptr(gWSOverlappedWindow | gWSClipChildren)
 	exStyle := uintptr(0x00000100)
-	baseCW := uiPx32(840)
+	baseCW := uiPx32(920)
 	baseCH := uiPx32(600)
 	scrW, _, _ := fnGetSystemMetrics.Call(gSMCXScreen)
 	scrH, _, _ := fnGetSystemMetrics.Call(gSMCYScreen)
@@ -171,7 +242,7 @@ func (g *guiAppState) abrirVisorManualCompleto() {
 	h, _, _ := fnCreateWindowExW.Call(
 		exStyle,
 		uintptr(unsafe.Pointer(utf16Ptr("BinolsManualViewerDlgClass"))),
-		uintptr(unsafe.Pointer(utf16Ptr(tr("man_win_title", "Binols 7.2.3 — Manual completo de uso")))),
+		uintptr(unsafe.Pointer(utf16Ptr(tr("man_win_title", "Binols 7.2.4 — Manual completo de uso")))),
 		style,
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(parent), 0, hInst, 0,
@@ -213,6 +284,11 @@ func (g *guiAppState) abrirVisorManualCompleto() {
 		return syscall.Handle(bh)
 	}
 	st.btnFind = mkBtn(tr("man_btn_find", "Buscar"), idManBtnFind)
+	langLbl := "EN / ES [EN]"
+	if st.manualLang == "es" {
+		langLbl = "EN / ES [ES]"
+	}
+	st.btnLang = mkBtn(langLbl, idManBtnLang)
 	topicLbls := [5]string{
 		tr("man_t_hidpi", "HiDPI / Texto"),
 		tr("man_t_formats", "Formatos (.kp/.ols)"),
@@ -257,12 +333,14 @@ func (st *manualViewerState) layoutControls() {
 	row1Y := uiPx32(12)
 	ctrlH := uiPx32(28)
 	findBtnW := uiPx32(90)
-	findEdtW := cw - 2*pad - findBtnW - uiPx32(8)
+	langBtnW := uiPx32(110)
+	findEdtW := cw - 2*pad - findBtnW - langBtnW - uiPx32(16)
 	if findEdtW < 120 {
 		findEdtW = 120
 	}
 	fnMoveWindow.Call(uintptr(st.edtFind), uintptr(pad), uintptr(row1Y), uintptr(findEdtW), uintptr(ctrlH), 1)
 	fnMoveWindow.Call(uintptr(st.btnFind), uintptr(pad+findEdtW+uiPx32(8)), uintptr(row1Y), uintptr(findBtnW), uintptr(ctrlH), 1)
+	fnMoveWindow.Call(uintptr(st.btnLang), uintptr(pad+findEdtW+findBtnW+uiPx32(16)), uintptr(row1Y), uintptr(langBtnW), uintptr(ctrlH), 1)
 
 	row2Y := row1Y + ctrlH + uiPx32(8)
 	gap := uiPx32(6)
@@ -336,7 +414,7 @@ func manualViewerWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			mmi.MinTrackSize.X = 560
+			mmi.MinTrackSize.X = 680
 			mmi.MinTrackSize.Y = 380
 		}
 		return 0
@@ -392,6 +470,20 @@ func manualViewerWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr
 		switch uint32(wParam & 0xFFFF) {
 		case idManBtnFind:
 			st.buscarYSaltar(getCtrlText(st.edtFind))
+			return 0
+		case idManBtnLang:
+			if st.manualLang == "es" {
+				st.manualLang = "en"
+				setCtrlText(st.btnLang, "EN / ES [EN]")
+			} else {
+				st.manualLang = "es"
+				setCtrlText(st.btnLang, "EN / ES [ES]")
+			}
+			st.fullText = cargarTextoManualPorIdioma(st.manualLang)
+			st.lastMatch = 0
+			norm := strings.ReplaceAll(strings.ReplaceAll(st.fullText, "\r\n", "\n"), "\n", "\r\n")
+			setCtrlText(st.edtBody, norm)
+			fnInvalidateRect.Call(uintptr(st.btnLang), 0, 1)
 			return 0
 		case idManBtnTopic0:
 			st.buscarAlguno("Pantalla HiDPI", "Display, HiDPI", "HiDPI")
@@ -450,10 +542,19 @@ func (g *guiAppState) importarArchivoComoVersionComparar() {
 	if !ok || ruta == "" {
 		return
 	}
+	g.importarRutaComoVersionComparar(ruta)
+}
+
+func (g *guiAppState) importarRutaComoVersionComparar(ruta string) bool {
+	if g == nil || g.img == nil || ruta == "" {
+		return false
+	}
 	imgNew, _, err := binols.LeerImagenConFormato(ruta)
 	if err != nil {
-		mostrarDialogoOscuro(g.hwnd, "Binols", tr("err_load_bin", "Error al cargar binario"), err.Error(), true, false)
-		return
+		if g.hwnd != 0 {
+			mostrarDialogoOscuro(g.hwnd, "Binols", tr("err_load_bin", "Error al cargar binario"), err.Error(), true, false)
+		}
+		return false
 	}
 	g.asegurarProyectoInicializado()
 	newBytes := imgNew.ABin()
@@ -466,11 +567,16 @@ func (g *guiAppState) importarArchivoComoVersionComparar() {
 	g.proyecto.ActiveVersion = idx
 	base := g.hexOriginAddr()
 	g.img = binols.DesdeBin(newBytes, base)
+	if len(newBytes) != len(g.imgOrig) {
+		g.diffOffset = autoDetectarDiffOffset(newBytes, g.imgOrig)
+	} else {
+		g.diffOffset = 0
+	}
 	g.cmpRefLabel = tr("ctx_cmp_orig", "Original")
 	g.dirty = true
 	g.sincronizarBarraContextoInline()
 	g.recalcularListaDiferencias()
-	if !g.diffPanelVisible {
+	if !g.diffPanelVisible && g.hwnd != 0 {
 		g.togglePanelDiferencias()
 	}
 	g.refrescarLista()
@@ -478,6 +584,7 @@ func (g *guiAppState) importarArchivoComoVersionComparar() {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_ver_imported_cmp", "Versión importada '%s' — comparando contra Original (%d diffs)"), verName, len(g.diffEntries)))
+	return true
 }
 
 // toggleAutoDetectMapasAlAbrir activa/desactiva el escaneo automático de mapas potenciales al abrir .bin.

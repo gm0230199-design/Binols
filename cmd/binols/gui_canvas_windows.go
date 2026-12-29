@@ -125,16 +125,20 @@ func clasificarCombustibleMapa(nombre, unit, axX, axY string) string {
 }
 
 func (g *guiAppState) cargarDatosMapaActual() mapGridData {
+	return g.cargarDatosMapaPorIndice(g.selCharIdx)
+}
+
+func (g *guiAppState) cargarDatosMapaPorIndice(charIdx int) mapGridData {
 	var d mapGridData
 	if g.ecu == nil {
 		d.mensaje = tr("step1", "1. Pulsa 'Abrir A2L' (Ctrl+O) para cargar definiciones.") + "  " + tr("step2", "2. Pulsa 'Abrir Bin' (Ctrl+B) para cargar binario.")
 		return d
 	}
-	if g.selCharIdx < 0 || g.selCharIdx >= len(g.ecu.Caracteristicas) {
+	if charIdx < 0 || charIdx >= len(g.ecu.Caracteristicas) {
 		d.mensaje = tr("no_items", "Sin elementos cargados") + " — " + tr("map_sel", "Selección de mapas")
 		return d
 	}
-	c := &g.ecu.Caracteristicas[g.selCharIdx]
+	c := &g.ecu.Caracteristicas[charIdx]
 	d.nombre = c.Nombre
 	d.tipo = c.Format.Nombre()
 	d.unidad = c.Unit
@@ -160,8 +164,8 @@ func (g *guiAppState) cargarDatosMapaActual() mapGridData {
 	} else if len(c.Dims) == 1 && c.Dims[0] > 0 {
 		filas, cols = 1, c.Dims[0]
 	} else {
-		// Para escalares o mapas sin dimensiones explícitas en Tabla 2D, mostrar bloque 8x8 local
-		filas, cols = 8, 8
+		// Escalares (1x1 / VALUE): respetar su tamaño real 1x1 sin expandir a 8x8
+		filas, cols = 1, 1
 	}
 	colStride := cols
 	if len(c.Dims) >= 2 && c.Dims[1] > 0 {
@@ -528,6 +532,12 @@ func (g *guiAppState) cargarDatosMapaActual() mapGridData {
 				d.origPhys[r][col] = cm.AValorFisico(ov)
 			} else {
 				d.origPhys[r][col] = ov
+			}
+			// Modo Vista Original (K8): mostrar valores del binario Original/Referencia sin sobrescribir cambios
+			if g.viewOrigPreview && len(g.imgOrig) > 0 {
+				d.raw[r][col] = ov
+				d.phys[r][col] = d.origPhys[r][col]
+				fv = ov
 			}
 			if fv < minV {
 				minV = fv
@@ -1075,7 +1085,7 @@ func formatAxisVal(v float64) string {
 func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGridData) {
 	th := currentTheme()
 	// Sub-barra superior minimalista: badge GAS/DSL + unidad Z + alertas (los títulos X/Y van en sus propios ejes)
-	hasTopBar := d.unidad != "" || d.combustible != "" || d.numAnomalias > 0 || g.viewTranspose || d.sugiereTransponer || g.viewDiffMode != 0 || g.diffOffset != 0
+	hasTopBar := d.unidad != "" || d.combustible != "" || d.numAnomalias > 0 || g.viewTranspose || d.sugiereTransponer || g.viewDiffMode != 0 || g.diffOffset != 0 || g.viewOrigPreview
 	topY := int32(34)
 	if hasTopBar {
 		fillSolidRect(hdc, 1, 31, w-1, 51, th.Panel.r, th.Panel.g, th.Panel.b)
@@ -1085,6 +1095,12 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 			zInfo = d.tipo
 		}
 		bx := int32(10)
+		if g.viewOrigPreview {
+			oW := uiPx32(104)
+			drawEdgeGlowPill(hdc, bx, 34, bx+oW, 48, 4, rgbColor{0xF5, 0x9E, 0x0B})
+			drawTextAt(hdc, g.fontMono, tr("badge_orig_view", "ORIGINAL (O)"), bx, 34, bx+oW, 48, 0xFE, 0xF3, 0xC7, gDTCenter|gDTVCenter|gDTSingleLine)
+			bx += oW + uiPx32(8)
+		}
 		if d.combustible != "" {
 			fW := uiPx32(42)
 			if d.combustible == "DSL" {
@@ -1395,10 +1411,24 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 				fillSolidRect(hdc, x+3, y+3, x+7, y+7, 0xFF, 0x45, 0x3A)
 			}
 
-			// Indicador de celda modificada respecto a original (punto ámbar con halo oscuro)
-			if math.Abs(v-d.orig[r][c]) > 1e-6 {
-				fillSolidRect(hdc, x+cellW-9, y+2, x+cellW-3, y+8, 0x1F, 0x14, 0x05)
-				fillSolidRect(hdc, x+cellW-8, y+3, x+cellW-4, y+7, 0xFB, 0xBF, 0x24)
+			// Indicador de celda modificada respecto a original (K7: resaltado alto contraste con marco direccional + esquina)
+			diffRawCell := v - d.orig[r][c]
+			if math.Abs(diffRawCell) > 1e-6 {
+				var dr, dg, db uint8
+				if diffRawCell > 0 {
+					dr, dg, db = 0x22, 0xC5, 0x5E // Verde vivo: valor incrementado
+				} else {
+					dr, dg, db = 0xFB, 0x71, 0x85 // Coral/rojo vivo: valor reducido
+				}
+				// Tinte sutil de fondo + doble marco de alto contraste + marcador ámbar/direccional de esquina
+				tinted := blendRGB(rgbColor{cr, cg, cb}, rgbColor{dr, dg, db}, 0.24)
+				if !(r == g.selRow && c == g.selCol) && !inSel2D {
+					fillSolidRect(hdc, x+1, y+1, x+cellW-2, y+cellH-2, tinted.r, tinted.g, tinted.b)
+				}
+				frameSolidRect(hdc, x+1, y+1, x+cellW-2, y+cellH-2, dr, dg, db)
+				frameSolidRect(hdc, x+2, y+2, x+cellW-3, y+cellH-3, 0xFB, 0xBF, 0x24)
+				fillSolidRect(hdc, x+cellW-10, y+2, x+cellW-3, y+9, 0x1F, 0x14, 0x05)
+				fillSolidRect(hdc, x+cellW-9, y+3, x+cellW-4, y+8, 0xFB, 0xBF, 0x24)
 			}
 
 			// Fase 5: Live Cell Tracing 2D (rastro visitado, celda activa del cursor y alerta rubí de picado/knock)
@@ -2359,6 +2389,15 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						guiApp.abrirDialogoBusquedaValores()
 						return 0
 					}
+					if ptInGRect(x, y, guiApp.hexPillBin2D) {
+						guiApp.abrirVista2DBinDesdeHex()
+						return 0
+					}
+					if ptInGRect(x, y, guiApp.hexPillMaps) {
+						guiApp.hexHideMapHighlight = !guiApp.hexHideMapHighlight
+						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+						return 0
+					}
 				}
 			}
 			if guiApp.tabActiva == 4 && guiApp.ecu == nil && guiApp.img == nil && guiApp.dash.infoTitulo == "" {
@@ -2469,10 +2508,18 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 				if shiftDown {
 					if r, c, ok := guiApp.eng3D.pickCelda3D(x, y); ok {
-						guiApp.selRow = r
-						guiApp.selCol = c
-						guiApp.selRowStart = r
-						guiApp.selColStart = c
+						// Conservar selección múltiple heredada de Tabla 2D/3D si el clic cae dentro del rango seleccionado
+						inExistingMulti := guiApp.celdasSeleccionadasCount(guiApp.gridTotalR, guiApp.gridTotalC) > 1 && guiApp.celdaEnSeleccion2D(r, c)
+						if inExistingMulti {
+							guiApp.selRow = r
+							guiApp.selCol = c
+						} else {
+							guiApp.limpiarMascaraSeleccion()
+							guiApp.selRow = r
+							guiApp.selCol = c
+							guiApp.selRowStart = r
+							guiApp.selColStart = c
+						}
 						guiApp.sincronizarValorCeldaSeleccionada()
 					}
 					span := guiApp.eng3D.maxV - guiApp.eng3D.minV
@@ -2482,6 +2529,8 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					if guiApp.iniciarArrastreEdicionCelda(y, span) {
 						fnSetFocus.Call(uintptr(hwnd))
 						guiApp.drag3DEdit = true
+						guiApp.drag3DStartX = x
+						guiApp.drag3DStartY = y
 						fnSetCapture.Call(uintptr(hwnd))
 						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 					}
@@ -2527,16 +2576,27 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		}
 	case gWMRButtonDown:
 		if guiApp != nil && guiApp.tabActiva == 2 {
+			rx := int32(int16(lParam & 0xFFFF))
+			ry := int32(int16((lParam >> 16) & 0xFFFF))
 			guiApp.pan3DDragging = true
-			guiApp.pan3DLastX = int32(int16(lParam & 0xFFFF))
-			guiApp.pan3DLastY = int32(int16((lParam >> 16) & 0xFFFF))
+			guiApp.pan3DStartX = rx
+			guiApp.pan3DStartY = ry
+			guiApp.pan3DLastX = rx
+			guiApp.pan3DLastY = ry
 			fnSetCapture.Call(uintptr(hwnd))
 			return 0
 		}
 	case gWMRButtonUp:
 		if guiApp != nil && guiApp.pan3DDragging {
+			rx := int32(int16(lParam & 0xFFFF))
+			ry := int32(int16((lParam >> 16) & 0xFFFF))
 			guiApp.pan3DDragging = false
 			fnReleaseCapture.Call()
+			dx := rx - guiApp.pan3DStartX
+			dy := ry - guiApp.pan3DStartY
+			if dx*dx+dy*dy <= 25 {
+				guiApp.mostrarMenuContextualCanvas(hwnd, rx, ry)
+			}
 			return 0
 		}
 		if guiApp != nil && (guiApp.tabActiva == 0 || guiApp.tabActiva == 1 || guiApp.tabActiva == 3) {
@@ -2805,14 +2865,18 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			dy := y - guiApp.drag3DStartY
 			guiApp.drag3D = false
 			fnReleaseCapture.Call()
-			// Si fue clic sin arrastre (<5px), aplicar Picking 3D para seleccionar la celda directamente
+			// Si fue clic sin arrastre (<5px), aplicar Picking 3D (con Ctrl o Alt extiende selección de rango en 3D)
 			if dx*dx+dy*dy <= 25 && guiApp.tabActiva == 2 {
 				guiApp.stop3DInertia(hwnd)
 				if r, c, ok := guiApp.eng3D.pickCelda3D(x, y); ok {
+					ctrlDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKControl); return rv }()) < 0
+					guiApp.limpiarMascaraSeleccion()
 					guiApp.selRow = r
 					guiApp.selCol = c
-					guiApp.selRowStart = r
-					guiApp.selColStart = c
+					if !ctrlDown {
+						guiApp.selRowStart = r
+						guiApp.selColStart = c
+					}
 					guiApp.sincronizarValorCeldaSeleccionada()
 					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 				}
@@ -3197,6 +3261,7 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		if guiApp != nil {
 			guiApp.stop3DInertia(hwnd)
 			guiApp.freeCanvasBackbuffer()
+			guiApp.eng3D.freeDIB()
 		}
 	}
 	r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
@@ -3252,6 +3317,8 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 	g.hexPillColsDec = gRect{}
 	g.hexPillColsInc = gRect{}
 	g.hexPillFind = gRect{}
+	g.hexPillBin2D = gRect{}
+	g.hexPillMaps = gRect{}
 	hdrRight := w - 10
 	if w >= 480 {
 		px := w - 10
@@ -3288,6 +3355,8 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 		g.hexPillColsInc = drawHexPill("C+", false, th.Accent)
 		g.hexPillColsDec = drawHexPill("C-", false, th.Accent)
 		g.hexPillFind = drawHexPill(tr("hex_pill_find", "Buscar"), false, th.Accent)
+		g.hexPillMaps = drawHexPill(tr("hex_pill_maps", "Mapas"), !g.hexHideMapHighlight, rgbColor{0x22, 0xC5, 0x5E})
+		g.hexPillBin2D = drawHexPill(tr("hex_pill_bin2d", "Onda 2D"), false, rgbColor{0x38, 0xBD, 0xF8})
 		hdrRight = px - 6
 	}
 	drawTextAt(hdc, g.fontMono, hdr, 10, 0, hdrRight, 30, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
@@ -3328,6 +3397,57 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 	g.hexViewStep = step
 	g.hexViewCellW = cellW
 	g.hexViewRowH = rowH
+
+	// K10: Precalcular mapas definidos visibles en el rango del viewport actual del Hexdump
+	type hexMapSpan struct {
+		start, end uint64
+		name       string
+		col        rgbColor
+	}
+	var visMaps []hexMapSpan
+	if !g.hexHideMapHighlight && g.ecu != nil && len(g.ecu.Caracteristicas) > 0 {
+		winStart := addr
+		winEnd := addr + uint64(maxRows*rowBytes)
+		for i := range g.ecu.Caracteristicas {
+			mc := &g.ecu.Caracteristicas[i]
+			if mc.Address == nil {
+				continue
+			}
+			mOff, okR := g.ecu.ResolverDireccion(g.img, *mc.Address)
+			if !okR {
+				continue
+			}
+			mRows, mCols := 1, 1
+			if len(mc.Dims) >= 2 && mc.Dims[0] > 0 && mc.Dims[1] > 0 {
+				mRows, mCols = mc.Dims[0], mc.Dims[1]
+			} else if len(mc.Dims) == 1 && mc.Dims[0] > 0 {
+				mCols = mc.Dims[0]
+			}
+			mSz := mc.Format.Tamano()
+			if mSz < 1 {
+				mSz = 1
+			}
+			mEnd := mOff + uint64(mRows*mCols*mSz)
+			if mEnd <= winStart || mOff >= winEnd {
+				continue
+			}
+			ci := binols.ClasificarMapa(*mc)
+			visMaps = append(visMaps, hexMapSpan{
+				start: mOff,
+				end:   mEnd,
+				name:  mc.Nombre,
+				col:   rgbColor{ci.BdR, ci.BdG, ci.BdB},
+			})
+		}
+	}
+	findVisMap := func(a uint64) (hexMapSpan, bool) {
+		for _, m := range visMaps {
+			if a >= m.start && a < m.end {
+				return m, true
+			}
+		}
+		return hexMapSpan{}, false
+	}
 
 	for r := 0; r < maxRows; r++ {
 		y := topHexY + int32(r)*rowH
@@ -3429,6 +3549,14 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 					modTop, modBot, modBd, modTok, true)
 				drawTextAt(hdc, g.fontMono, txt, x, y, x+cellW-2, y+rowH, modTx.r, modTx.g, modTx.b, gDTCenter|gDTVCenter|gDTSingleLine)
 			} else {
+				if mp, okM := findVisMap(abs); okM {
+					mapBg := blendRGB(th.Bg, mp.col, 0.20)
+					fillSolidRect(hdc, x-1, y+1, x+cellW-2, y+rowH-1, mapBg.r, mapBg.g, mapBg.b)
+					drawLine(hdc, x-1, y+1, x+cellW-2, y+1, 2, mp.col.r, mp.col.g, mp.col.b)
+					if abs == mp.start {
+						fillSolidRect(hdc, x-1, y+1, x+2, y+rowH-1, mp.col.r, mp.col.g, mp.col.b)
+					}
+				}
 				if g.hexCellBars && maxV > 0 {
 					frac := float64(rawVal) / maxV
 					if frac < 0 {
@@ -3827,28 +3955,56 @@ func (g *guiAppState) iniciarArrastreEdicionCelda(startY int32, span float64) bo
 	if span < 10 {
 		span = 100
 	}
-	// Capturar bloque completo [r0..r1, c0..c1] para edición por región en 3D (o celda única en 2D)
-	r0, c0, r1, c1 := g.rango2DSeleccionado()
-	cells := make([]dragCellOrig, 0, (r1-r0+1)*(c1-c0+1))
-	for r := r0; r <= r1; r++ {
-		for col := c0; col <= c1; col++ {
-			a, _, okA := g.offsetCeldaEn(r, col)
-			if !okA {
-				continue
+	// Capturar bloque completo [r0..r1, c0..c1] o máscara condicional activa para edición por región en 2D/3D
+	var cells []dragCellOrig
+	if g.tieneMascaraSeleccion() && g.gridTotalR > 0 && g.gridTotalC > 0 {
+		for r := 0; r < g.gridTotalR; r++ {
+			for col := 0; col < g.gridTotalC; col++ {
+				if !g.celdaEnSeleccion2D(r, col) {
+					continue
+				}
+				a, _, okA := g.offsetCeldaEn(r, col)
+				if !okA {
+					continue
+				}
+				ab, errR := g.img.Read(a, sz)
+				if errR != nil {
+					continue
+				}
+				av, errV := binols.LeerValor(g.img, a, c.Format, c.ByteOrder, sz)
+				if errV != nil {
+					continue
+				}
+				cells = append(cells, dragCellOrig{
+					row: r, col: col, addr: a,
+					antes:    append([]byte(nil), ab...),
+					startRaw: float64(av.Entero),
+				})
 			}
-			ab, errR := g.img.Read(a, sz)
-			if errR != nil {
-				continue
+		}
+	} else {
+		r0, c0, r1, c1 := g.rango2DSeleccionado()
+		cells = make([]dragCellOrig, 0, (r1-r0+1)*(c1-c0+1))
+		for r := r0; r <= r1; r++ {
+			for col := c0; col <= c1; col++ {
+				a, _, okA := g.offsetCeldaEn(r, col)
+				if !okA {
+					continue
+				}
+				ab, errR := g.img.Read(a, sz)
+				if errR != nil {
+					continue
+				}
+				av, errV := binols.LeerValor(g.img, a, c.Format, c.ByteOrder, sz)
+				if errV != nil {
+					continue
+				}
+				cells = append(cells, dragCellOrig{
+					row: r, col: col, addr: a,
+					antes:    append([]byte(nil), ab...),
+					startRaw: float64(av.Entero),
+				})
 			}
-			av, errV := binols.LeerValor(g.img, a, c.Format, c.ByteOrder, sz)
-			if errV != nil {
-				continue
-			}
-			cells = append(cells, dragCellOrig{
-				row: r, col: col, addr: a,
-				antes:    append([]byte(nil), ab...),
-				startRaw: float64(av.Entero),
-			})
 		}
 	}
 	g.dragEditAddr = addr

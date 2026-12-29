@@ -11,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strconv"
@@ -54,6 +55,7 @@ const (
 	idVsBtnJump   = 4247
 	idVsBtnCreate = 4248
 	idVsBtnClose  = 4249
+	idVsBtnMode   = 4250
 )
 
 // ==================== 1. INTERACTIVE SLIDEREDIT ====================
@@ -1026,6 +1028,7 @@ func bulkEditDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr)
 type valueSearchDialogState struct {
 	parent     *guiAppState
 	hwnd       syscall.Handle
+	searchMode int // 0=Decimal (8/16/32-bit single or sequence), 1=Hex Bytes, 2=ASCII
 	fmtIdx     int // 0=UWORD, 1=SWORD, 2=UBYTE, 3=SBYTE, 4=ULONG, 5=SLONG, 6=FLOAT32
 	bigEndian  bool
 	hits       []binols.ValueSearchHit
@@ -1041,6 +1044,7 @@ type valueSearchDialogState struct {
 	edtFac    syscall.Handle
 	lblOff    syscall.Handle
 	edtOff    syscall.Handle
+	btnMode   syscall.Handle
 	btnFmt    syscall.Handle
 	btnEnd    syscall.Handle
 	btnSearch syscall.Handle
@@ -1089,15 +1093,16 @@ func (g *guiAppState) abrirDialogoBusquedaValores() {
 	}
 	fnRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
-	// Sincronizar formato inicial con el modo actual del Hexdump
-	initFmt := 0
+	// Sincronizar formato y modo inicial con el estado actual del Hexdump
+	// valueSearchFormats: 0=UWORD, 1=SWORD, 2=UBYTE, 3=SBYTE, 4=ULONG, 5=SLONG, 6=FLOAT
+	initFmt := 2 // 8-bit UBYTE por defecto
 	if g.viewFloat {
 		initFmt = 6
 	} else if g.viewBits == 16 {
 		if g.viewSigned {
-			initFmt = 3
+			initFmt = 1
 		} else {
-			initFmt = 2
+			initFmt = 0
 		}
 	} else if g.viewBits == 32 {
 		if g.viewSigned {
@@ -1106,23 +1111,28 @@ func (g *guiAppState) abrirDialogoBusquedaValores() {
 			initFmt = 4
 		}
 	} else if g.viewSigned {
-		initFmt = 1
+		initFmt = 3
+	}
+	initMode := 0 // Decimal por defecto cuando Hexdump está en 255/Dec; Hex si está en FF
+	if !g.viewDec && g.tabActiva == 3 {
+		initMode = 1
 	}
 	dlg := &valueSearchDialogState{
-		parent:    g,
-		fmtIdx:    initFmt,
-		bigEndian: g.viewBigEnd,
+		parent:     g,
+		searchMode: initMode,
+		fmtIdx:     initFmt,
+		bigEndian:  g.viewBigEnd,
 	}
 	activeValueSearchDlg = dlg
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	dlgW, dlgH := ajustarTamanoVentanaCliente(920, 540, style, 0)
+	dlgW, dlgH := ajustarTamanoVentanaCliente(960, 540, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("vs_dlg_title", "Physical / Raw Numeric Value Search (±Tolerance)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols "+binols.AppVersion+" — "+tr("vs_dlg_title", "Physical / Raw Numeric Value Search (±Tolerance)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -1175,18 +1185,30 @@ func (g *guiAppState) abrirDialogoBusquedaValores() {
 	dlg.lblOff = mkLbl(tr("vs_off_lbl", "Offset:"), 656, 18, 86, 22)
 	dlg.edtOff = mkEdt("0", 746, 14, 158, 26, idVsEdtOff)
 
-	dlg.btnFmt = mkBtn(dlg.fmtLabel(), 16, 50, 290, 28, idVsBtnFmt)
-	dlg.btnEnd = mkBtn(dlg.endLabel(), 314, 50, 290, 28, idVsBtnEnd)
-	dlg.btnSearch = mkBtn(tr("vs_btn_search", "Search Entire ROM"), 612, 50, 292, 28, idVsBtnSearch)
+	dlg.btnMode = mkBtn(dlg.modeLabel(), 16, 50, 210, 28, idVsBtnMode)
+	dlg.btnFmt = mkBtn(dlg.fmtLabel(), 234, 50, 220, 28, idVsBtnFmt)
+	dlg.btnEnd = mkBtn(dlg.endLabel(), 462, 50, 230, 28, idVsBtnEnd)
+	dlg.btnSearch = mkBtn(tr("vs_btn_search", "Search Entire ROM"), 700, 50, 244, 28, idVsBtnSearch)
 
 	dlg.btnJump = mkBtn(tr("vs_btn_jump", "Jump in Hexdump"), 16, 496, 224, 30, idVsBtnJump)
 	dlg.btnCreate = mkBtn(tr("vs_btn_create", "Create Map Here (K)"), 248, 496, 250, 30, idVsBtnCreate)
-	dlg.btnClose = mkBtn(tr("btn_close", "Close"), 784, 496, 120, 30, idVsBtnClose)
+	dlg.btnClose = mkBtn(tr("btn_close", "Close"), 824, 496, 120, 30, idVsBtnClose)
 
 	dlg.relayout()
 	fnShowWindow.Call(uintptr(dlg.hwnd), gSWShow)
 	fnUpdateWindow.Call(uintptr(dlg.hwnd))
 	fnSetFocus.Call(uintptr(dlg.edtVal))
+}
+
+func (dlg *valueSearchDialogState) modeLabel() string {
+	switch dlg.searchMode {
+	case 1:
+		return tr("vs_mode_hex", "Mode: Hex Bytes")
+	case 2:
+		return tr("vs_mode_ascii", "Mode: ASCII")
+	default:
+		return tr("vs_mode_dec", "Mode: Decimal (8/16/32)")
+	}
 }
 
 func (dlg *valueSearchDialogState) fmtLabel() string {
@@ -1255,6 +1277,101 @@ func parseHexBytePatternSearch(raw string) ([]byte, bool) {
 	return out, true
 }
 
+// buscarSecuenciaDecimalROM busca una secuencia de N valores decimales consecutivos en 8/16/32-bit
+// (ej. "515 1284 3340" en 16-bit LoHi/HiLo o "10 20 30" en 8-bit) con tolerancia ±tol y factor/offset.
+func buscarSecuenciaDecimalROM(img *binols.MemoryImage, ecu *binols.Ecu, targets []float64, fmtVal binols.ValueFormat, bigEnd bool, fac, off, tol float64) []binols.ValueSearchHit {
+	if img == nil || len(targets) == 0 {
+		return nil
+	}
+	sz := fmtVal.Tamano()
+	if sz < 1 || sz > 4 {
+		sz = 2
+	}
+	if fac == 0 {
+		fac = 1.0
+	}
+	tol = math.Abs(tol)
+	seqBytes := len(targets) * sz
+	hits := make([]binols.ValueSearchHit, 0, 64)
+	readVal := func(win []byte) float64 {
+		switch fmtVal {
+		case binols.FormatUByte:
+			return float64(win[0])
+		case binols.FormatSByte:
+			return float64(int8(win[0]))
+		case binols.FormatUWord:
+			if bigEnd {
+				return float64(binary.BigEndian.Uint16(win))
+			}
+			return float64(binary.LittleEndian.Uint16(win))
+		case binols.FormatSWord:
+			if bigEnd {
+				return float64(int16(binary.BigEndian.Uint16(win)))
+			}
+			return float64(int16(binary.LittleEndian.Uint16(win)))
+		case binols.FormatULong:
+			if bigEnd {
+				return float64(binary.BigEndian.Uint32(win))
+			}
+			return float64(binary.LittleEndian.Uint32(win))
+		case binols.FormatSLong:
+			if bigEnd {
+				return float64(int32(binary.BigEndian.Uint32(win)))
+			}
+			return float64(int32(binary.LittleEndian.Uint32(win)))
+		case binols.FormatFloat:
+			var u uint32
+			if bigEnd {
+				u = binary.BigEndian.Uint32(win)
+			} else {
+				u = binary.LittleEndian.Uint32(win)
+			}
+			return float64(math.Float32frombits(u))
+		default:
+			return float64(win[0])
+		}
+	}
+	for _, seg := range img.Segmentos {
+		b := seg.Bytes
+		for pos := 0; pos+seqBytes <= len(b) && len(hits) < 500; pos++ {
+			ok := true
+			firstRaw := 0.0
+			firstPhys := 0.0
+			for k, want := range targets {
+				rv := readVal(b[pos+k*sz : pos+(k+1)*sz])
+				pv := rv*fac + off
+				if math.IsNaN(pv) || math.Abs(pv-want) > tol+1e-9 {
+					ok = false
+					break
+				}
+				if k == 0 {
+					firstRaw = rv
+					firstPhys = pv
+				}
+			}
+			if ok {
+				hexLim := seqBytes
+				if hexLim > 8 {
+					hexLim = 8
+				}
+				hexParts := make([]string, hexLim)
+				for k := 0; k < hexLim; k++ {
+					hexParts[k] = fmt.Sprintf("%02X", b[pos+k])
+				}
+				hits = append(hits, binols.ValueSearchHit{
+					Addr:      seg.Inicio + uint64(pos),
+					RawValue:  firstRaw,
+					PhysValue: firstPhys,
+					Delta:     firstPhys - targets[0],
+					HexBytes:  strings.Join(hexParts, " "),
+					MapName:   fmt.Sprintf("DEC %s (%d)", fmtVal.Nombre(), len(targets)),
+				})
+			}
+		}
+	}
+	return hits
+}
+
 func (dlg *valueSearchDialogState) runSearch() {
 	g := dlg.parent
 	if g == nil || g.img == nil {
@@ -1263,18 +1380,29 @@ func (dlg *valueSearchDialogState) runSearch() {
 		return
 	}
 	qRaw := strings.TrimSpace(getCtrlText(dlg.edtVal))
-	// 1) Búsqueda directa de secuencia de bytes Hex ("FA 00 70", "hex:FA0070", "0x1D8EE") o ASCII ("ascii:BOSCH")
+	// 1) Prefijos explícitos (ascii: / "..." / hex: / 0x...) o modo Hex/ASCII seleccionado
 	var seq []byte
 	seqLabel := ""
-	if strings.HasPrefix(strings.ToLower(qRaw), "ascii:") {
+	lowQ := strings.ToLower(qRaw)
+	if strings.HasPrefix(lowQ, "ascii:") {
 		seq = []byte(qRaw[6:])
 		seqLabel = qRaw
 	} else if len(qRaw) >= 2 && qRaw[0] == '"' && qRaw[len(qRaw)-1] == '"' {
 		seq = []byte(qRaw[1 : len(qRaw)-1])
 		seqLabel = qRaw
-	} else if pat, okH := parseHexBytePatternSearch(qRaw); okH {
-		seq = pat
-		seqLabel = strings.ToUpper(qRaw)
+	} else if dlg.searchMode == 2 && qRaw != "" {
+		seq = []byte(qRaw)
+		seqLabel = "ASCII:" + qRaw
+	} else if dlg.searchMode == 1 || strings.HasPrefix(lowQ, "hex:") || strings.HasPrefix(lowQ, "0x") {
+		if pat, okH := parseHexBytePatternSearch(qRaw); okH {
+			seq = pat
+			seqLabel = strings.ToUpper(qRaw)
+		} else if dlg.searchMode == 1 {
+			if pat2, okH2 := parseHexBytePatternSearch("hex:" + qRaw); okH2 {
+				seq = pat2
+				seqLabel = strings.ToUpper(qRaw)
+			}
+		}
 	}
 	if len(seq) > 0 {
 		var hits []binols.ValueSearchHit
@@ -1304,18 +1432,71 @@ func (dlg *valueSearchDialogState) runSearch() {
 		return
 	}
 
-	val, err := strconv.ParseFloat(qRaw, 64)
-	if err != nil {
-		dlg.statusText = tr("vs_invalid_hint", "Número inválido (o usa Hex 'FA 00 70' / 'ascii:TEXTO')")
-		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
-		return
-	}
 	tol, _ := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtTol)), 64)
 	fac, errF := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtFac)), 64)
 	if errF != nil || fac == 0 {
 		fac = 1.0
 	}
 	off, _ := strconv.ParseFloat(strings.TrimSpace(getCtrlText(dlg.edtOff)), 64)
+
+	// 2) Secuencia decimal de múltiples valores separados por espacio/coma (ej. "515 1284 3340" o "10 20 30")
+	fields := strings.FieldsFunc(qRaw, func(r rune) bool { return r == ' ' || r == ',' || r == ';' || r == '\t' })
+	if len(fields) >= 2 {
+		targets := make([]float64, 0, len(fields))
+		allDec := true
+		for _, fld := range fields {
+			v, errP := strconv.ParseFloat(fld, 64)
+			if errP != nil {
+				allDec = false
+				break
+			}
+			targets = append(targets, v)
+		}
+		if allDec && len(targets) >= 2 {
+			dlg.hits = buscarSecuenciaDecimalROM(g.img, g.ecu, targets, valueSearchFormats[dlg.fmtIdx].Fmt, dlg.bigEndian, fac, off, tol)
+			dlg.selRow = 0
+			dlg.scroll = 0
+			dlg.statusText = fmt.Sprintf(tr("vs_hits_seq", "Encontradas %d coincidencias para '%s'"), len(dlg.hits), qRaw)
+			fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+			return
+		}
+	}
+
+	// 3) Fallback automático si en modo Decimal escribieron una secuencia Hex con letras A-F ("FA 00 70")
+	if pat, okH := parseHexBytePatternSearch(qRaw); okH && len(pat) > 0 {
+		var hits []binols.ValueSearchHit
+		for _, seg := range g.img.Segmentos {
+			b := seg.Bytes
+			for pos := 0; pos+len(pat) <= len(b) && len(hits) < 500; pos++ {
+				if bytes.Equal(b[pos:pos+len(pat)], pat) {
+					hexParts := make([]string, len(pat))
+					for k, sb := range pat {
+						hexParts[k] = fmt.Sprintf("%02X", sb)
+					}
+					hits = append(hits, binols.ValueSearchHit{
+						Addr:      seg.Inicio + uint64(pos),
+						RawValue:  float64(b[pos]),
+						PhysValue: float64(b[pos]),
+						HexBytes:  strings.Join(hexParts, " "),
+						MapName:   fmt.Sprintf("HEX (%d B)", len(pat)),
+					})
+				}
+			}
+		}
+		dlg.hits = hits
+		dlg.selRow = 0
+		dlg.scroll = 0
+		dlg.statusText = fmt.Sprintf(tr("vs_hits_seq", "Encontradas %d coincidencias para '%s'"), len(hits), strings.ToUpper(qRaw))
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		return
+	}
+
+	val, err := strconv.ParseFloat(qRaw, 64)
+	if err != nil {
+		dlg.statusText = tr("vs_invalid_hint", "Número inválido (ej. '515 1284 3340', 'hex:FA 00 70', 'ascii:BOSCH')")
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		return
+	}
 
 	spec := binols.ValueSearchSpec{
 		Format:     valueSearchFormats[dlg.fmtIdx].Fmt,
@@ -1379,10 +1560,11 @@ func (dlg *valueSearchDialogState) relayout() {
 	offX := pad + 724
 	fnMoveWindow.Call(uintptr(dlg.edtOff), uintptr(offX), 14, uintptr(cw-pad-offX), 26, 1)
 
-	btnW := (cw - 2*pad - 16) / 3
-	fnMoveWindow.Call(uintptr(dlg.btnFmt), uintptr(pad), 50, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnEnd), uintptr(pad+btnW+8), 50, uintptr(btnW), 28, 1)
-	fnMoveWindow.Call(uintptr(dlg.btnSearch), uintptr(pad+2*(btnW+8)), 50, uintptr(cw-pad-(pad+2*(btnW+8))), 28, 1)
+	btnW := (cw - 2*pad - 24) / 4
+	fnMoveWindow.Call(uintptr(dlg.btnMode), uintptr(pad), 50, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnFmt), uintptr(pad+btnW+8), 50, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnEnd), uintptr(pad+2*(btnW+8)), 50, uintptr(btnW), 28, 1)
+	fnMoveWindow.Call(uintptr(dlg.btnSearch), uintptr(pad+3*(btnW+8)), 50, uintptr(cw-pad-(pad+3*(btnW+8))), 28, 1)
 
 	footY := ch - 44
 	fnMoveWindow.Call(uintptr(dlg.btnJump), uintptr(pad), uintptr(footY), 224, 30, 1)
@@ -1548,6 +1730,11 @@ func valueSearchDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 		}
 	case gWMCommand:
 		switch uint32(wParam & 0xFFFF) {
+		case idVsBtnMode:
+			dlg.searchMode = (dlg.searchMode + 1) % 3
+			setCtrlText(dlg.btnMode, dlg.modeLabel())
+			fnInvalidateRect.Call(uintptr(dlg.btnMode), 0, 1)
+			return 0
 		case idVsBtnFmt:
 			dlg.fmtIdx = (dlg.fmtIdx + 1) % len(valueSearchFormats)
 			setCtrlText(dlg.btnFmt, dlg.fmtLabel())

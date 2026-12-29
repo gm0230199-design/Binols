@@ -192,8 +192,8 @@ func identificarCandidatoMapaECU(id RecipeID, c *Characteristic) (act RecipeActi
 			}
 		}
 	case RecipePopsBangs:
-		for _, p := range []string{"KFZWMN", "KFZWOP", "KFTVSA", "CWSAWE", "OVERRUN_IGN", "IG_MIN_OR"} {
-			if strings.Contains(up, p) || strings.Contains(du, "MINIMUM IGNITION") || strings.Contains(du, "OVERRUN FUEL CUT") {
+		for _, p := range []string{"KFZWMN", "KFZWOP", "KFTVSA", "CWSAWE", "TVSAG0", "TVSAGO", "OVERRUN_IGN", "IG_MIN_OR"} {
+			if strings.Contains(up, p) || strings.Contains(du, "MINIMUM IGNITION") || strings.Contains(du, "OVERRUN FUEL CUT") || strings.Contains(du, "SCHUBABSCHALTUNG") {
 				return RecipeActShiftPhys, "Overrun ignition retard / Pops & Bangs", "A2L", 90, true
 			}
 		}

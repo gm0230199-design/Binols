@@ -213,7 +213,7 @@ func (g *guiAppState) reconstruirFuentesYLayout() {
 		g.btnListZoomOut, g.btnListZoomIn, g.btnSesion,
 		g.btnFltTodos, g.btnFltMapas, g.btnFltCurvas, g.btnFltVals, g.btnFltModif, g.btnFltMarc,
 		g.edtFiltro, g.btnFiltroOff,
-		g.btnCtxVer, g.btnCtxNewVer, g.btnCtxCmp, g.lblCtxGoto, g.btnCtxGoto,
+		g.btnCtxVer, g.btnCtxNewVer, g.btnCtxCmp, g.btnCtxViewOrig, g.lblCtxGoto, g.btnCtxGoto,
 		g.lblValor, g.btnAplicar, g.btnMasPct, g.btnMenosPct, g.btnRestaurar,
 		g.edtCellInline, g.statusBar,
 		g.diffBtnApply, g.diffBtnClose,

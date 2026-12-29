@@ -561,6 +561,36 @@ func (g *guiAppState) limpiarMascaraSeleccion() {
 	g.selMask = nil
 }
 
+func (g *guiAppState) tieneMascaraSeleccion() bool {
+	return g != nil && len(g.selMask) > 0
+}
+
+func (g *guiAppState) celdasSeleccionadasCount(maxRows, maxCols int) int {
+	if g == nil {
+		return 0
+	}
+	if len(g.selMask) > 0 {
+		cnt := 0
+		for rc := range g.selMask {
+			if (maxRows <= 0 || (rc[0] >= 0 && rc[0] < maxRows)) && (maxCols <= 0 || (rc[1] >= 0 && rc[1] < maxCols)) {
+				cnt++
+			}
+		}
+		return cnt
+	}
+	r0, c0, r1, c1 := g.rango2DSeleccionado()
+	if maxRows > 0 && r1 >= maxRows {
+		r1 = maxRows - 1
+	}
+	if maxCols > 0 && c1 >= maxCols {
+		c1 = maxCols - 1
+	}
+	if r1 < r0 || c1 < c0 {
+		return 0
+	}
+	return (r1 - r0 + 1) * (c1 - c0 + 1)
+}
+
 func (g *guiAppState) celdaEnSeleccion2D(r, c int) bool {
 	if len(g.selMask) > 0 {
 		return g.selMask[[2]int{r, c}]

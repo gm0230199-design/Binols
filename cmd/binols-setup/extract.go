@@ -26,6 +26,7 @@ var setupPayloadFiles = []string{
 	"LICENSE",
 	"README.md",
 	"MANUAL_DE_USO.md",
+	"MANUAL_EN.md",
 	"ARCHITECTURE.md",
 }
 
@@ -49,7 +50,7 @@ func isUnsafeZipEntryName(name string) bool {
 }
 
 // extractEmbeddedPayload extrae de forma segura (anti Zip-Slip y anti Zip-Bomb)
-// el payload ZIP embebido dentro de Binols-7.2.2-Windows-Setup.exe en dstDir.
+// el payload ZIP embebido dentro de Binols-7.2.4-Windows-Setup.exe en dstDir.
 func extractEmbeddedPayload(zipBytes []byte, dstDir string) (int, error) {
 	if len(zipBytes) == 0 {
 		return 0, fmt.Errorf("embedded payload empty")

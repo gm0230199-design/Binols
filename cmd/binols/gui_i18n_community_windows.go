@@ -1,0 +1,182 @@
+//go:build windows
+
+// Full 36-language i18n keys for community feedback improvements (Phases A, B & C).
+//
+// Co-Developer: pucho
+// License: PolyForm-Noncommercial-1.0.0 (see LICENSE in repository root)
+package main
+
+func init() {
+	baseEn := map[string]string{
+		"badge_orig_view":    "ORIGINAL (O)",
+		"ctx_collapse_all":   "Collapse all folders",
+		"ctx_cycle_desc":     "Name display: ID / WinOLS Description / Translated",
+		"ctx_del_map":        "Delete map from list",
+		"ctx_dup_map":        "Duplicate map",
+		"ctx_expand_all":     "Expand all folders",
+		"ctx_jump_hex":       "Jump to address in Hexdump",
+		"ctx_open_map_win":   "Open in separate window (Pin multi-map)",
+		"ctx_toggle_folders": "Group into folders (WinOLS style)",
+		"ctx_view_orig":      "View Orig",
+		"damos_mode_desc":    "Description (WinOLS)",
+		"damos_mode_id_desc": "ID + Description",
+		"drop_as_cmp":        "Load as compare reference (Cmp: Diff)",
+		"drop_as_ver":        "Import as new version (Compare)",
+		"drop_new_tab":       "Open in new project tab",
+		"drop_replace":       "Replace current main binary",
+		"flt_pin_follow_st":  "Following active map (mirror mode).",
+		"flt_pin_locked_st":  "Pinned map: %s — select other maps in main window to view several at once.",
+		"flt_pinned_off":     "Pin: Follow",
+		"flt_pinned_on":      "Pin: Locked",
+		"hex_pill_bin2d":     "2D Wave",
+		"hex_pill_maps":      "Maps",
+		"m_custom_pct":       "Custom percentage change...",
+		"m_projects_mgr":     "PC Projects Manager (.bproj)...",
+		"m_swap_axes":        "Swap X/Y Axes (Axis Swap)",
+		"m_toggle_orig_view": "Original View (preview without overwriting)",
+		"maps_word":          "maps",
+		"mp_desc":            "Description:",
+		"mp_fac_prec":        "Factor / Offset / Dec:",
+		"pct_dlg_hint":       "Percentage to apply to entire selection (e.g. +5, -3.5):",
+		"pct_dlg_title":      "Custom Percentage Change (%)",
+		"pm_btn_open":        "Open Project",
+		"pm_btn_refresh":     "Refresh",
+		"pm_btn_save_here":   "Save Current Here",
+		"pm_dlg_title":       "Local Projects Manager (.bproj)",
+		"pm_empty":           "No .bproj projects yet. Click 'Save Current Here' to start your library.",
+		"pm_list_hdr":        "Project                  | Vehicle / ECU                  | Ver | Modified",
+		"pm_saved_fmt":       "Project saved to library: %s",
+		"pm_status_fmt":      "%d project(s) in %s",
+		"pp_on_import_off":   "On import: OFF",
+		"pp_on_import_on":    "On import: ON",
+		"st_bin2d_sync":      "Full 2D Binary Waveform @ 0x%06X (wheel: scroll, Ctrl+wheel: zoom, drag+K: create map)",
+		"st_def_empty":       "0 maps/characteristics found in definition file.",
+		"st_folders_off":     "Map Selection folders: OFF (flat list)",
+		"st_folders_on":      "Map Selection folders: ON",
+		"st_map_deleted":     "Map deleted: %s (%d remaining)",
+		"st_map_duplicated":  "Map duplicated: %s",
+		"st_orig_view_off":   "Original View: OFF (showing modified binary)",
+		"st_orig_view_on":    "Original View: ON (previewing reference without modifying bytes — press O to return)",
+		"vs_mode_ascii":      "Mode: ASCII",
+		"vs_mode_dec":        "Mode: Decimal (8/16/32)",
+		"vs_mode_hex":        "Mode: Hex Bytes",
+	}
+
+	overrides := map[string]map[string]string{
+		"es": {
+			"badge_orig_view":    "ORIGINAL (O)",
+			"ctx_collapse_all":   "Colapsar todas las carpetas",
+			"ctx_cycle_desc":     "Modo nombre: ID / Descripción WinOLS / Traducido",
+			"ctx_del_map":        "Eliminar mapa de la lista",
+			"ctx_dup_map":        "Duplicar mapa",
+			"ctx_expand_all":     "Expandir todas las carpetas",
+			"ctx_jump_hex":       "Saltar a dirección en Hexdump",
+			"ctx_open_map_win":   "Abrir en ventana separada (Pin multi-mapa)",
+			"ctx_toggle_folders": "Agrupar en carpetas (estilo WinOLS)",
+			"ctx_view_orig":      "Ver Orig",
+			"damos_mode_desc":    "Descripción (WinOLS)",
+			"damos_mode_id_desc": "ID + Descripción",
+			"drop_as_cmp":        "Cargar como referencia de comparación (Cmp: Diff)",
+			"drop_as_ver":        "Importar como nueva versión (Comparar)",
+			"drop_new_tab":       "Abrir en nueva pestaña de proyecto",
+			"drop_replace":       "Reemplazar binario principal actual",
+			"flt_pin_follow_st":  "Siguiendo al mapa activo (modo espejo).",
+			"flt_pin_locked_st":  "Mapa fijado: %s — selecciona otros mapas en la ventana principal para ver varios a la vez.",
+			"flt_pinned_off":     "Pin: Seguir",
+			"flt_pinned_on":      "Pin: Fijado",
+			"hex_pill_bin2d":     "Onda 2D",
+			"hex_pill_maps":      "Mapas",
+			"m_custom_pct":       "Cambio porcentual personalizado...",
+			"m_projects_mgr":     "Gestor de proyectos en PC (.bproj)...",
+			"m_swap_axes":        "Intercambiar ejes X↔Y (Axis Swap)",
+			"m_toggle_orig_view": "Vista Original (sin sobrescribir)",
+			"maps_word":          "mapas",
+			"mp_desc":            "Descripción:",
+			"mp_fac_prec":        "Factor / Offset / Dec:",
+			"pct_dlg_hint":       "Porcentaje a aplicar sobre toda la selección (ej. +5, -3.5):",
+			"pct_dlg_title":      "Cambio porcentual personalizado (%)",
+			"pm_btn_open":        "Abrir proyecto",
+			"pm_btn_refresh":     "Actualizar",
+			"pm_btn_save_here":   "Guardar actual aquí",
+			"pm_dlg_title":       "Gestor de Proyectos Locales (.bproj)",
+			"pm_empty":           "No hay proyectos .bproj aún. Pulsa 'Guardar actual aquí' para empezar tu biblioteca.",
+			"pm_list_hdr":        "Proyecto                 | Vehículo / ECU                 | Ver | Modificado",
+			"pm_saved_fmt":       "Proyecto guardado en biblioteca: %s",
+			"pm_status_fmt":      "%d proyecto(s) en %s",
+			"pp_on_import_off":   "Al importar: OFF",
+			"pp_on_import_on":    "Al importar: ON",
+			"st_bin2d_sync":      "Vista 2D Bin completa @ 0x%06X (rueda: desplazar, Ctrl+rueda: zoom, arrastrar+K: crear mapa)",
+			"st_def_empty":       "0 mapas/características detectados en el archivo.",
+			"st_folders_off":     "Carpetas en Selección de mapas: OFF (lista plana)",
+			"st_folders_on":      "Carpetas en Selección de mapas: ON",
+			"st_map_deleted":     "Mapa eliminado: %s (%d restantes)",
+			"st_map_duplicated":  "Mapa duplicado: %s",
+			"st_orig_view_off":   "Vista Original: OFF (mostrando binario modificado)",
+			"st_orig_view_on":    "Vista Original: ON (previsualizando referencia sin modificar bytes — pulsa O para volver)",
+			"vs_mode_ascii":      "Modo: ASCII",
+			"vs_mode_dec":        "Modo: Decimal (8/16/32)",
+			"vs_mode_hex":        "Modo: Bytes Hex",
+		},
+		"de": {
+			"ctx_view_orig":      "Orig-Ansicht",
+			"ctx_toggle_folders": "In Ordnern gruppieren (WinOLS-Stil)",
+			"ctx_del_map":        "Kennfeld aus Liste entfernen",
+			"ctx_dup_map":        "Kennfeld duplizieren",
+			"ctx_open_map_win":   "In eigenem Fenster öffnen (Pin)",
+			"m_swap_axes":        "X/Y-Achsen tauschen (Axis Swap)",
+			"m_custom_pct":       "Benutzerdefinierte %-Änderung...",
+			"m_projects_mgr":     "PC-Projektmanager (.bproj)...",
+			"mp_desc":            "Beschreibung:",
+			"hex_pill_maps":      "Kennf.",
+			"hex_pill_bin2d":     "2D-Kurve",
+			"vs_mode_dec":        "Modus: Dezimal (8/16/32)",
+			"vs_mode_hex":        "Modus: Hex-Bytes",
+		},
+		"fr": {
+			"ctx_view_orig":      "Vue Orig",
+			"ctx_toggle_folders": "Grouper par dossiers (style WinOLS)",
+			"ctx_del_map":        "Supprimer la carte de la liste",
+			"ctx_dup_map":        "Dupliquer la carte",
+			"ctx_open_map_win":   "Ouvrir dans une fenêtre séparée (Pin)",
+			"m_swap_axes":        "Inverser les axes X/Y",
+			"m_custom_pct":       "Modification % personnalisée...",
+			"m_projects_mgr":     "Gestionnaire de projets (.bproj)...",
+			"mp_desc":            "Description :",
+			"hex_pill_maps":      "Cartes",
+			"hex_pill_bin2d":     "Onde 2D",
+			"vs_mode_dec":        "Mode : Décimal (8/16/32)",
+			"vs_mode_hex":        "Mode : Octets Hex",
+		},
+		"pl": {
+			"ctx_view_orig":      "Podgląd Ori",
+			"ctx_toggle_folders": "Grupuj w foldery (styl WinOLS)",
+			"ctx_del_map":        "Usuń mapę z listy",
+			"ctx_dup_map":        "Duplikuj mapę",
+			"ctx_open_map_win":   "Otwórz w osobnym oknie (Przypnij)",
+			"m_swap_axes":        "Zamień osie X/Y (Axis Swap)",
+			"m_custom_pct":       "Własna zmiana procentowa...",
+			"m_projects_mgr":     "Menedżer projektów na PC (.bproj)...",
+			"mp_desc":            "Opis:",
+			"hex_pill_maps":      "Mapy",
+			"hex_pill_bin2d":     "Widok 2D",
+			"vs_mode_dec":        "Tryb: Dziesiętny (8/16/32)",
+			"vs_mode_hex":        "Tryb: Bajty Hex",
+		},
+	}
+
+	for _, lang := range supportedLangs {
+		tbl, ok := i18nTable[lang.Code]
+		if !ok {
+			tbl = map[string]string{}
+			i18nTable[lang.Code] = tbl
+		}
+		ov := overrides[lang.Code]
+		for k, enVal := range baseEn {
+			if ov != nil && ov[k] != "" {
+				tbl[k] = ov[k]
+			} else if tbl[k] == "" {
+				tbl[k] = enVal
+			}
+		}
+	}
+}
