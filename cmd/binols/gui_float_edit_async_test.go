@@ -187,6 +187,157 @@ func TestDetachedWindow2DEditingPinnedAndSynced(t *testing.T) {
 	}
 }
 
+func TestDetachedWindowHexdumpEditingPinnedAndSynced(t *testing.T) {
+	g, addr0, addr1 := buildTestMultiMapApp()
+	g.viewBits = 16
+	g.viewDec = false
+	g.viewBigEnd = false
+	// Main window has its own independent Hexdump cursor at addr0 (0x1000)
+	g.hexScrollOff = addr0
+	g.hexSelStart = addr0
+	g.hexSelEnd = addr0
+	g.hexSelValid = true
+	g.hexCols = 8
+
+	// Detached window pinned to Map 1 (addr1 = 0x2000), switched to Hexdump (viewMode = 3)
+	fv := &floatViewWindowState{
+		parent:           g,
+		viewMode:         3,
+		pinnedCharIdx:    1,
+		zoom2D:           1.0,
+		hexContextMapIdx: -1,
+	}
+	fv.initHexStateIfNeeded()
+	if !fv.hexSelValid || fv.hexSelStart != addr1 || fv.hexSelEnd != addr1 {
+		t.Fatalf("detached Hexdump did not center on pinned map 0x%X: valid=%v start=0x%X end=0x%X",
+			addr1, fv.hexSelValid, fv.hexSelStart, fv.hexSelEnd)
+	}
+	// Main window Hexdump cursor must stay completely untouched at addr0
+	if g.hexSelStart != addr0 || g.hexSelEnd != addr0 || g.hexScrollOff != addr0 {
+		t.Fatalf("main window Hexdump corrupted by init: start=0x%X end=0x%X scroll=0x%X",
+			g.hexSelStart, g.hexSelEnd, g.hexScrollOff)
+	}
+
+	// 1. Direct hex text edit on cell 0x2000 via value bar ("1234" hex -> 0x1234)
+	fv.aplicarValorTexto("1234")
+	if got := readU16LE(t, g.img, addr1); got != 0x1234 {
+		t.Fatalf("Hexdump 0x%X after '1234' = 0x%04X, want 0x1234", addr1, got)
+	}
+	if got := readU16LE(t, g.img, addr0); got != 1000 {
+		t.Fatalf("Map 0 0x%X unexpectedly modified: %d", addr0, got)
+	}
+	if g.hexSelStart != addr0 || g.hexSelEnd != addr0 {
+		t.Fatalf("main window Hexdump cursor drifted after edit: 0x%X..0x%X", g.hexSelStart, g.hexSelEnd)
+	}
+
+	// 2. Keyboard navigation (Right + Shift+Right x2 -> 3 words [addr1+2 .. addr1+6]) + delta & expression
+	if !fv.manejarTecla(gVKRight, false, false, false, 0) || fv.hexSelStart != addr1+2 || fv.hexSelEnd != addr1+2 {
+		t.Fatalf("Hexdump Right arrow failed: start=0x%X end=0x%X", fv.hexSelStart, fv.hexSelEnd)
+	}
+	if !fv.manejarTecla(gVKRight, false, true, false, 0) || !fv.manejarTecla(gVKRight, false, true, false, 0) {
+		t.Fatalf("Hexdump Shift+Right range select failed")
+	}
+	if fv.hexSelStart != addr1+2 || fv.hexSelEnd != addr1+6 {
+		t.Fatalf("Hexdump expected range 0x%X..0x%X, got 0x%X..0x%X", addr1+2, addr1+6, fv.hexSelStart, fv.hexSelEnd)
+	}
+	// Ctrl++ (+10) across all 3 selected 16-bit cells (orig 39322 -> 39332)
+	if !fv.manejarTecla(0xBB, true, false, false, 0) {
+		t.Fatalf("Hexdump Ctrl++ failed")
+	}
+	for i := 1; i <= 3; i++ {
+		if got := readU16LE(t, g.img, addr1+uint64(i*2)); got != 39332 {
+			t.Fatalf("Hexdump cell +%d after Ctrl++ = %d, want 39332", i, got)
+		}
+	}
+	// Cell +4 outside range untouched
+	if got := readU16LE(t, g.img, addr1+8); got != 39322 {
+		t.Fatalf("Hexdump cell +4 outside selection changed to %d", got)
+	}
+
+	// 3. +1% (Shift++), Undo (Ctrl+Z), Redo (Ctrl+Y), and Restore Original (Del)
+	fv.aplicarValorTexto("=2710") // 0x2710 = 10000 across selected 3 cells
+	for i := 1; i <= 3; i++ {
+		if got := readU16LE(t, g.img, addr1+uint64(i*2)); got != 10000 {
+			t.Fatalf("Hexdump cell +%d after '=2710' = %d, want 10000", i, got)
+		}
+	}
+	if !fv.manejarTecla(0xBB, false, true, false, 0) { // Shift++ (+1% -> 10100)
+		t.Fatalf("Hexdump Shift++ failed")
+	}
+	if got := readU16LE(t, g.img, addr1+2); got != 10100 {
+		t.Fatalf("Hexdump cell +1 after +1%% = %d, want 10100", got)
+	}
+	if !fv.manejarTecla('Z', true, false, false, 0) { // Undo
+		t.Fatalf("Hexdump Ctrl+Z failed")
+	}
+	if got := readU16LE(t, g.img, addr1+2); got != 10000 {
+		t.Fatalf("Hexdump cell +1 after Undo = %d, want 10000", got)
+	}
+	if !fv.manejarTecla('Y', true, false, false, 0) { // Redo
+		t.Fatalf("Hexdump Ctrl+Y failed")
+	}
+	if got := readU16LE(t, g.img, addr1+2); got != 10100 {
+		t.Fatalf("Hexdump cell +1 after Redo = %d, want 10100", got)
+	}
+	if !fv.manejarTecla(0x2E, false, false, false, 0) { // Del -> Restore Original
+		t.Fatalf("Hexdump Del Orig restore failed")
+	}
+	for i := 1; i <= 3; i++ {
+		if got := readU16LE(t, g.img, addr1+uint64(i*2)); got != 39322 {
+			t.Fatalf("Hexdump cell +%d after Orig restore = %d, want 39322", i, got)
+		}
+	}
+
+	// 4. 8-bit Hex direct nibble-by-nibble typing with auto-advance + Escape cancel
+	g.viewBits = 8
+	fv.hexSelStart = addr1 + 0x20
+	fv.hexSelEnd = addr1 + 0x20
+	fv.hexSelValid = true
+	if !fv.manejarTecla('A', false, false, false, 0) || !fv.hexNibbleHas || fv.hexNibbleHi != 0x0A {
+		t.Fatalf("first nibble 'A' failed: has=%v hi=0x%X", fv.hexNibbleHas, fv.hexNibbleHi)
+	}
+	// Escape cancels pending nibble without writing
+	if !fv.manejarTecla(gVKEscape, false, false, false, 0) || fv.hexNibbleHas {
+		t.Fatalf("Escape did not cancel pending nibble")
+	}
+	// Type 0xA5 directly -> writes 0xA5 at addr1+0x20 and advances cursor to addr1+0x21
+	if !fv.manejarTecla('A', false, false, false, 0) || !fv.manejarTecla('5', false, false, false, 0) {
+		t.Fatalf("nibble typing 'A','5' failed")
+	}
+	b, err := g.img.Read(addr1+0x20, 1)
+	if err != nil || len(b) != 1 || b[0] != 0xA5 {
+		t.Fatalf("byte at 0x%X = %X (err=%v), want A5", addr1+0x20, b, err)
+	}
+	if fv.hexSelStart != addr1+0x21 || fv.hexSelEnd != addr1+0x21 {
+		t.Fatalf("expected auto-advance to 0x%X, got 0x%X..0x%X", addr1+0x21, fv.hexSelStart, fv.hexSelEnd)
+	}
+
+	// 5. Detached columns (M/W), phase (Ctrl+Right), relative origin (Ctrl+J), bargraph (B), legend (O)
+	//    stay local to fv and never overwrite g's Hexdump state
+	if !fv.manejarTecla('M', false, false, false, 0) || fv.hexCols != 9 {
+		t.Fatalf("M col inc failed: fv.hexCols=%d", fv.hexCols)
+	}
+	if !fv.manejarTecla('W', false, false, false, 0) || fv.hexCols != 8 {
+		t.Fatalf("W col dec failed: fv.hexCols=%d", fv.hexCols)
+	}
+	if !fv.manejarTecla(gVKRight, true, false, false, 0) || fv.hexPhaseOff != 1 {
+		t.Fatalf("Ctrl+Right phase failed: fv.hexPhaseOff=%d", fv.hexPhaseOff)
+	}
+	if !fv.manejarTecla('J', true, false, false, 0) || !fv.hexRelOriginActive {
+		t.Fatalf("Ctrl+J rel origin failed")
+	}
+	if !fv.manejarTecla('B', false, false, false, 0) || !fv.hexCellBars {
+		t.Fatalf("B cell bars failed")
+	}
+	if !fv.manejarTecla('O', false, false, false, 0) || !fv.hexShowLegend {
+		t.Fatalf("O legend failed")
+	}
+	if g.hexCols != 8 || g.hexPhaseOff != 0 || g.hexRelOriginActive || g.hexCellBars || g.hexShowLegend || g.hexSelStart != addr0 {
+		t.Fatalf("main window Hexdump state leaked: cols=%d phase=%d rel=%v bars=%v leg=%v sel=0x%X",
+			g.hexCols, g.hexPhaseOff, g.hexRelOriginActive, g.hexCellBars, g.hexShowLegend, g.hexSelStart)
+	}
+}
+
 func TestDTCAndECUModulesAsyncSnapshotAndSpeed(t *testing.T) {
 	// Realistic 2 MB EDC17 ROM with embedded SAE J2012 DTC table + parallel switches
 	const sz = 2 * 1024 * 1024

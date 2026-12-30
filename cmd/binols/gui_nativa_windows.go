@@ -4076,6 +4076,7 @@ func (g *guiAppState) actualizarVista() {
 		g.mostrarHexdump(0, 512)
 	}
 	g.actualizarTituloYEstado(tr("view_updated", "Modo de vista actualizado"))
+	g.notificarVistasFlotantes()
 }
 
 func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {

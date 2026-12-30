@@ -3,8 +3,8 @@
 // Multi-Monitor Detachable / Floating Native Win32 Views & Workspace Perspectives (M4)
 // for Binols — zero Qt6 overhead, pure Win32 top-level windows draggable across
 // monitors, live-synchronized with main editor edits & cursor, with full interactive
-// 2D Table editing (cell bar, inline cell & axis edit, range selection, keyboard,
-// scrollbars, context menu, Undo/Redo).
+// 2D Table and Hexdump editing (value bar, inline edit, nibble typing, block/linear
+// selection, keyboard, scrollbars, minimap, header pills, context menu, Undo/Redo).
 //
 // Co-Developer: pucho
 // License: PolyForm-Noncommercial-1.0.0 (see LICENSE in repository root)
@@ -115,13 +115,53 @@ type floatViewWindowState struct {
 	gridAxisXBandBot int32
 	gridAxisYBandR   int32
 
-	// Editor inline directo sobre celdas y ejes X/Y
+	// Editor inline directo sobre celdas 2D, ejes X/Y y celdas/bloques Hexdump
 	inlineActive   bool
-	inlineKind     int // 0=celda 2D, 1=eje X, 2=eje Y
+	inlineKind     int // 0=celda 2D, 1=eje X, 2=eje Y, 3=celda/bloque Hexdump
 	inlineRow      int
 	inlineCol      int
 	inlineIdx      int
 	inlineLocalBox gRect
+
+	// Estado independiente de Hexdump para esta ventana flotante (scroll, selección, cols, fase, pills, minimapa)
+	hexInited           bool
+	hexScrollOff        uint64
+	hexCols             int
+	hexPhaseOff         int
+	hexSelValid         bool
+	hexSelStart         uint64
+	hexSelEnd           uint64
+	hexDragging         bool
+	hexNibbleHas        bool
+	hexNibbleHi         byte
+	hexViewAddr         uint64
+	hexViewRows         int
+	hexViewStep         int
+	hexViewCellW        int32
+	hexViewRowH         int32
+	hexMiniRect         gRect
+	hexMiniDragging     bool
+	hexRelOrigin        uint64
+	hexRelOriginActive  bool
+	hexJumpStack        []uint64
+	hexCellBars         bool
+	hexShowLegend       bool
+	hexSelLinear        bool
+	hexHideMapHighlight bool
+	hexContextMapIdx    int
+	hexMapHitSpans      []hexMapLabelHit
+	hexPillBar          gRect
+	hexPillOrig         gRect
+	hexPillPtr          gRect
+	hexPillLeg          gRect
+	hexPillPadZeros     gRect
+	hexPillRows         gRect
+	hexPillColsDec      gRect
+	hexPillColsInc      gRect
+	hexPillFind         gRect
+	hexPillBin2D        gRect
+	hexPillMaps         gRect
+	hexPillSelMode      gRect
 
 	// Scrollbars de la tabla 2D dentro de viewRect (coordenadas locales del sub-buffer)
 	vSBVisible    bool
@@ -209,10 +249,11 @@ func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, cu
 		initialMode = 2 // Vista 3D por defecto al desacoplar
 	}
 	fv := &floatViewWindowState{
-		parent:        g,
-		viewMode:      initialMode,
-		pinnedCharIdx: pinCharIdx,
-		zoom2D:        1.0,
+		parent:           g,
+		viewMode:         initialMode,
+		pinnedCharIdx:    pinCharIdx,
+		zoom2D:           1.0,
+		hexContextMapIdx: -1,
 	}
 	// Si abre sobre el mismo mapa activo, heredar cursor inicial del mapa principal
 	if g != nil && (pinCharIdx < 0 || pinCharIdx == g.selCharIdx) {
@@ -220,6 +261,9 @@ func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, cu
 		fv.selCol = g.selCol
 		fv.selRowStart = g.selRowStart
 		fv.selColStart = g.selColStart
+	}
+	if initialMode == 3 {
+		fv.initHexStateIfNeeded()
 	}
 
 	style := uint32(gWSOverlappedWindow | gWSClipChildren)
@@ -431,8 +475,89 @@ func findFloatViewByDescendant(hwnd syscall.Handle) *floatViewWindowState {
 	return nil
 }
 
-// withActiveMapState ejecuta fn en el contexto del mapa, selección, scroll y zoom de esta
-// ventana flotante sin perder ni corromper el estado de la ventana principal.
+// initHexStateIfNeeded inicializa el estado Hexdump independiente de esta ventana flotante
+// posicionándolo sobre el mapa fijado (Pin: Locked), la selección Hexdump principal o el mapa activo.
+func (fv *floatViewWindowState) initHexStateIfNeeded() {
+	if fv == nil || fv.hexInited || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	g := fv.parent
+	fv.hexInited = true
+	fv.hexContextMapIdx = -1
+	fv.hexCols = g.hexCols
+	fv.hexSelLinear = g.hexSelLinear
+	fv.hexHideMapHighlight = g.hexHideMapHighlight
+	fv.hexCellBars = g.hexCellBars
+	fv.hexShowLegend = g.hexShowLegend
+
+	centered := false
+	if fv.pinnedCharIdx >= 0 && g.ecu != nil && fv.pinnedCharIdx < len(g.ecu.Caracteristicas) {
+		mc := &g.ecu.Caracteristicas[fv.pinnedCharIdx]
+		if mc.Address != nil {
+			if off, ok := g.ecu.ResolverDireccion(g.img, *mc.Address); ok {
+				fv.withActiveMapState(true, func() {
+					g.hexCentrarEnDireccion(off, off)
+				})
+				centered = true
+			}
+		}
+	}
+	if !centered && fv.pinnedCharIdx < 0 && g.hexSelValid {
+		fv.hexScrollOff = g.hexScrollOff
+		fv.hexPhaseOff = g.hexPhaseOff
+		fv.hexSelStart = g.hexSelStart
+		fv.hexSelEnd = g.hexSelEnd
+		fv.hexSelValid = true
+		centered = true
+	}
+	if !centered && g.ecu != nil && g.selCharIdx >= 0 && g.selCharIdx < len(g.ecu.Caracteristicas) {
+		mc := &g.ecu.Caracteristicas[g.selCharIdx]
+		if mc.Address != nil {
+			if off, ok := g.ecu.ResolverDireccion(g.img, *mc.Address); ok {
+				fv.withActiveMapState(true, func() {
+					g.hexCentrarEnDireccion(off, off)
+				})
+				centered = true
+			}
+		}
+	}
+	fv.withActiveMapState(true, func() {
+		g.hexEnsureSelection()
+	})
+}
+
+func (fv *floatViewWindowState) clampHexScroll() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	g := fv.parent
+	step := g.hexStep()
+	var rb uint64
+	fv.withActiveMapState(false, func() {
+		rb = uint64(g.hexRowBytes(step))
+	})
+	if rb == 0 {
+		rb = 16
+	}
+	totalBytes := uint64(g.img.TotalBytes())
+	visRows := fv.hexViewRows
+	if visRows < 1 {
+		visRows = 16
+	}
+	totalRows := (totalBytes + rb - 1) / rb
+	maxOffRows := uint64(0)
+	if totalRows > uint64(visRows) {
+		maxOffRows = totalRows - uint64(visRows)
+	}
+	maxOff := maxOffRows * rb
+	if fv.hexScrollOff > maxOff {
+		fv.hexScrollOff = maxOff
+	}
+	fv.hexScrollOff = (fv.hexScrollOff / rb) * rb
+}
+
+// withActiveMapState ejecuta fn en el contexto del mapa, selección, scroll, zoom y estado Hexdump
+// de esta ventana flotante sin perder ni corromper el estado de la ventana principal.
 func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
 	if fv == nil || fv.parent == nil || fn == nil {
 		return
@@ -443,10 +568,12 @@ func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
 		fv.zoom2D = 1.0
 	}
 
-	// Guardar estado completo de la ventana principal
+	// Guardar estado completo de la ventana principal (2D + Hexdump + controles de barra)
 	oldCharIdx := g.selCharIdx
 	oldTab := g.tabActiva
 	oldTri := g.triViewActive
+	oldEdtVal := g.edtValor
+	oldLblSel := g.lblSelInfo
 	oldSelR, oldSelC := g.selRow, g.selCol
 	oldSelRS, oldSelCS := g.selRowStart, g.selColStart
 	oldMask := g.selMask
@@ -463,6 +590,21 @@ func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
 	oldVSBPos, oldVSBVisN, oldVSBTot, oldVSBDrag := g.vSBPos, g.vSBVis, g.vSBTotal, g.vSBDragging
 	oldHSBVis, oldHSBRect, oldHSBT1, oldHSBT2 := g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2
 	oldHSBPos, oldHSBVisN, oldHSBTot, oldHSBDrag := g.hSBPos, g.hSBVis, g.hSBTotal, g.hSBDragging
+
+	oldHexScroll, oldHexCols, oldHexPhase := g.hexScrollOff, g.hexCols, g.hexPhaseOff
+	oldHexSelValid, oldHexSelStart, oldHexSelEnd := g.hexSelValid, g.hexSelStart, g.hexSelEnd
+	oldHexDrag, oldHexNibHas, oldHexNibHi := g.hexDragging, g.hexNibbleHas, g.hexNibbleHi
+	oldHexViewAddr, oldHexViewRows, oldHexViewStep := g.hexViewAddr, g.hexViewRows, g.hexViewStep
+	oldHexViewCellW, oldHexViewRowH := g.hexViewCellW, g.hexViewRowH
+	oldHexMiniRect, oldHexMiniDrag := g.hexMiniRect, g.hexMiniDragging
+	oldHexRelOrig, oldHexRelAct := g.hexRelOrigin, g.hexRelOriginActive
+	oldHexJumpStack := g.hexJumpStack
+	oldHexCellBars, oldHexShowLeg := g.hexCellBars, g.hexShowLegend
+	oldHexSelLin, oldHexHideMaps, oldHexCtxIdx := g.hexSelLinear, g.hexHideMapHighlight, g.hexContextMapIdx
+	oldHexMapSpans := g.hexMapHitSpans
+	oldHexPillBar, oldHexPillOrig, oldHexPillPtr, oldHexPillLeg := g.hexPillBar, g.hexPillOrig, g.hexPillPtr, g.hexPillLeg
+	oldHexPillPad, oldHexPillRows, oldHexPillDec, oldHexPillInc := g.hexPillPadZeros, g.hexPillRows, g.hexPillColsDec, g.hexPillColsInc
+	oldHexPillFind, oldHexPillBin2D, oldHexPillMaps, oldHexPillSel := g.hexPillFind, g.hexPillBin2D, g.hexPillMaps, g.hexPillSelMode
 
 	floatMapCtxDepth++
 	defer func() {
@@ -483,10 +625,27 @@ func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
 			fv.vSBPos, fv.vSBVis, fv.vSBTotal = g.vSBPos, g.vSBVis, g.vSBTotal
 			fv.hSBVisible, fv.hSBRect, fv.hSBThumbX1, fv.hSBThumbX2 = g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2
 			fv.hSBPos, fv.hSBVis, fv.hSBTotal = g.hSBPos, g.hSBVis, g.hSBTotal
+
+			fv.hexScrollOff, fv.hexCols, fv.hexPhaseOff = g.hexScrollOff, g.hexCols, g.hexPhaseOff
+			fv.hexSelValid, fv.hexSelStart, fv.hexSelEnd = g.hexSelValid, g.hexSelStart, g.hexSelEnd
+			fv.hexNibbleHas, fv.hexNibbleHi = g.hexNibbleHas, g.hexNibbleHi
+			fv.hexViewAddr, fv.hexViewRows, fv.hexViewStep = g.hexViewAddr, g.hexViewRows, g.hexViewStep
+			fv.hexViewCellW, fv.hexViewRowH = g.hexViewCellW, g.hexViewRowH
+			fv.hexMiniRect = g.hexMiniRect
+			fv.hexRelOrigin, fv.hexRelOriginActive = g.hexRelOrigin, g.hexRelOriginActive
+			fv.hexJumpStack = g.hexJumpStack
+			fv.hexCellBars, fv.hexShowLegend = g.hexCellBars, g.hexShowLegend
+			fv.hexSelLinear, fv.hexHideMapHighlight, fv.hexContextMapIdx = g.hexSelLinear, g.hexHideMapHighlight, g.hexContextMapIdx
+			fv.hexMapHitSpans = g.hexMapHitSpans
+			fv.hexPillBar, fv.hexPillOrig, fv.hexPillPtr, fv.hexPillLeg = g.hexPillBar, g.hexPillOrig, g.hexPillPtr, g.hexPillLeg
+			fv.hexPillPadZeros, fv.hexPillRows, fv.hexPillColsDec, fv.hexPillColsInc = g.hexPillPadZeros, g.hexPillRows, g.hexPillColsDec, g.hexPillColsInc
+			fv.hexPillFind, fv.hexPillBin2D, fv.hexPillMaps, fv.hexPillSelMode = g.hexPillFind, g.hexPillBin2D, g.hexPillMaps, g.hexPillSelMode
 		}
 		g.selCharIdx = oldCharIdx
 		g.tabActiva = oldTab
 		g.triViewActive = oldTri
+		g.edtValor = oldEdtVal
+		g.lblSelInfo = oldLblSel
 		g.selRow, g.selCol = oldSelR, oldSelC
 		g.selRowStart, g.selColStart = oldSelRS, oldSelCS
 		g.selMask = oldMask
@@ -503,11 +662,28 @@ func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
 		g.vSBPos, g.vSBVis, g.vSBTotal, g.vSBDragging = oldVSBPos, oldVSBVisN, oldVSBTot, oldVSBDrag
 		g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2 = oldHSBVis, oldHSBRect, oldHSBT1, oldHSBT2
 		g.hSBPos, g.hSBVis, g.hSBTotal, g.hSBDragging = oldHSBPos, oldHSBVisN, oldHSBTot, oldHSBDrag
+
+		g.hexScrollOff, g.hexCols, g.hexPhaseOff = oldHexScroll, oldHexCols, oldHexPhase
+		g.hexSelValid, g.hexSelStart, g.hexSelEnd = oldHexSelValid, oldHexSelStart, oldHexSelEnd
+		g.hexDragging, g.hexNibbleHas, g.hexNibbleHi = oldHexDrag, oldHexNibHas, oldHexNibHi
+		g.hexViewAddr, g.hexViewRows, g.hexViewStep = oldHexViewAddr, oldHexViewRows, oldHexViewStep
+		g.hexViewCellW, g.hexViewRowH = oldHexViewCellW, oldHexViewRowH
+		g.hexMiniRect, g.hexMiniDragging = oldHexMiniRect, oldHexMiniDrag
+		g.hexRelOrigin, g.hexRelOriginActive = oldHexRelOrig, oldHexRelAct
+		g.hexJumpStack = oldHexJumpStack
+		g.hexCellBars, g.hexShowLegend = oldHexCellBars, oldHexShowLeg
+		g.hexSelLinear, g.hexHideMapHighlight, g.hexContextMapIdx = oldHexSelLin, oldHexHideMaps, oldHexCtxIdx
+		g.hexMapHitSpans = oldHexMapSpans
+		g.hexPillBar, g.hexPillOrig, g.hexPillPtr, g.hexPillLeg = oldHexPillBar, oldHexPillOrig, oldHexPillPtr, oldHexPillLeg
+		g.hexPillPadZeros, g.hexPillRows, g.hexPillColsDec, g.hexPillColsInc = oldHexPillPad, oldHexPillRows, oldHexPillDec, oldHexPillInc
+		g.hexPillFind, g.hexPillBin2D, g.hexPillMaps, g.hexPillSelMode = oldHexPillFind, oldHexPillBin2D, oldHexPillMaps, oldHexPillSel
 	}()
 
 	g.selCharIdx = fv.activeMapIndex()
 	g.tabActiva = fv.viewMode
 	g.triViewActive = false
+	g.edtValor = fv.edtValor
+	g.lblSelInfo = fv.lblSelInfo
 	g.selRow, g.selCol = fv.selRow, fv.selCol
 	g.selRowStart, g.selColStart = fv.selRowStart, fv.selColStart
 	g.selMask = fv.selMask
@@ -525,6 +701,21 @@ func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
 	g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2 = fv.hSBVisible, fv.hSBRect, fv.hSBThumbX1, fv.hSBThumbX2
 	g.hSBPos, g.hSBVis, g.hSBTotal, g.hSBDragging = fv.hSBPos, fv.hSBVis, fv.hSBTotal, fv.hSBDragging
 
+	g.hexScrollOff, g.hexCols, g.hexPhaseOff = fv.hexScrollOff, fv.hexCols, fv.hexPhaseOff
+	g.hexSelValid, g.hexSelStart, g.hexSelEnd = fv.hexSelValid, fv.hexSelStart, fv.hexSelEnd
+	g.hexDragging, g.hexNibbleHas, g.hexNibbleHi = fv.hexDragging, fv.hexNibbleHas, fv.hexNibbleHi
+	g.hexViewAddr, g.hexViewRows, g.hexViewStep = fv.hexViewAddr, fv.hexViewRows, fv.hexViewStep
+	g.hexViewCellW, g.hexViewRowH = fv.hexViewCellW, fv.hexViewRowH
+	g.hexMiniRect, g.hexMiniDragging = fv.hexMiniRect, fv.hexMiniDragging
+	g.hexRelOrigin, g.hexRelOriginActive = fv.hexRelOrigin, fv.hexRelOriginActive
+	g.hexJumpStack = fv.hexJumpStack
+	g.hexCellBars, g.hexShowLegend = fv.hexCellBars, fv.hexShowLegend
+	g.hexSelLinear, g.hexHideMapHighlight, g.hexContextMapIdx = fv.hexSelLinear, fv.hexHideMapHighlight, fv.hexContextMapIdx
+	g.hexMapHitSpans = fv.hexMapHitSpans
+	g.hexPillBar, g.hexPillOrig, g.hexPillPtr, g.hexPillLeg = fv.hexPillBar, fv.hexPillOrig, fv.hexPillPtr, fv.hexPillLeg
+	g.hexPillPadZeros, g.hexPillRows, g.hexPillColsDec, g.hexPillColsInc = fv.hexPillPadZeros, fv.hexPillRows, fv.hexPillColsDec, fv.hexPillColsInc
+	g.hexPillFind, g.hexPillBin2D, g.hexPillMaps, g.hexPillSelMode = fv.hexPillFind, fv.hexPillBin2D, fv.hexPillMaps, fv.hexPillSelMode
+
 	fn()
 }
 
@@ -532,22 +723,34 @@ func (fv *floatViewWindowState) sincronizarBarraEdicion() {
 	if fv == nil || fv.parent == nil || fv.edtValor == 0 {
 		return
 	}
+	if fv.viewMode == 3 {
+		fv.initHexStateIfNeeded()
+	}
 	var valTxt, selTxt string
-	fv.withActiveMapState(false, func() {
+	fv.withActiveMapState(fv.viewMode == 3, func() {
 		g := fv.parent
-		addr, c, ok := g.offsetCeldaSeleccionada()
-		if ok && g.img != nil {
-			if v, err := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano()); err == nil {
-				if cm, usePhys := g.compuMethodActivo(c); usePhys {
-					var rawF float64
-					if v.Kind == binols.ValorReal {
-						rawF = v.Real
+		if fv.viewMode == 3 {
+			if g.hexEnsureSelection() {
+				step := g.hexStep()
+				if val, ok := g.hexReadCell(g.hexSelEnd, step); ok {
+					valTxt = g.hexFormatValue(val, step)
+				}
+			}
+		} else {
+			addr, c, ok := g.offsetCeldaSeleccionada()
+			if ok && g.img != nil {
+				if v, err := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano()); err == nil {
+					if cm, usePhys := g.compuMethodActivo(c); usePhys {
+						var rawF float64
+						if v.Kind == binols.ValorReal {
+							rawF = v.Real
+						} else {
+							rawF = float64(v.Entero)
+						}
+						valTxt = cm.FormatearFisico(cm.AValorFisico(rawF))
 					} else {
-						rawF = float64(v.Entero)
+						valTxt = v.String()
 					}
-					valTxt = cm.FormatearFisico(cm.AValorFisico(rawF))
-				} else {
-					valTxt = v.String()
 				}
 			}
 		}
@@ -582,8 +785,15 @@ func (fv *floatViewWindowState) aplicarValorTexto(rawStr string) {
 	if fv == nil || fv.parent == nil || fv.parent.img == nil {
 		return
 	}
+	if fv.viewMode == 3 {
+		fv.initHexStateIfNeeded()
+	}
 	fv.withActiveMapState(true, func() {
-		fv.parent.aplicarValorEditadoTexto(rawStr)
+		if fv.viewMode == 3 {
+			fv.parent.hexAplicarValorEditado(rawStr)
+		} else {
+			fv.parent.aplicarValorEditadoTexto(rawStr)
+		}
 	})
 	fv.statusText = fv.parent.statusMsg
 	fv.finalizarCambioMapa()
@@ -592,6 +802,9 @@ func (fv *floatViewWindowState) aplicarValorTexto(rawStr string) {
 func (fv *floatViewWindowState) aplicarAjustePct(pct float64) {
 	if fv == nil || fv.parent == nil || fv.parent.img == nil {
 		return
+	}
+	if fv.viewMode == 3 {
+		fv.initHexStateIfNeeded()
 	}
 	fv.withActiveMapState(true, func() {
 		fv.parent.aplicarAjustePct(pct)
@@ -604,6 +817,9 @@ func (fv *floatViewWindowState) aplicarDeltaEntero(delta int64) {
 	if fv == nil || fv.parent == nil || fv.parent.img == nil || delta == 0 {
 		return
 	}
+	if fv.viewMode == 3 {
+		fv.initHexStateIfNeeded()
+	}
 	fv.withActiveMapState(true, func() {
 		fv.parent.aplicarDeltaEntero(delta)
 	})
@@ -614,6 +830,9 @@ func (fv *floatViewWindowState) aplicarDeltaEntero(delta int64) {
 func (fv *floatViewWindowState) restaurarOriginal() {
 	if fv == nil || fv.parent == nil || fv.parent.img == nil {
 		return
+	}
+	if fv.viewMode == 3 {
+		fv.initHexStateIfNeeded()
 	}
 	fv.withActiveMapState(true, func() {
 		fv.parent.restaurarValorOriginal()
@@ -643,6 +862,19 @@ func (fv *floatViewWindowState) seleccionarTodo() {
 	})
 	fv.statusText = fv.parent.statusMsg
 	fv.sincronizarBarraEdicion()
+	if fv.hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+	}
+}
+
+func (fv *floatViewWindowState) copiarDireccion() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(false, func() {
+		fv.parent.copiarDireccionActualGUI()
+	})
+	fv.statusText = fv.parent.statusMsg
 	if fv.hwnd != 0 {
 		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
 	}
@@ -948,6 +1180,116 @@ func (fv *floatViewWindowState) abrirEdicionInlineEje(displayIsY bool, dispIdx i
 	return true
 }
 
+func (fv *floatViewWindowState) abrirEdicionInlineHex(prefijo string) bool {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil || fv.viewMode != 3 {
+		return false
+	}
+	fv.initHexStateIfNeeded()
+	okSel := false
+	var curAddr uint64
+	fv.withActiveMapState(true, func() {
+		if fv.parent.hexEnsureSelection() {
+			okSel = true
+			curAddr = fv.parent.hexSelEnd
+		}
+	})
+	if !okSel {
+		return false
+	}
+	return fv.abrirEdicionInlineHexEn(curAddr, prefijo)
+}
+
+func (fv *floatViewWindowState) abrirEdicionInlineHexEn(targetAddr uint64, prefijo string) bool {
+	if fv == nil || fv.edtCellInline == 0 || fv.parent == nil || fv.parent.img == nil || fv.viewMode != 3 {
+		return false
+	}
+	fv.initHexStateIfNeeded()
+	var box gRect
+	var valTxt string
+	okOpen := false
+	fv.withActiveMapState(true, func() {
+		g := fv.parent
+		if !g.hexEnsureSelection() {
+			return
+		}
+		step := g.hexStep()
+		targetAddr = g.hexAlignAddr(targetAddr, step)
+		if !g.hexAddrReadable(targetAddr, step) {
+			targetAddr = g.hexSelEnd
+		}
+		perRow := g.hexColsPerRow(step)
+		rowBytes := uint64(perRow * step)
+		if rowBytes == 0 {
+			return
+		}
+		origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+		visRows := g.hexViewRows
+		if visRows < 1 {
+			visRows = 16
+		}
+		top := g.hexTopAddr()
+		visEnd := top + uint64(visRows)*rowBytes
+		if targetAddr < top && targetAddr >= origin {
+			g.hexScrollOff = ((targetAddr - origin) / rowBytes) * rowBytes
+			top = g.hexTopAddr()
+			g.hexViewAddr = top
+		} else if targetAddr >= visEnd && targetAddr >= origin {
+			rowIdx := (targetAddr - origin) / rowBytes
+			if rowIdx >= uint64(visRows) {
+				g.hexScrollOff = (rowIdx - uint64(visRows) + 1) * rowBytes
+				top = g.hexTopAddr()
+				g.hexViewAddr = top
+			}
+		}
+		if targetAddr < top {
+			return
+		}
+		rel := targetAddr - top
+		visRow := int(rel / rowBytes)
+		visCol := int((rel % rowBytes) / uint64(step))
+		if visRow < 0 || visRow >= visRows || visCol < 0 || visCol >= perRow {
+			return
+		}
+		rowH := g.hexEffectiveRowH()
+		cellW := g.hexCellWidth(step)
+		cx := g.hexCellX(visCol, step)
+		cy := uiHexTopY() + int32(visRow)*rowH
+		box = gRect{
+			Left:   cx - 1,
+			Top:    cy + 1,
+			Right:  cx + cellW - 1,
+			Bottom: cy + rowH - 1,
+		}
+		if box.Right-box.Left < uiPx32(48) {
+			box.Right = box.Left + uiPx32(48)
+		}
+		if box.Bottom-box.Top < uiPx32(20) {
+			box.Bottom = box.Top + uiPx32(20)
+		}
+		valTxt = prefijo
+		if valTxt == "" {
+			if v, okV := g.hexReadCell(targetAddr, step); okV {
+				valTxt = g.hexFormatValue(v, step)
+			}
+		}
+		g.hexNibbleHas = false
+		okOpen = true
+	})
+	if !okOpen {
+		return false
+	}
+	setCtrlText(fv.edtCellInline, valTxt)
+	fv.inlineKind = 3
+	fv.inlineIdx = 0
+	fv.inlineActive = true
+	fv.posicionarEditorInline(box, fv.parent.fontMono, uiPx32(13))
+	if prefijo != "" {
+		n := len([]rune(prefijo))
+		fnSendMessageW.Call(uintptr(fv.edtCellInline), gEMSetSel, uintptr(n), uintptr(n))
+	}
+	return true
+}
+
 func (fv *floatViewWindowState) confirmarEdicionInline() {
 	if fv == nil || !fv.inlineActive {
 		return
@@ -968,6 +1310,8 @@ func (fv *floatViewWindowState) confirmarEdicionInline() {
 			})
 			fv.statusText = fv.parent.statusMsg
 			fv.finalizarCambioMapa()
+		} else if kind == 3 {
+			fv.aplicarValorTexto(txt)
 		} else {
 			keepMulti := false
 			fv.withActiveMapState(false, func() {
@@ -1031,6 +1375,48 @@ func (fv *floatViewWindowState) mostrarMenuContextual(clientX, clientY int32) {
 	sep()
 	add(idMenuRestaurar, tr("restore_orig", "Restaurar original (Orig)"), "Del")
 	add(idMenuRevertMap, tr("revert_map_orig", "Revertir mapa completo (Orig)"), "")
+
+	pt := gPoint{X: clientX, Y: clientY}
+	fnClientToScreen.Call(uintptr(fv.hwnd), uintptr(unsafe.Pointer(&pt)))
+	cerrarPopupOscuro()
+	fv.parent.mostrarPopupOscuroCoreTarget(fv.hwnd, 0, 0, pt.X, pt.Y, pt.Y, items)
+}
+
+func (fv *floatViewWindowState) mostrarMenuContextualHex(clientX, clientY int32) {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil || fv.viewMode != 3 {
+		return
+	}
+	var items []darkMenuItem
+	add := func(id uintptr, lbl, sc string) {
+		items = append(items, darkMenuItem{id: id, label: lbl, shortcut: sc})
+	}
+	sep := func() {
+		items = append(items, darkMenuItem{isSep: true})
+	}
+	if fv.hexContextMapIdx >= 0 && fv.parent.ecu != nil && fv.hexContextMapIdx < len(fv.parent.ecu.Caracteristicas) {
+		add(idMenuHexOpenMap2D, tr("ctx_hex_open_2d", "Open map in 2D Table"), "")
+		add(idMenuHexOpenMapPin, tr("ctx_hex_open_pin", "Open map in floating window (Pin)"), "")
+		sep()
+	}
+	add(idMenuCopiar, tr("m_copy", "Copiar"), "Ctrl+C")
+	add(idMenuPegar, tr("m_paste", "Pegar"), "Ctrl+V")
+	add(idMenuCopiarDir, tr("m_copy_addr", "Copiar dirección"), "")
+	sep()
+	if fv.hexSelLinear {
+		add(idMenuHexToggleSelMode, tr("ctx_hex_sel_block", "Selection mode: Block (rows×cols)"), "")
+	} else {
+		add(idMenuHexToggleSelMode, tr("ctx_hex_sel_linear", "Selection mode: Linear (stream)"), "")
+	}
+	add(idMenuHexRelOrig, tr("m_hex_rel_orig", "Hexdump: Origen relativo"), "Ctrl+J")
+	add(idMenuHexJumpPtr, tr("m_hex_jump_ptr", "Hexdump: Saltar puntero"), "J")
+	add(idMenuHexCellBars, tr("m_hex_bars", "Hexdump: Bargraph por celda"), "B")
+	add(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)"), "O")
+	sep()
+	add(idMenuDeltaMas, tr("m_inc1", "Incrementar (+1)"), "+")
+	add(idMenuDeltaMenos, tr("m_dec1", "Decrementar (-1)"), "-")
+	add(idMenuMasPct, "+1%", "Shift++")
+	add(idMenuMenosPct, "-1%", "Shift+-")
+	add(idMenuRestaurar, tr("restore_orig", "Restaurar original (Orig)"), "Del")
 
 	pt := gPoint{X: clientX, Y: clientY}
 	fnClientToScreen.Call(uintptr(fv.hwnd), uintptr(unsafe.Pointer(&pt)))
@@ -1116,6 +1502,22 @@ func (fv *floatViewWindowState) manejarTecla(vk uintptr, ctrlDown, shiftDown, al
 			fv.confirmarEdicionInline()
 			return true
 		}
+		if vk == 0x09 && fv.inlineKind == 3 { // Tab / Shift+Tab avanza celda en Hexdump
+			fv.confirmarEdicionInline()
+			st := int64(fv.parent.hexStep())
+			if shiftDown {
+				st = -st
+			}
+			moved := false
+			fv.withActiveMapState(true, func() {
+				moved = fv.parent.hexMoverSeleccion(st, false)
+			})
+			if moved {
+				fv.sincronizarBarraEdicion()
+				fv.abrirEdicionInlineHex("")
+			}
+			return true
+		}
 		if vk == 0x09 && fv.inlineKind == 0 { // Tab / Shift+Tab
 			nr, nc := fv.inlineRow, fv.inlineCol
 			fv.confirmarEdicionInline()
@@ -1179,12 +1581,12 @@ func (fv *floatViewWindowState) manejarTecla(vk uintptr, ctrlDown, shiftDown, al
 			fv.parent.guardarBinario()
 			return true
 		case 'C':
-			if fv.viewMode == 0 {
+			if fv.viewMode == 0 || fv.viewMode == 3 {
 				fv.copiarSeleccion()
 				return true
 			}
 		case 'V':
-			if fv.viewMode == 0 {
+			if fv.viewMode == 0 || fv.viewMode == 3 {
 				fv.pegarPortapapeles()
 				return true
 			}
@@ -1193,15 +1595,234 @@ func (fv *floatViewWindowState) manejarTecla(vk uintptr, ctrlDown, shiftDown, al
 				fv.seleccionarTodo()
 				return true
 			}
+		case 'J':
+			if fv.viewMode == 3 && fv.parent.img != nil {
+				fv.initHexStateIfNeeded()
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexToggleRelOrigin()
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case gVKLeft:
+			if fv.viewMode == 3 && fv.parent.img != nil {
+				fv.initHexStateIfNeeded()
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexShiftPhase(-1)
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case gVKRight:
+			if fv.viewMode == 3 && fv.parent.img != nil {
+				fv.initHexStateIfNeeded()
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexShiftPhase(1)
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
 		case 0xBB, 0x6B: // Ctrl++ -> +10
-			if fv.viewMode <= 2 {
+			if fv.viewMode <= 3 {
 				fv.aplicarDeltaEntero(10)
 				return true
 			}
 		case 0xBD, 0x6D: // Ctrl+- -> -10
-			if fv.viewMode <= 2 {
+			if fv.viewMode <= 3 {
 				fv.aplicarDeltaEntero(-10)
 				return true
+			}
+		}
+		return false
+	}
+
+	// 3b. Navegación y edición completa en modo Hexdump (viewMode == 3)
+	if fv.viewMode == 3 {
+		if fv.parent.img == nil {
+			return false
+		}
+		fv.initHexStateIfNeeded()
+		if altDown && vk == gVKLeft {
+			fv.withActiveMapState(true, func() {
+				fv.parent.hexJumpBack()
+			})
+			fv.statusText = fv.parent.statusMsg
+			fv.sincronizarBarraEdicion()
+			if fv.hwnd != 0 {
+				fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+			}
+			return true
+		}
+		if vk == gVKEscape && fv.hexNibbleHas {
+			fv.hexNibbleHas = false
+			fv.sincronizarBarraEdicion()
+			if fv.hwnd != 0 {
+				fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+			}
+			return true
+		}
+		switch vk {
+		case gVKLeft, gVKRight, gVKUp, gVKDown, 0x21, 0x22: // Flechas + PageUp/PageDown
+			step := int64(fv.parent.hexStep())
+			var rowB int64
+			fv.withActiveMapState(false, func() {
+				rowB = int64(fv.parent.hexRowBytes(int(step)))
+			})
+			visR := int64(fv.hexViewRows)
+			if visR < 1 {
+				visR = 16
+			}
+			var delta int64
+			switch vk {
+			case gVKLeft:
+				delta = -step
+			case gVKRight:
+				delta = step
+			case gVKUp:
+				delta = -rowB
+			case gVKDown:
+				delta = rowB
+			case 0x21: // VK_PRIOR (PageUp)
+				delta = -visR * rowB
+			case 0x22: // VK_NEXT (PageDown)
+				delta = visR * rowB
+			}
+			moved := false
+			fv.withActiveMapState(true, func() {
+				moved = fv.parent.hexMoverSeleccion(delta, shiftDown)
+			})
+			if moved {
+				fv.sincronizarBarraEdicion()
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+			}
+			return true
+		case gVKReturn:
+			if !fv.abrirEdicionInlineHex("") && fv.edtValor != 0 {
+				fv.sincronizarBarraEdicion()
+				fnSetFocus.Call(uintptr(fv.edtValor))
+				fnSendMessageW.Call(uintptr(fv.edtValor), gEMSetSel, 0, ^uintptr(0))
+			}
+			return true
+		case 0x2E, 0x7A: // Del o F11 -> Restaurar original
+			fv.restaurarOriginal()
+			return true
+		case 0xBB, 0x6B: // + / Shift++
+			if shiftDown {
+				fv.aplicarAjustePct(1.0)
+			} else {
+				fv.aplicarDeltaEntero(1)
+			}
+			return true
+		case 0xBD, 0x6D: // - / Shift+-
+			if shiftDown {
+				fv.aplicarAjustePct(-1.0)
+			} else {
+				fv.aplicarDeltaEntero(-1)
+			}
+			return true
+		case 'M':
+			if !altDown {
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexAdjustCols(1)
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case 'W':
+			if !altDown {
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexAdjustCols(-1)
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case 'J':
+			if !altDown {
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexJumpPointerUnderCursor()
+				})
+				fv.statusText = fv.parent.statusMsg
+				fv.sincronizarBarraEdicion()
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case 'O':
+			if !altDown {
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexToggleLegend()
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case 'B':
+			if !altDown {
+				fv.withActiveMapState(true, func() {
+					fv.parent.hexToggleCellBars()
+				})
+				fv.statusText = fv.parent.statusMsg
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		default:
+			if !altDown {
+				if nib, okNib := vkToHexNibble(vk); okNib && !shiftDown {
+					multi := false
+					fv.withActiveMapState(false, func() {
+						multi = fv.parent.hexHasMultiSel()
+					})
+					if !fv.parent.viewDec && fv.parent.hexStep() == 1 && !multi {
+						handled := false
+						fv.withActiveMapState(true, func() {
+							handled = fv.parent.hexTeclearNibble(nib)
+						})
+						if handled {
+							fv.statusText = fv.parent.statusMsg
+							if !fv.hexNibbleHas {
+								fv.finalizarCambioMapa()
+							} else {
+								fv.sincronizarBarraEdicion()
+								if fv.hwnd != 0 {
+									fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+								}
+							}
+							return true
+						}
+					} else if fv.parent.viewDec {
+						if nib <= 9 {
+							return fv.abrirEdicionInlineHex(fmt.Sprintf("%d", nib))
+						}
+					} else {
+						return fv.abrirEdicionInlineHex(fmt.Sprintf("%X", nib))
+					}
+				} else if vk == 0x6A || (shiftDown && vk == '8') { // '*'
+					return fv.abrirEdicionInlineHex("*")
+				} else if (vk == 0x6F || vk == 0xBF) && !shiftDown { // '/'
+					return fv.abrirEdicionInlineHex("/")
+				}
 			}
 		}
 		return false
@@ -1343,25 +1964,64 @@ func (fv *floatViewWindowState) relayout() {
 		}
 	}
 	totalW := 4*btnW + pinW + 2*perW + closeW + 7*gap
+	widths := [8]int32{btnW, btnW, btnW, btnW, pinW, perW, perW, closeW}
+	topCtrls := [8]syscall.Handle{fv.btn2D, fv.btnChart, fv.btn3D, fv.btnHex, fv.btnPin, fv.btnSavePer, fv.btnLoadPer, fv.btnClose}
 	if totalW > innerW && innerW > 0 {
-		sc := float64(innerW-7*gap) / float64(4*btnW+pinW+2*perW+closeW)
-		btnW = int32(float64(btnW) * sc)
-		pinW = int32(float64(pinW) * sc)
-		perW = int32(float64(perW) * sc)
-		closeW = innerW - 7*gap - 4*btnW - pinW - 2*perW
+		// En anchos estrechos, medir cada botón por su texto real para evitar recortes
+		if gap > 3 {
+			gap = 3
+		}
+		if pad > 6 {
+			pad = 6
+			innerW = cw - 2*pad
+		}
+		var sumIndiv int32
+		if fv.parent != nil {
+			for i, bh := range topCtrls {
+				tw := fv.parent.medirTextoUI(getCtrlText(bh)) + 10
+				if tw < 44 {
+					tw = 44
+				}
+				widths[i] = tw
+				sumIndiv += tw
+			}
+		} else {
+			sumIndiv = 4*btnW + pinW + 2*perW + closeW
+		}
+		avail := innerW - 7*gap
+		if sumIndiv > avail && sumIndiv > 0 {
+			sc := float64(avail) / float64(sumIndiv)
+			var used int32
+			for i := 0; i < 7; i++ {
+				widths[i] = int32(float64(widths[i]) * sc)
+				used += widths[i]
+			}
+			widths[7] = avail - used
+		} else if avail > sumIndiv {
+			extra := (avail - sumIndiv) / 8
+			for i := 0; i < 8; i++ {
+				widths[i] += extra
+			}
+		}
+		xCur := pad
+		for i, bh := range topCtrls {
+			fnMoveWindow.Call(uintptr(bh), uintptr(xCur), uintptr(topY), uintptr(widths[i]), uintptr(btnH), 1)
+			xCur += widths[i] + gap
+		}
+	} else {
+		fnMoveWindow.Call(uintptr(fv.btn2D), uintptr(pad), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+		fnMoveWindow.Call(uintptr(fv.btnChart), uintptr(pad+btnW+gap), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+		fnMoveWindow.Call(uintptr(fv.btn3D), uintptr(pad+2*(btnW+gap)), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+		fnMoveWindow.Call(uintptr(fv.btnHex), uintptr(pad+3*(btnW+gap)), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
+		fnMoveWindow.Call(uintptr(fv.btnPin), uintptr(pad+4*(btnW+gap)), uintptr(topY), uintptr(pinW), uintptr(btnH), 1)
+
+		fnMoveWindow.Call(uintptr(fv.btnClose), uintptr(cw-pad-closeW), uintptr(topY), uintptr(closeW), uintptr(btnH), 1)
+		fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-gap-perW), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
+		fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-2*(gap+perW)), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
 	}
-	fnMoveWindow.Call(uintptr(fv.btn2D), uintptr(pad), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(fv.btnChart), uintptr(pad+btnW+gap), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(fv.btn3D), uintptr(pad+2*(btnW+gap)), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(fv.btnHex), uintptr(pad+3*(btnW+gap)), uintptr(topY), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(fv.btnPin), uintptr(pad+4*(btnW+gap)), uintptr(topY), uintptr(pinW), uintptr(btnH), 1)
 
-	fnMoveWindow.Call(uintptr(fv.btnClose), uintptr(cw-pad-closeW), uintptr(topY), uintptr(closeW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-gap-perW), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-2*(gap+perW)), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
-
-	// Fila 2: Barra de edición 2D (visible en Tabla 2D / Gráfica 2D / Vista 3D; oculta en Hexdump)
-	showEditBar := fv.viewMode <= 2
+	// Fila 2: Barra de edición propia (visible en Tabla 2D, Gráfica 2D, Vista 3D y Hexdump)
+	showEditBar := fv.viewMode <= 3
 	editBarVis := uintptr(gSWHide)
 	if showEditBar {
 		editBarVis = uintptr(gSWShow)
@@ -1514,7 +2174,7 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		edBg := darkenRGB(th.Bg, 0.12)
 		trC, tgC, tbC := th.Text.r, th.Text.g, th.Text.b
 		if syscall.Handle(lParam) == fv.edtCellInline && fv.inlineActive {
-			if fv.inlineKind == 1 {
+			if fv.inlineKind == 1 || fv.inlineKind == 3 {
 				trC, tgC, tbC = 0xE0, 0xF2, 0xFE
 			} else if fv.inlineKind == 2 {
 				trC, tgC, tbC = 0xD1, 0xFA, 0xE5
@@ -1605,12 +2265,242 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			fnSetFocus.Call(uintptr(hwnd))
 			return 0
 		}
+		if fv.viewMode == 3 && g != nil && g.img != nil && ptInGRect(x, y, fv.viewRect) {
+			fv.initHexStateIfNeeded()
+			vx := x - fv.viewRect.Left
+			vy := y - fv.viewRect.Top
+			// 1) Scrollbar vertical interactiva de Hexdump
+			if fv.vSBVisible && ptInGRect(vx, vy, fv.vSBRect) {
+				fnSetFocus.Call(uintptr(hwnd))
+				if vy >= fv.vSBThumbY1 && vy <= fv.vSBThumbY2 {
+					fv.vSBDragging = true
+					fv.vSBDragOffset = vy - fv.vSBThumbY1
+					fnSetCapture.Call(uintptr(hwnd))
+				} else {
+					thumbH := fv.vSBThumbY2 - fv.vSBThumbY1
+					rowPos := fv.posVerticalDesdeThumbY(vy - thumbH/2)
+					var rb uint64
+					fv.withActiveMapState(false, func() {
+						rb = uint64(g.hexRowBytes(g.hexStep()))
+					})
+					if rb < 1 {
+						rb = 16
+					}
+					fv.hexScrollOff = uint64(rowPos) * rb
+					fv.clampHexScroll()
+				}
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			// 2) Pills interactivas de la cabecera de Hexdump
+			if vy <= 30 {
+				if ptInGRect(vx, vy, fv.hexPillFind) {
+					g.abrirDialogoBusquedaValores()
+					return 0
+				}
+				if ptInGRect(vx, vy, fv.hexPillBin2D) {
+					var targetAddr, baseAddr uint64
+					fv.withActiveMapState(false, func() {
+						baseAddr = g.hexOriginAddr()
+						targetAddr = g.hexTopAddr()
+						if g.hexSelValid && g.hexSelEnd >= baseAddr {
+							targetAddr = g.hexSelEnd
+						}
+					})
+					if targetAddr >= baseAddr {
+						g.bin2DOff = targetAddr - baseAddr
+					}
+					g.viewBin2D = true
+					g.seleccionarTab(1)
+					if g.btnBin2D != 0 {
+						fnInvalidateRect.Call(uintptr(g.btnBin2D), 0, 1)
+					}
+					if g.canvas != 0 {
+						fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+					}
+					fv.statusText = fmt.Sprintf(tr("st_bin2d_sync", "Vista 2D Bin completa @ 0x%06X (rueda: desplazar, Ctrl+rueda: zoom, arrastrar+K: crear mapa)"), baseAddr+g.bin2DOff)
+					g.notificarVistasFlotantes()
+					return 0
+				}
+				handledPill := false
+				broadcastGlobal := false
+				fv.withActiveMapState(true, func() {
+					switch {
+					case ptInGRect(vx, vy, fv.hexPillLeg):
+						g.hexToggleLegend()
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillPtr):
+						g.hexJumpPointerUnderCursor()
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillOrig):
+						g.hexToggleRelOrigin()
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillBar):
+						g.hexToggleCellBars()
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillPadZeros):
+						g.hexTogglePadZeros()
+						handledPill = true
+						broadcastGlobal = true
+					case ptInGRect(vx, vy, fv.hexPillRows):
+						g.hexCycleRowDensity()
+						handledPill = true
+						broadcastGlobal = true
+					case ptInGRect(vx, vy, fv.hexPillColsDec):
+						g.hexAdjustCols(-1)
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillColsInc):
+						g.hexAdjustCols(1)
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillMaps):
+						g.hexHideMapHighlight = !g.hexHideMapHighlight
+						handledPill = true
+					case ptInGRect(vx, vy, fv.hexPillSelMode):
+						g.hexToggleSelMode()
+						handledPill = true
+					}
+				})
+				if handledPill {
+					fnSetFocus.Call(uintptr(hwnd))
+					fv.statusText = g.statusMsg
+					fv.sincronizarBarraEdicion()
+					if broadcastGlobal {
+						if g.canvas != 0 {
+							fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+						}
+						g.notificarVistasFlotantes()
+					} else {
+						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+					}
+					return 0
+				}
+			}
+			// 3) Etiquetas clicables de mapas dentro del Hexdump
+			for _, mh := range fv.hexMapHitSpans {
+				if ptInGRect(vx, vy, mh.rect) {
+					fnSetFocus.Call(uintptr(hwnd))
+					fv.withActiveMapState(true, func() {
+						st := uint64(g.hexStep())
+						endA := mh.start
+						if mh.end >= mh.start+st {
+							endA = mh.end - st
+						}
+						g.hexSelStart = g.hexAlignAddr(mh.start, int(st))
+						g.hexSelEnd = g.hexAlignAddr(endA, int(st))
+						g.hexSelValid = true
+						g.hexNibbleHas = false
+					})
+					fv.statusText = fmt.Sprintf("Hexdump: %s (0x%06X..0x%06X)", mh.name, mh.start, fv.hexSelEnd)
+					fv.sincronizarBarraEdicion()
+					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+					return 0
+				}
+			}
+			// 4) Minimapa vertical lateral derecho
+			if fv.hexMiniRect.Right > fv.hexMiniRect.Left &&
+				vx >= fv.hexMiniRect.Left-1 && vx <= fv.hexMiniRect.Right+1 &&
+				vy >= fv.hexMiniRect.Top && vy <= fv.hexMiniRect.Bottom {
+				fnSetFocus.Call(uintptr(hwnd))
+				fv.hexMiniDragging = true
+				fv.withActiveMapState(true, func() {
+					g.hexSaltarPorMinimapa(vy)
+				})
+				fnSetCapture.Call(uintptr(hwnd))
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			// 5) Columna izquierda de dirección: selecciona la fila completa ("hilera")
+			if vx < uiHexStartX() && vy >= uiHexTopY() && fv.hexViewRows > 0 {
+				shiftDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKShift); return rv }()) < 0
+				selRowOK := false
+				fv.withActiveMapState(true, func() {
+					rowH := g.hexViewRowH
+					if rowH <= 0 {
+						rowH = g.hexEffectiveRowH()
+					}
+					row := int((vy - uiHexTopY()) / rowH)
+					if row < 0 || row >= g.hexViewRows {
+						return
+					}
+					step := g.hexStep()
+					perRow := g.hexColsPerRow(step)
+					rowBytes := uint64(perRow * step)
+					rowStart := g.hexViewAddr + uint64(row)*rowBytes
+					rowEnd := rowStart + uint64((perRow-1)*step)
+					for rowEnd > rowStart && !g.hexAddrReadable(rowEnd, step) {
+						rowEnd -= uint64(step)
+					}
+					if g.hexAddrReadable(rowStart, step) {
+						if shiftDown && g.hexSelValid {
+							g.hexSelEnd = rowEnd
+						} else {
+							g.hexSelStart = rowStart
+							g.hexSelEnd = rowEnd
+							g.hexSelValid = true
+						}
+						g.hexNibbleHas = false
+						selRowOK = true
+					}
+				})
+				if selRowOK {
+					fnSetFocus.Call(uintptr(hwnd))
+					fv.hexDragging = true
+					fnSetCapture.Call(uintptr(hwnd))
+					fv.sincronizarBarraEdicion()
+					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+					return 0
+				}
+			}
+			// 6) Clic en celda individual (o Shift+clic / arrastre de bloque rectangular/lineal)
+			shiftDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKShift); return rv }()) < 0
+			hitOK := false
+			fv.withActiveMapState(true, func() {
+				if addr, ok := g.hexHitTest(vx, vy, false); ok {
+					if shiftDown && g.hexSelValid {
+						g.hexSelEnd = addr
+					} else {
+						g.hexSelStart = addr
+						g.hexSelEnd = addr
+						g.hexSelValid = true
+					}
+					g.hexNibbleHas = false
+					hitOK = true
+				}
+			})
+			if hitOK {
+				fnSetFocus.Call(uintptr(hwnd))
+				fv.hexDragging = true
+				fnSetCapture.Call(uintptr(hwnd))
+				fv.sincronizarBarraEdicion()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			fnSetFocus.Call(uintptr(hwnd))
+			return 0
+		}
 	case gWMMouseMove:
 		x := int32(int16(lParam & 0xFFFF))
 		y := int32(int16((lParam >> 16) & 0xFFFF))
 		vx := x - fv.viewRect.Left
 		vy := y - fv.viewRect.Top
 		if fv.vSBDragging {
+			if fv.viewMode == 3 && g != nil && g.img != nil {
+				newRow := fv.posVerticalDesdeThumbY(vy - fv.vSBDragOffset)
+				var rb uint64
+				fv.withActiveMapState(false, func() {
+					rb = uint64(g.hexRowBytes(g.hexStep()))
+				})
+				if rb < 1 {
+					rb = 16
+				}
+				newOff := uint64(newRow) * rb
+				if newOff != fv.hexScrollOff {
+					fv.hexScrollOff = newOff
+					fv.clampHexScroll()
+					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				}
+				return 0
+			}
 			newPos := int(fv.posVerticalDesdeThumbY(vy - fv.vSBDragOffset))
 			if newPos != fv.gridRowOff {
 				fv.gridRowOff = newPos
@@ -1624,6 +2514,51 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			if newPos != fv.gridColOff {
 				fv.gridColOff = newPos
 				fv.clampGridScroll()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+			return 0
+		}
+		if fv.hexMiniDragging && fv.viewMode == 3 && g != nil && g.img != nil {
+			fv.withActiveMapState(true, func() {
+				g.hexSaltarPorMinimapa(vy)
+			})
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+		if fv.hexDragging && fv.viewMode == 3 && g != nil && g.img != nil {
+			changed := false
+			fv.withActiveMapState(true, func() {
+				if vx < uiHexStartX() && g.hexViewRows > 0 {
+					rowH := g.hexViewRowH
+					if rowH <= 0 {
+						rowH = g.hexEffectiveRowH()
+					}
+					row := int((vy - uiHexTopY()) / rowH)
+					if row < 0 {
+						row = 0
+					} else if row >= g.hexViewRows {
+						row = g.hexViewRows - 1
+					}
+					step := g.hexStep()
+					perRow := g.hexColsPerRow(step)
+					rowBytes := uint64(perRow * step)
+					rowEnd := g.hexViewAddr + uint64(row)*rowBytes + uint64((perRow-1)*step)
+					for rowEnd > g.hexViewAddr+uint64(row)*rowBytes && !g.hexAddrReadable(rowEnd, step) {
+						rowEnd -= uint64(step)
+					}
+					if g.hexAddrReadable(rowEnd, step) && rowEnd != g.hexSelEnd {
+						g.hexSelEnd = rowEnd
+						changed = true
+					}
+					return
+				}
+				if addr, ok := g.hexHitTest(vx, vy, true); ok && addr != g.hexSelEnd {
+					g.hexSelEnd = addr
+					changed = true
+				}
+			})
+			if changed {
+				fv.sincronizarBarraEdicion()
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			}
 			return 0
@@ -1662,6 +2597,27 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			fv.vSBDragging = false
 			fv.hSBDragging = false
 			fnReleaseCapture.Call()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+		if fv.hexMiniDragging {
+			fv.hexMiniDragging = false
+			fnReleaseCapture.Call()
+			return 0
+		}
+		if fv.hexDragging {
+			fv.hexDragging = false
+			fnReleaseCapture.Call()
+			fv.withActiveMapState(false, func() {
+				if lo, _, cnt, _, ok := g.hexSelRange(); ok {
+					if cnt > 1 {
+						rCnt, cCnt := g.hexSelBlockDims()
+						fv.statusText = fmt.Sprintf(tr("st_hex_block_sel", "Hexdump block %dx%d (%d cells) — type value, +/-, Shift+/-, Alt+Wheel or Enter"), rCnt, cCnt, cnt)
+					} else {
+						fv.statusText = fmt.Sprintf(tr("st_hex_cell_direct", "Hexdump cell 0x%06X — type value, +/-, Alt+Wheel, double-click or Enter"), lo)
+					}
+				}
+			})
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
@@ -1710,6 +2666,41 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				}
 			}
 		}
+		if fv.viewMode == 3 && g != nil && g.img != nil && ptInGRect(x, y, fv.viewRect) {
+			fv.initHexStateIfNeeded()
+			vx := x - fv.viewRect.Left
+			vy := y - fv.viewRect.Top
+			// Doble clic en píldora lateral de mapa abre ese mapa en Tabla 2D dentro de esta ventana flotante
+			for _, mh := range fv.hexMapHitSpans {
+				if ptInGRect(vx, vy, mh.rect) {
+					fv.abrirMapaEnTabla2DFlotante(mh.charIdx)
+					return 0
+				}
+			}
+			var hitAddr uint64
+			hitOK := false
+			fv.withActiveMapState(true, func() {
+				if addr, ok := g.hexHitTest(vx, vy, false); ok {
+					if !(g.hexSelValid && g.hexAddrInSelection(addr) && g.hexHasMultiSel()) {
+						g.hexSelStart = addr
+						g.hexSelEnd = addr
+						g.hexSelValid = true
+					}
+					g.hexNibbleHas = false
+					hitAddr = addr
+					hitOK = true
+				}
+			})
+			if hitOK {
+				fv.sincronizarBarraEdicion()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				if !fv.abrirEdicionInlineHexEn(hitAddr, "") && fv.edtValor != 0 {
+					fnSetFocus.Call(uintptr(fv.edtValor))
+					fnSendMessageW.Call(uintptr(fv.edtValor), gEMSetSel, 0, ^uintptr(0))
+				}
+				return 0
+			}
+		}
 	case gWMRButtonUp:
 		x := int32(int16(lParam & 0xFFFF))
 		y := int32(int16((lParam >> 16) & 0xFFFF))
@@ -1717,7 +2708,70 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			fv.mostrarMenuContextual(x, y)
 			return 0
 		}
+		if fv.viewMode == 3 && g != nil && g.img != nil && ptInGRect(x, y, fv.viewRect) {
+			fv.initHexStateIfNeeded()
+			vx := x - fv.viewRect.Left
+			vy := y - fv.viewRect.Top
+			fv.hexContextMapIdx = -1
+			for _, mh := range fv.hexMapHitSpans {
+				if ptInGRect(vx, vy, mh.rect) {
+					fv.hexContextMapIdx = mh.charIdx
+					break
+				}
+			}
+			if fv.hexContextMapIdx < 0 {
+				fv.withActiveMapState(false, func() {
+					if addr, ok := g.hexHitTest(vx, vy, false); ok {
+						fv.hexContextMapIdx = g.buscarMapaEnDireccionHex(addr)
+					}
+				})
+			}
+			fv.mostrarMenuContextualHex(x, y)
+			return 0
+		}
 	case gWMMouseWhl:
+		if fv.viewMode == 3 && g != nil && g.img != nil {
+			fv.initHexStateIfNeeded()
+			ctrlDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKControl); return rv }()) < 0
+			altDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(0x12); return rv }()) < 0
+			shiftDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKShift); return rv }()) < 0
+			delta := int16((wParam >> 16) & 0xFFFF)
+			if altDown && !ctrlDown {
+				fv.cancelarEdicionInline()
+				if shiftDown {
+					if delta > 0 {
+						fv.aplicarAjustePct(1.0)
+					} else {
+						fv.aplicarAjustePct(-1.0)
+					}
+				} else {
+					if delta > 0 {
+						fv.aplicarDeltaEntero(1)
+					} else {
+						fv.aplicarDeltaEntero(-1)
+					}
+				}
+				return 0
+			}
+			fv.cancelarEdicionInline()
+			var stepScroll uint64
+			fv.withActiveMapState(false, func() {
+				stepScroll = uint64(4 * g.hexRowBytes(g.hexStep()))
+			})
+			if stepScroll == 0 {
+				stepScroll = 64
+			}
+			if delta < 0 {
+				fv.hexScrollOff += stepScroll
+			} else if fv.hexScrollOff >= stepScroll {
+				fv.hexScrollOff -= stepScroll
+			} else {
+				fv.hexScrollOff = 0
+			}
+			fv.clampHexScroll()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
 		if fv.viewMode == 0 && g != nil {
 			ctrlDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKControl); return rv }()) < 0
 			altDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(0x12); return rv }()) < 0
@@ -1815,6 +2869,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						}
 						drawTextAt(vHandle, g.fontMono, hdr, hx, 0, vw-10, 30, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 					}
+					if fv.viewMode == 3 {
+						fv.initHexStateIfNeeded()
+					}
 					fv.withActiveMapState(true, func() {
 						g.resetCanvasScrollbars()
 						switch fv.viewMode {
@@ -1904,7 +2961,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idFltBtnHex:
 			fv.cancelarEdicionInline()
 			fv.viewMode = 3
+			fv.initHexStateIfNeeded()
 			fv.relayout()
+			fv.sincronizarBarraEdicion()
 			fv.redrawHeaderAndCanvas()
 			_ = guardarPerspectivaActual(g, "")
 			return 0
@@ -1930,6 +2989,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuCopiar:
 			fv.copiarSeleccion()
 			return 0
+		case idMenuCopiarDir:
+			fv.copiarDireccion()
+			return 0
 		case idMenuPegar:
 			fv.pegarPortapapeles()
 			return 0
@@ -1944,6 +3006,65 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			return 0
 		case idMenuRevertMap:
 			fv.revertirMapaCompleto()
+			return 0
+		case idMenuHexToggleSelMode:
+			fv.withActiveMapState(true, func() {
+				g.hexToggleSelMode()
+			})
+			fv.statusText = g.statusMsg
+			fv.sincronizarBarraEdicion()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idMenuHexRelOrig:
+			fv.withActiveMapState(true, func() {
+				g.hexToggleRelOrigin()
+			})
+			fv.statusText = g.statusMsg
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idMenuHexJumpPtr:
+			fv.withActiveMapState(true, func() {
+				g.hexJumpPointerUnderCursor()
+			})
+			fv.statusText = g.statusMsg
+			fv.sincronizarBarraEdicion()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idMenuHexJumpBack:
+			fv.withActiveMapState(true, func() {
+				g.hexJumpBack()
+			})
+			fv.statusText = g.statusMsg
+			fv.sincronizarBarraEdicion()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idMenuHexCellBars:
+			fv.withActiveMapState(true, func() {
+				g.hexToggleCellBars()
+			})
+			fv.statusText = g.statusMsg
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idMenuHexLegend:
+			fv.withActiveMapState(true, func() {
+				g.hexToggleLegend()
+			})
+			fv.statusText = g.statusMsg
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		case idMenuHexOpenMap2D:
+			if fv.hexContextMapIdx >= 0 {
+				idx := fv.hexContextMapIdx
+				fv.hexContextMapIdx = -1
+				fv.abrirMapaEnTabla2DFlotante(idx)
+			}
+			return 0
+		case idMenuHexOpenMapPin:
+			if fv.hexContextMapIdx >= 0 {
+				idx := fv.hexContextMapIdx
+				fv.hexContextMapIdx = -1
+				g.abrirVistaFlotanteMapa(0, idx, nil)
+			}
 			return 0
 		case idFltBtnPin:
 			fv.cancelarEdicionInline()
@@ -1977,6 +3098,9 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			} else if len(p.FloatViews) > 0 {
 				r := p.FloatViews[0].Rect
 				fv.viewMode = p.FloatViews[0].ViewMode
+				if fv.viewMode == 3 {
+					fv.initHexStateIfNeeded()
+				}
 				if r[2]-r[0] >= 480 && r[3]-r[1] >= 320 {
 					fnMoveWindow.Call(uintptr(hwnd), uintptr(r[0]), uintptr(r[1]), uintptr(r[2]-r[0]), uintptr(r[3]-r[1]), 1)
 				}
@@ -2008,6 +3132,26 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 	}
 	r, _, _ := fnDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
 	return r
+}
+
+func (fv *floatViewWindowState) abrirMapaEnTabla2DFlotante(charIdx int) {
+	if fv == nil || fv.parent == nil || fv.parent.ecu == nil || charIdx < 0 || charIdx >= len(fv.parent.ecu.Caracteristicas) {
+		return
+	}
+	fv.cancelarEdicionInline()
+	fv.pinnedCharIdx = charIdx
+	fv.viewMode = 0
+	fv.selMask = nil
+	fv.selRow, fv.selCol = 0, 0
+	fv.selRowStart, fv.selColStart = 0, 0
+	fv.gridRowOff, fv.gridColOff = 0, 0
+	mc := &fv.parent.ecu.Caracteristicas[charIdx]
+	setCtrlText(fv.hwnd, fmt.Sprintf("%s (%s) — Binols %s", mc.Nombre, formatDimsShort(mc.Dims), binols.AppVersion))
+	setCtrlText(fv.btnPin, fv.pinButtonLabel())
+	fnInvalidateRect.Call(uintptr(fv.btnPin), 0, 1)
+	fv.relayout()
+	fv.sincronizarBarraEdicion()
+	fv.redrawHeaderAndCanvas()
 }
 
 func (fv *floatViewWindowState) redrawHeaderAndCanvas() {
