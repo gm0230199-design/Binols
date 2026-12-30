@@ -120,7 +120,13 @@ func DetectarOBDUnlock(img *MemoryImage) []OBDUnlockFinding {
 	if len(img.Segmentos) > 0 {
 		base = img.Segmentos[0].Inicio
 	}
-	buf := img.ABin()
+	return detectarOBDUnlockBuf(img.ABin(), base)
+}
+
+func detectarOBDUnlockBuf(buf []byte, base uint64) []OBDUnlockFinding {
+	if len(buf) < 64 {
+		return nil
+	}
 	var findings []OBDUnlockFinding
 
 	for _, rule := range obdUnlockRules {

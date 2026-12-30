@@ -1,8 +1,10 @@
 //go:build windows
 
 // Multi-Monitor Detachable / Floating Native Win32 Views & Workspace Perspectives (M4)
-// for Binols 7.2.2 — zero Qt6 overhead, pure Win32 top-level windows draggable across
-// monitors, live-synchronized with main editor edits & cursor.
+// for Binols — zero Qt6 overhead, pure Win32 top-level windows draggable across
+// monitors, live-synchronized with main editor edits & cursor, with full interactive
+// 2D Table editing (cell bar, inline cell & axis edit, range selection, keyboard,
+// scrollbars, context menu, Undo/Redo).
 //
 // Co-Developer: pucho
 // License: PolyForm-Noncommercial-1.0.0 (see LICENSE in repository root)
@@ -13,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -31,6 +34,13 @@ const (
 	idFltBtnLoadPer = 4285
 	idFltBtnClose   = 4286
 	idFltBtnPin     = 4287
+
+	idFltEdtValor    = 4288
+	idFltBtnApply    = 4289
+	idFltBtnPlusPct  = 4290
+	idFltBtnMinusPct = 4291
+	idFltBtnOrig     = 4292
+	idFltEdtInline   = 4293
 )
 
 // WorkspacePerspective persiste las geometrías de ventana principal, docks y vistas flotantes multi-monitor.
@@ -67,10 +77,76 @@ type floatViewWindowState struct {
 	btnSavePer syscall.Handle
 	btnLoadPer syscall.Handle
 	btnClose   syscall.Handle
-	viewRect   gRect
+
+	// Barra de edición 2D propia de la ventana desacoplada
+	lblValor      syscall.Handle
+	edtValor      syscall.Handle
+	btnAplicar    syscall.Handle
+	btnMasPct     syscall.Handle
+	btnMenosPct   syscall.Handle
+	btnRestaurar  syscall.Handle
+	lblSelInfo    syscall.Handle
+	edtCellInline syscall.Handle
+
+	viewRect gRect
+
+	// Estado independiente de selección, scroll y layout 2D para esta ventana flotante
+	selRow      int
+	selCol      int
+	selRowStart int
+	selColStart int
+	selMask     map[[2]int]bool
+	gridRowOff  int
+	gridColOff  int
+	zoom2D      float64
+	drag2D      bool
+
+	gridOriginX      int32
+	gridOriginY      int32
+	gridCellW        int32
+	gridCellH        int32
+	gridRows         int
+	gridCols         int
+	gridTotalR       int
+	gridTotalC       int
+	gridRowHdrLeft   int32
+	gridColHdrTop    int32
+	gridAxisXBandTop int32
+	gridAxisXBandBot int32
+	gridAxisYBandR   int32
+
+	// Editor inline directo sobre celdas y ejes X/Y
+	inlineActive   bool
+	inlineKind     int // 0=celda 2D, 1=eje X, 2=eje Y
+	inlineRow      int
+	inlineCol      int
+	inlineIdx      int
+	inlineLocalBox gRect
+
+	// Scrollbars de la tabla 2D dentro de viewRect (coordenadas locales del sub-buffer)
+	vSBVisible    bool
+	vSBDragging   bool
+	vSBRect       gRect
+	vSBThumbY1    int32
+	vSBThumbY2    int32
+	vSBPos        int64
+	vSBVis        int64
+	vSBTotal      int64
+	vSBDragOffset int32
+
+	hSBVisible    bool
+	hSBDragging   bool
+	hSBRect       gRect
+	hSBThumbX1    int32
+	hSBThumbX2    int32
+	hSBPos        int64
+	hSBVis        int64
+	hSBTotal      int64
+	hSBDragOffset int32
 }
 
 var activeFloatViews []*floatViewWindowState
+var floatMapCtxDepth int
 
 func rutaPerspectivasBinols() string {
 	dir, err := os.UserConfigDir()
@@ -82,11 +158,19 @@ func rutaPerspectivasBinols() string {
 
 // notificarVistasFlotantes repinta en tiempo real todas las vistas desacopladas multi-monitor.
 func (g *guiAppState) notificarVistasFlotantes() {
+	if floatMapCtxDepth > 0 {
+		return
+	}
+	foc, _, _ := fnGetFocus.Call()
+	focH := syscall.Handle(foc)
 	for _, fv := range activeFloatViews {
 		if fv != nil && fv.hwnd != 0 {
 			if fv.pinnedCharIdx < 0 && g != nil && g.ecu != nil && g.selCharIdx >= 0 && g.selCharIdx < len(g.ecu.Caracteristicas) {
 				mc := &g.ecu.Caracteristicas[g.selCharIdx]
 				setCtrlText(fv.hwnd, fmt.Sprintf("%s (%s) — Binols %s", mc.Nombre, formatDimsShort(mc.Dims), binols.AppVersion))
+			}
+			if !fv.inlineActive && focH != fv.edtValor {
+				fv.sincronizarBarraEdicion()
 			}
 			fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
 			fnUpdateWindow.Call(uintptr(fv.hwnd))
@@ -103,13 +187,14 @@ func (g *guiAppState) abrirVistaFlotante(initialMode int, customRect *[4]int32) 
 }
 
 // abrirVistaFlotanteMapa abre una ventana flotante independiente; si pinCharIdx >= 0, fija ese mapa
-// para permitir ver 2, 3 o más mapas distintos simultáneamente (K18).
+// para permitir ver y editar 2, 3 o más mapas distintos simultáneamente (K18).
 func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, customRect *[4]int32) {
 	cls := utf16Ptr("BinolsFloatViewClass")
 	hCur, _, _ := fnLoadCursorW.Call(0, gIDCArrow)
 	hIconBig, hIconSm := crearIconosPikachu()
 	wc := gWndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		style:         0x0008, // CS_DBLCLKS
 		lpfnWndProc:   syscall.NewCallback(floatViewWndProc),
 		hInstance:     g.hInst,
 		hIcon:         hIconBig,
@@ -127,10 +212,18 @@ func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, cu
 		parent:        g,
 		viewMode:      initialMode,
 		pinnedCharIdx: pinCharIdx,
+		zoom2D:        1.0,
+	}
+	// Si abre sobre el mismo mapa activo, heredar cursor inicial del mapa principal
+	if g != nil && (pinCharIdx < 0 || pinCharIdx == g.selCharIdx) {
+		fv.selRow = g.selRow
+		fv.selCol = g.selCol
+		fv.selRowStart = g.selRowStart
+		fv.selColStart = g.selColStart
 	}
 
-	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	baseW, baseH := uiClampClientToScreen(uiPx32(1040), uiPx32(560))
+	style := uint32(gWSOverlappedWindow | gWSClipChildren)
+	baseW, baseH := uiClampClientToScreen(uiPx32(1040), uiPx32(580))
 	w, h := ajustarTamanoVentanaCliente(baseW, baseH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, w, h)
 	if customRect == nil {
@@ -178,14 +271,24 @@ func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, cu
 	activarBarraTituloOscura(fv.hwnd)
 	aplicarIconoVentanaPikachu(fv.hwnd, hIconBig, hIconSm)
 
-	mkBtn := func(txt string, x, y, w, h int32, id uintptr) syscall.Handle {
+	mkBtn := func(txt string, x, y, bw, bh int32, id uintptr) syscall.Handle {
 		ch, _, _ := fnCreateWindowExW.Call(0,
 			uintptr(unsafe.Pointer(utf16Ptr("BUTTON"))),
 			uintptr(unsafe.Pointer(utf16Ptr(txt))),
 			gWSChild|gWSVisible|gWSTabStop|gBSOwnerDraw,
-			uintptr(x), uintptr(y), uintptr(w), uintptr(h),
+			uintptr(x), uintptr(y), uintptr(bw), uintptr(bh),
 			uintptr(fv.hwnd), id, uintptr(g.hInst), 0)
 		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
+		return syscall.Handle(ch)
+	}
+	mkLbl := func(txt string, font syscall.Handle) syscall.Handle {
+		ch, _, _ := fnCreateWindowExW.Call(0,
+			uintptr(unsafe.Pointer(utf16Ptr("STATIC"))),
+			uintptr(unsafe.Pointer(utf16Ptr(txt))),
+			gWSChild|gWSVisible|gSSLeft|0x0200, // SS_CENTERIMAGE
+			0, 0, 80, 22,
+			uintptr(fv.hwnd), 0, uintptr(g.hInst), 0)
+		fnSendMessageW.Call(ch, gWMSetFont, uintptr(font), 1)
 		return syscall.Handle(ch)
 	}
 
@@ -198,9 +301,39 @@ func (g *guiAppState) abrirVistaFlotanteMapa(initialMode int, pinCharIdx int, cu
 	fv.btnLoadPer = mkBtn(tr("flt_load_per", "Load Perspective"), 720, 10, 146, 28, idFltBtnLoadPer)
 	fv.btnClose = mkBtn(tr("btn_close", "Close"), 872, 10, 96, 28, idFltBtnClose)
 
+	// Barra de edición 2D propia (Valor celda + Aplicar + +1% + -1% + Orig + Sel info)
+	fv.lblValor = mkLbl(tr("cell_val", "Valor celda:"), g.fontUI)
+	edtH, _, _ := fnCreateWindowExW.Call(0,
+		uintptr(unsafe.Pointer(utf16Ptr("EDIT"))),
+		uintptr(unsafe.Pointer(utf16Ptr(""))),
+		gWSChild|gWSVisible|gWSTabStop|gWSBorder|gESAutoHScroll,
+		0, 0, 110, 24,
+		uintptr(fv.hwnd), idFltEdtValor, uintptr(g.hInst), 0)
+	fv.edtValor = syscall.Handle(edtH)
+	fnSendMessageW.Call(edtH, gWMSetFont, uintptr(g.fontMono), 1)
+	fv.btnAplicar = mkBtn(tr("apply", "Aplicar"), 0, 0, 74, 24, idFltBtnApply)
+	fv.btnMasPct = mkBtn("+1%", 0, 0, 44, 24, idFltBtnPlusPct)
+	fv.btnMenosPct = mkBtn("-1%", 0, 0, 44, 24, idFltBtnMinusPct)
+	fv.btnRestaurar = mkBtn("Orig", 0, 0, 54, 24, idFltBtnOrig)
+	fv.lblSelInfo = mkLbl("", g.fontMono)
+
+	// Editor inline directo sobre celdas y ejes X/Y (oculto hasta doble clic / Enter / tecleo)
+	inlH, _, _ := fnCreateWindowExW.Call(0,
+		uintptr(unsafe.Pointer(utf16Ptr("EDIT"))),
+		uintptr(unsafe.Pointer(utf16Ptr(""))),
+		uintptr(gWSChild|gESCenter|gESAutoHScroll),
+		0, 0, 60, 18,
+		uintptr(fv.hwnd), idFltEdtInline, uintptr(g.hInst), 0)
+	fv.edtCellInline = syscall.Handle(inlH)
+	if inlH != 0 {
+		fnSendMessageW.Call(inlH, gWMSetFont, uintptr(g.fontUI), 1)
+	}
+
 	fv.relayout()
+	fv.sincronizarBarraEdicion()
 	fnShowWindow.Call(uintptr(fv.hwnd), gSWShow)
 	fnUpdateWindow.Call(uintptr(fv.hwnd))
+	fnSetFocus.Call(uintptr(fv.hwnd))
 }
 
 func (fv *floatViewWindowState) pinButtonLabel() string {
@@ -220,6 +353,54 @@ func (fv *floatViewWindowState) activeMapIndex() int {
 	return -1
 }
 
+func (fv *floatViewWindowState) activeMapDims() (int, int) {
+	if fv == nil || fv.parent == nil || fv.parent.ecu == nil {
+		return 0, 0
+	}
+	idx := fv.activeMapIndex()
+	if idx < 0 || idx >= len(fv.parent.ecu.Caracteristicas) {
+		return 0, 0
+	}
+	c := &fv.parent.ecu.Caracteristicas[idx]
+	rows, cols := 1, 1
+	if len(c.Dims) >= 2 && c.Dims[0] > 0 && c.Dims[1] > 0 {
+		rows, cols = c.Dims[0], c.Dims[1]
+	} else if len(c.Dims) == 1 && c.Dims[0] > 0 {
+		rows, cols = 1, c.Dims[0]
+	}
+	if rows > 64 {
+		rows = 64
+	}
+	if cols > 64 {
+		cols = 64
+	}
+	if fv.parent.viewTranspose && fv.viewMode <= 2 {
+		rows, cols = cols, rows
+	}
+	return rows, cols
+}
+
+func (fv *floatViewWindowState) clampSelection() {
+	rows, cols := fv.activeMapDims()
+	if rows <= 0 || cols <= 0 {
+		fv.selRow, fv.selCol, fv.selRowStart, fv.selColStart = 0, 0, 0, 0
+		return
+	}
+	clamp := func(v, maxV int) int {
+		if v < 0 {
+			return 0
+		}
+		if v >= maxV {
+			return maxV - 1
+		}
+		return v
+	}
+	fv.selRow = clamp(fv.selRow, rows)
+	fv.selCol = clamp(fv.selCol, cols)
+	fv.selRowStart = clamp(fv.selRowStart, rows)
+	fv.selColStart = clamp(fv.selColStart, cols)
+}
+
 func findFloatViewByHwnd(hwnd syscall.Handle) *floatViewWindowState {
 	for _, fv := range activeFloatViews {
 		if fv != nil && fv.hwnd == hwnd {
@@ -227,6 +408,887 @@ func findFloatViewByHwnd(hwnd syscall.Handle) *floatViewWindowState {
 		}
 	}
 	return nil
+}
+
+// findFloatViewByDescendant identifica si un HWND (ventana o control hijo EDIT/BUTTON/STATIC)
+// pertenece a una ventana flotante activa, para enrutar teclado sin tocar la ventana principal.
+func findFloatViewByDescendant(hwnd syscall.Handle) *floatViewWindowState {
+	if hwnd == 0 || len(activeFloatViews) == 0 {
+		return nil
+	}
+	for _, fv := range activeFloatViews {
+		if fv == nil || fv.hwnd == 0 {
+			continue
+		}
+		if hwnd == fv.hwnd || hwnd == fv.edtValor || hwnd == fv.edtCellInline ||
+			hwnd == fv.btn2D || hwnd == fv.btnChart || hwnd == fv.btn3D || hwnd == fv.btnHex ||
+			hwnd == fv.btnPin || hwnd == fv.btnSavePer || hwnd == fv.btnLoadPer || hwnd == fv.btnClose ||
+			hwnd == fv.btnAplicar || hwnd == fv.btnMasPct || hwnd == fv.btnMenosPct || hwnd == fv.btnRestaurar ||
+			hwnd == fv.lblValor || hwnd == fv.lblSelInfo {
+			return fv
+		}
+	}
+	return nil
+}
+
+// withActiveMapState ejecuta fn en el contexto del mapa, selección, scroll y zoom de esta
+// ventana flotante sin perder ni corromper el estado de la ventana principal.
+func (fv *floatViewWindowState) withActiveMapState(writeBack bool, fn func()) {
+	if fv == nil || fv.parent == nil || fn == nil {
+		return
+	}
+	g := fv.parent
+	fv.clampSelection()
+	if fv.zoom2D < 0.70 || fv.zoom2D > 1.80 {
+		fv.zoom2D = 1.0
+	}
+
+	// Guardar estado completo de la ventana principal
+	oldCharIdx := g.selCharIdx
+	oldTab := g.tabActiva
+	oldTri := g.triViewActive
+	oldSelR, oldSelC := g.selRow, g.selCol
+	oldSelRS, oldSelCS := g.selRowStart, g.selColStart
+	oldMask := g.selMask
+	oldRowOff, oldColOff := g.gridRowOff, g.gridColOff
+	oldZoom := g.zoom2D
+	oldOrigX, oldOrigY := g.gridOriginX, g.gridOriginY
+	oldCellW, oldCellH := g.gridCellW, g.gridCellH
+	oldRows, oldCols := g.gridRows, g.gridCols
+	oldTotR, oldTotC := g.gridTotalR, g.gridTotalC
+	oldRowHdrL, oldColHdrT := g.gridRowHdrLeft, g.gridColHdrTop
+	oldAxXT, oldAxXB, oldAxYR := g.gridAxisXBandTop, g.gridAxisXBandBot, g.gridAxisYBandR
+	oldInlAct, oldInlBox, oldInlKind := g.inlineCellActive, g.inlineBoxRect, g.inlineEditKind
+	oldVSBVis, oldVSBRect, oldVSBT1, oldVSBT2 := g.vSBVisible, g.vSBRect, g.vSBThumbY1, g.vSBThumbY2
+	oldVSBPos, oldVSBVisN, oldVSBTot, oldVSBDrag := g.vSBPos, g.vSBVis, g.vSBTotal, g.vSBDragging
+	oldHSBVis, oldHSBRect, oldHSBT1, oldHSBT2 := g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2
+	oldHSBPos, oldHSBVisN, oldHSBTot, oldHSBDrag := g.hSBPos, g.hSBVis, g.hSBTotal, g.hSBDragging
+
+	floatMapCtxDepth++
+	defer func() {
+		floatMapCtxDepth--
+		if writeBack {
+			fv.selRow, fv.selCol = g.selRow, g.selCol
+			fv.selRowStart, fv.selColStart = g.selRowStart, g.selColStart
+			fv.selMask = g.selMask
+			fv.gridRowOff, fv.gridColOff = g.gridRowOff, g.gridColOff
+			fv.zoom2D = g.zoom2D
+			fv.gridOriginX, fv.gridOriginY = g.gridOriginX, g.gridOriginY
+			fv.gridCellW, fv.gridCellH = g.gridCellW, g.gridCellH
+			fv.gridRows, fv.gridCols = g.gridRows, g.gridCols
+			fv.gridTotalR, fv.gridTotalC = g.gridTotalR, g.gridTotalC
+			fv.gridRowHdrLeft, fv.gridColHdrTop = g.gridRowHdrLeft, g.gridColHdrTop
+			fv.gridAxisXBandTop, fv.gridAxisXBandBot, fv.gridAxisYBandR = g.gridAxisXBandTop, g.gridAxisXBandBot, g.gridAxisYBandR
+			fv.vSBVisible, fv.vSBRect, fv.vSBThumbY1, fv.vSBThumbY2 = g.vSBVisible, g.vSBRect, g.vSBThumbY1, g.vSBThumbY2
+			fv.vSBPos, fv.vSBVis, fv.vSBTotal = g.vSBPos, g.vSBVis, g.vSBTotal
+			fv.hSBVisible, fv.hSBRect, fv.hSBThumbX1, fv.hSBThumbX2 = g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2
+			fv.hSBPos, fv.hSBVis, fv.hSBTotal = g.hSBPos, g.hSBVis, g.hSBTotal
+		}
+		g.selCharIdx = oldCharIdx
+		g.tabActiva = oldTab
+		g.triViewActive = oldTri
+		g.selRow, g.selCol = oldSelR, oldSelC
+		g.selRowStart, g.selColStart = oldSelRS, oldSelCS
+		g.selMask = oldMask
+		g.gridRowOff, g.gridColOff = oldRowOff, oldColOff
+		g.zoom2D = oldZoom
+		g.gridOriginX, g.gridOriginY = oldOrigX, oldOrigY
+		g.gridCellW, g.gridCellH = oldCellW, oldCellH
+		g.gridRows, g.gridCols = oldRows, oldCols
+		g.gridTotalR, g.gridTotalC = oldTotR, oldTotC
+		g.gridRowHdrLeft, g.gridColHdrTop = oldRowHdrL, oldColHdrT
+		g.gridAxisXBandTop, g.gridAxisXBandBot, g.gridAxisYBandR = oldAxXT, oldAxXB, oldAxYR
+		g.inlineCellActive, g.inlineBoxRect, g.inlineEditKind = oldInlAct, oldInlBox, oldInlKind
+		g.vSBVisible, g.vSBRect, g.vSBThumbY1, g.vSBThumbY2 = oldVSBVis, oldVSBRect, oldVSBT1, oldVSBT2
+		g.vSBPos, g.vSBVis, g.vSBTotal, g.vSBDragging = oldVSBPos, oldVSBVisN, oldVSBTot, oldVSBDrag
+		g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2 = oldHSBVis, oldHSBRect, oldHSBT1, oldHSBT2
+		g.hSBPos, g.hSBVis, g.hSBTotal, g.hSBDragging = oldHSBPos, oldHSBVisN, oldHSBTot, oldHSBDrag
+	}()
+
+	g.selCharIdx = fv.activeMapIndex()
+	g.tabActiva = fv.viewMode
+	g.triViewActive = false
+	g.selRow, g.selCol = fv.selRow, fv.selCol
+	g.selRowStart, g.selColStart = fv.selRowStart, fv.selColStart
+	g.selMask = fv.selMask
+	g.gridRowOff, g.gridColOff = fv.gridRowOff, fv.gridColOff
+	g.zoom2D = fv.zoom2D
+	g.gridOriginX, g.gridOriginY = fv.gridOriginX, fv.gridOriginY
+	g.gridCellW, g.gridCellH = fv.gridCellW, fv.gridCellH
+	g.gridRows, g.gridCols = fv.gridRows, fv.gridCols
+	g.gridTotalR, g.gridTotalC = fv.gridTotalR, fv.gridTotalC
+	g.gridRowHdrLeft, g.gridColHdrTop = fv.gridRowHdrLeft, fv.gridColHdrTop
+	g.gridAxisXBandTop, g.gridAxisXBandBot, g.gridAxisYBandR = fv.gridAxisXBandTop, fv.gridAxisXBandBot, fv.gridAxisYBandR
+	g.inlineCellActive, g.inlineBoxRect, g.inlineEditKind = fv.inlineActive, fv.inlineLocalBox, fv.inlineKind
+	g.vSBVisible, g.vSBRect, g.vSBThumbY1, g.vSBThumbY2 = fv.vSBVisible, fv.vSBRect, fv.vSBThumbY1, fv.vSBThumbY2
+	g.vSBPos, g.vSBVis, g.vSBTotal, g.vSBDragging = fv.vSBPos, fv.vSBVis, fv.vSBTotal, fv.vSBDragging
+	g.hSBVisible, g.hSBRect, g.hSBThumbX1, g.hSBThumbX2 = fv.hSBVisible, fv.hSBRect, fv.hSBThumbX1, fv.hSBThumbX2
+	g.hSBPos, g.hSBVis, g.hSBTotal, g.hSBDragging = fv.hSBPos, fv.hSBVis, fv.hSBTotal, fv.hSBDragging
+
+	fn()
+}
+
+func (fv *floatViewWindowState) sincronizarBarraEdicion() {
+	if fv == nil || fv.parent == nil || fv.edtValor == 0 {
+		return
+	}
+	var valTxt, selTxt string
+	fv.withActiveMapState(false, func() {
+		g := fv.parent
+		addr, c, ok := g.offsetCeldaSeleccionada()
+		if ok && g.img != nil {
+			if v, err := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano()); err == nil {
+				if cm, usePhys := g.compuMethodActivo(c); usePhys {
+					var rawF float64
+					if v.Kind == binols.ValorReal {
+						rawF = v.Real
+					} else {
+						rawF = float64(v.Entero)
+					}
+					valTxt = cm.FormatearFisico(cm.AValorFisico(rawF))
+				} else {
+					valTxt = v.String()
+				}
+			}
+		}
+		selTxt = g.textoIndicadorSeleccion()
+	})
+	setCtrlText(fv.edtValor, valTxt)
+	if fv.lblSelInfo != 0 {
+		setCtrlText(fv.lblSelInfo, selTxt)
+		fnInvalidateRect.Call(uintptr(fv.lblSelInfo), 0, 1)
+	}
+}
+
+// finalizarCambioMapa propaga cualquier edición realizada desde esta ventana separada
+// a la ventana principal, al panel de diferencias y a todas las ventanas flotantes abiertas.
+func (fv *floatViewWindowState) finalizarCambioMapa() {
+	if fv == nil || fv.parent == nil {
+		return
+	}
+	g := fv.parent
+	fv.sincronizarBarraEdicion()
+	g.sincronizarValorCeldaSeleccionada()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	if g.diffPanelVisible {
+		g.recalcularListaDiferencias()
+	}
+	g.notificarVistasFlotantes()
+}
+
+func (fv *floatViewWindowState) aplicarValorTexto(rawStr string) {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.aplicarValorEditadoTexto(rawStr)
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) aplicarAjustePct(pct float64) {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.aplicarAjustePct(pct)
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) aplicarDeltaEntero(delta int64) {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil || delta == 0 {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.aplicarDeltaEntero(delta)
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) restaurarOriginal() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.restaurarValorOriginal()
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) revertirMapaCompleto() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.restaurarMapaCompletoOriginal()
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) seleccionarTodo() {
+	if fv == nil || fv.parent == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.limpiarMascaraSeleccion()
+		fv.parent.seleccionarTodoMapaGUI()
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.sincronizarBarraEdicion()
+	if fv.hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+	}
+}
+
+func (fv *floatViewWindowState) copiarSeleccion() {
+	if fv == nil || fv.parent == nil {
+		return
+	}
+	fv.withActiveMapState(false, func() {
+		fv.parent.copiarSeleccionGUI()
+	})
+	fv.statusText = fv.parent.statusMsg
+	if fv.hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+	}
+}
+
+func (fv *floatViewWindowState) pegarPortapapeles() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.pegarDesdePortapapelesGUI()
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) suavizarSeleccion() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.aplicarSuavizadoConOpciones(smoothOptions{StrengthPct: 50, UseAxisWeights: true})
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) interpolarSeleccion() {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil {
+		return
+	}
+	fv.withActiveMapState(true, func() {
+		fv.parent.aplicarInterpolacionConOpciones(interpOptions{
+			BlendPct:       100,
+			Method:         0,
+			Direction:      2,
+			UseAxisWeights: true,
+		})
+	})
+	fv.statusText = fv.parent.statusMsg
+	fv.finalizarCambioMapa()
+}
+
+func (fv *floatViewWindowState) asegurarCeldaVisible() {
+	if fv.gridRows > 0 {
+		if fv.selRow < fv.gridRowOff {
+			fv.gridRowOff = fv.selRow
+		} else if fv.selRow >= fv.gridRowOff+fv.gridRows {
+			fv.gridRowOff = fv.selRow - fv.gridRows + 1
+		}
+		maxR := fv.gridTotalR - fv.gridRows
+		if maxR < 0 {
+			maxR = 0
+		}
+		if fv.gridRowOff > maxR {
+			fv.gridRowOff = maxR
+		}
+		if fv.gridRowOff < 0 {
+			fv.gridRowOff = 0
+		}
+	}
+	if fv.gridCols > 0 {
+		if fv.selCol < fv.gridColOff {
+			fv.gridColOff = fv.selCol
+		} else if fv.selCol >= fv.gridColOff+fv.gridCols {
+			fv.gridColOff = fv.selCol - fv.gridCols + 1
+		}
+		maxC := fv.gridTotalC - fv.gridCols
+		if maxC < 0 {
+			maxC = 0
+		}
+		if fv.gridColOff > maxC {
+			fv.gridColOff = maxC
+		}
+		if fv.gridColOff < 0 {
+			fv.gridColOff = 0
+		}
+	}
+}
+
+func (fv *floatViewWindowState) posicionarEditorInline(boxLocal gRect, font syscall.Handle, fontH int32) {
+	if fv == nil || fv.edtCellInline == 0 {
+		return
+	}
+	txt := strings.TrimSpace(getCtrlText(fv.edtCellInline))
+	minW := int32(len(txt)*8 + 16)
+	if minW < 54 {
+		minW = 54
+	}
+	vw := fv.viewRect.Right - fv.viewRect.Left
+	if boxLocal.Right-boxLocal.Left < minW {
+		cx := (boxLocal.Left + boxLocal.Right) / 2
+		boxLocal.Left = cx - minW/2
+		boxLocal.Right = boxLocal.Left + minW
+		if boxLocal.Left < 4 {
+			boxLocal.Right += 4 - boxLocal.Left
+			boxLocal.Left = 4
+		}
+		if vw > 16 && boxLocal.Right > vw-4 {
+			shift := boxLocal.Right - (vw - 4)
+			boxLocal.Left -= shift
+			boxLocal.Right -= shift
+			if boxLocal.Left < 4 {
+				boxLocal.Left = 4
+			}
+		}
+	}
+	fv.inlineLocalBox = boxLocal
+	boxHwnd := gRect{
+		Left:   fv.viewRect.Left + boxLocal.Left,
+		Top:    fv.viewRect.Top + boxLocal.Top,
+		Right:  fv.viewRect.Left + boxLocal.Right,
+		Bottom: fv.viewRect.Top + boxLocal.Bottom,
+	}
+	boxW := boxHwnd.Right - boxHwnd.Left
+	boxH := boxHwnd.Bottom - boxHwnd.Top
+	ew := boxW - 4
+	if ew < 24 {
+		ew = boxW - 2
+	}
+	eh := fontH + 2
+	if eh > boxH-4 {
+		eh = boxH - 4
+	}
+	if eh < 14 {
+		eh = 14
+	}
+	ex := boxHwnd.Left + (boxW-ew)/2
+	ey := boxHwnd.Top + (boxH-eh)/2
+	if font != 0 {
+		fnSendMessageW.Call(uintptr(fv.edtCellInline), gWMSetFont, uintptr(font), 0)
+	}
+	fnSendMessageW.Call(uintptr(fv.edtCellInline), 0x00D3, 3, 0) // EM_SETMARGINS = 0
+	fnMoveWindow.Call(uintptr(fv.edtCellInline), uintptr(ex), uintptr(ey), uintptr(ew), uintptr(eh), 1)
+	fnShowWindow.Call(uintptr(fv.edtCellInline), gSWShow)
+	if fv.hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+		fnUpdateWindow.Call(uintptr(fv.hwnd))
+	}
+	fnInvalidateRect.Call(uintptr(fv.edtCellInline), 0, 1)
+	fnSetFocus.Call(uintptr(fv.edtCellInline))
+	fnSendMessageW.Call(uintptr(fv.edtCellInline), gEMSetSel, 0, ^uintptr(0))
+}
+
+func (fv *floatViewWindowState) abrirEdicionInlineCelda(r, c int, preserveMulti bool, prefijo string) bool {
+	if fv == nil || fv.edtCellInline == 0 || fv.parent == nil || fv.parent.ecu == nil || fv.parent.img == nil {
+		return false
+	}
+	if fv.viewMode != 0 || fv.gridCellW <= 0 || fv.gridCellH <= 0 {
+		return false
+	}
+	if r < 0 || r >= fv.gridTotalR || c < 0 || c >= fv.gridTotalC {
+		return false
+	}
+	inMulti := false
+	fv.withActiveMapState(false, func() {
+		g := fv.parent
+		r0, c0, r1, c1 := g.rango2DSeleccionado()
+		hasMulti := g.tieneMascaraSeleccion() || r1 > r0 || c1 > c0
+		inMulti = preserveMulti && hasMulti && g.celdaEnSeleccion2D(r, c)
+	})
+	if !inMulti {
+		fv.selMask = nil
+		fv.selRow = r
+		fv.selCol = c
+		fv.selRowStart = r
+		fv.selColStart = c
+	} else {
+		fv.selRow = r
+		fv.selCol = c
+	}
+	fv.asegurarCeldaVisible()
+	fv.sincronizarBarraEdicion()
+
+	visR := r - fv.gridRowOff
+	visC := c - fv.gridColOff
+	if visR < 0 || visR >= fv.gridRows || visC < 0 || visC >= fv.gridCols {
+		return false
+	}
+	cx := fv.gridOriginX + int32(visC)*fv.gridCellW
+	cy := fv.gridOriginY + int32(visR)*fv.gridCellH
+	box := gRect{
+		Left:   cx + 1,
+		Top:    cy + 1,
+		Right:  cx + fv.gridCellW - 2,
+		Bottom: cy + fv.gridCellH - 2,
+	}
+	if box.Right-box.Left < uiPx32(34) {
+		box.Right = box.Left + uiPx32(34)
+	}
+	if box.Bottom-box.Top < uiPx32(20) {
+		box.Bottom = box.Top + uiPx32(20)
+	}
+
+	valTxt := strings.TrimSpace(getCtrlText(fv.edtValor))
+	if prefijo != "" {
+		valTxt = prefijo
+	}
+	setCtrlText(fv.edtCellInline, valTxt)
+	fv.inlineKind = 0
+	fv.inlineIdx = 0
+	fv.inlineRow = r
+	fv.inlineCol = c
+	fv.inlineActive = true
+
+	fv.posicionarEditorInline(box, fv.parent.fontUI, uiPx32(14))
+	if prefijo != "" {
+		n := len([]rune(prefijo))
+		fnSendMessageW.Call(uintptr(fv.edtCellInline), gEMSetSel, uintptr(n), uintptr(n))
+	}
+	return true
+}
+
+func (fv *floatViewWindowState) abrirEdicionInlineEje(displayIsY bool, dispIdx int) bool {
+	if fv == nil || fv.edtCellInline == 0 || fv.parent == nil || fv.parent.ecu == nil || fv.parent.img == nil {
+		return false
+	}
+	if fv.viewMode != 0 || fv.gridCellW <= 0 || fv.gridCellH <= 0 {
+		return false
+	}
+	mapIdx := fv.activeMapIndex()
+	if mapIdx < 0 || mapIdx >= len(fv.parent.ecu.Caracteristicas) {
+		return false
+	}
+	var d mapGridData
+	fv.withActiveMapState(false, func() {
+		d = fv.parent.cargarDatosMapaPorIndice(mapIdx)
+	})
+	if d.filas <= 0 || d.cols <= 0 {
+		return false
+	}
+
+	var box gRect
+	var valTxt string
+	if !displayIsY {
+		if dispIdx < 0 || dispIdx >= d.cols {
+			return false
+		}
+		vc := dispIdx - fv.gridColOff
+		if vc < 0 || vc >= fv.gridCols {
+			return false
+		}
+		x := fv.gridOriginX + int32(vc)*fv.gridCellW
+		box = gRect{
+			Left:   x + 1,
+			Top:    fv.gridColHdrTop - 1,
+			Right:  x + fv.gridCellW - 2,
+			Bottom: fv.gridColHdrTop + 19,
+		}
+		if d.tieneAxisX && dispIdx < len(d.axisX) {
+			valTxt = formatAxisVal(d.axisX[dispIdx])
+		} else {
+			valTxt = strconv.Itoa(dispIdx)
+		}
+	} else {
+		if d.filas < 2 || dispIdx < 0 || dispIdx >= d.filas {
+			return false
+		}
+		vr := dispIdx - fv.gridRowOff
+		if vr < 0 || vr >= fv.gridRows {
+			return false
+		}
+		y := fv.gridOriginY + int32(vr)*fv.gridCellH
+		box = gRect{
+			Left:   fv.gridRowHdrLeft,
+			Top:    y + 1,
+			Right:  fv.gridOriginX - 3,
+			Bottom: y + fv.gridCellH - 2,
+		}
+		if d.tieneAxisY && dispIdx < len(d.axisY) {
+			valTxt = formatAxisVal(d.axisY[dispIdx])
+		} else {
+			valTxt = strconv.Itoa(dispIdx)
+		}
+	}
+
+	modelIsY := displayIsY
+	if fv.parent.viewTranspose {
+		modelIsY = !displayIsY
+	}
+	setCtrlText(fv.edtCellInline, valTxt)
+	if modelIsY {
+		fv.inlineKind = 2
+	} else {
+		fv.inlineKind = 1
+	}
+	fv.inlineIdx = dispIdx
+	fv.inlineActive = true
+	fv.posicionarEditorInline(box, fv.parent.fontMono, uiPx32(13))
+	return true
+}
+
+func (fv *floatViewWindowState) confirmarEdicionInline() {
+	if fv == nil || !fv.inlineActive {
+		return
+	}
+	kind := fv.inlineKind
+	axIdx := fv.inlineIdx
+	row, col := fv.inlineRow, fv.inlineCol
+	txt := strings.TrimSpace(getCtrlText(fv.edtCellInline))
+	fv.inlineActive = false
+	fv.inlineLocalBox = gRect{}
+	if fv.edtCellInline != 0 {
+		fnShowWindow.Call(uintptr(fv.edtCellInline), gSWHide)
+	}
+	if txt != "" {
+		if kind == 1 || kind == 2 {
+			fv.withActiveMapState(true, func() {
+				fv.parent.aplicarValorEjeInline(kind == 2, axIdx, txt)
+			})
+			fv.statusText = fv.parent.statusMsg
+			fv.finalizarCambioMapa()
+		} else {
+			keepMulti := false
+			fv.withActiveMapState(false, func() {
+				g := fv.parent
+				r0, c0, r1, c1 := g.rango2DSeleccionado()
+				hasMulti := g.tieneMascaraSeleccion() || r1 > r0 || c1 > c0
+				keepMulti = hasMulti && g.celdaEnSeleccion2D(row, col)
+			})
+			if !keepMulti {
+				fv.selMask = nil
+				fv.selRow = row
+				fv.selCol = col
+				fv.selRowStart = row
+				fv.selColStart = col
+			}
+			fv.aplicarValorTexto(txt)
+		}
+	}
+	if fv.hwnd != 0 {
+		fnSetFocus.Call(uintptr(fv.hwnd))
+		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+	}
+}
+
+func (fv *floatViewWindowState) cancelarEdicionInline() {
+	if fv == nil || !fv.inlineActive {
+		return
+	}
+	fv.inlineActive = false
+	fv.inlineLocalBox = gRect{}
+	if fv.edtCellInline != 0 {
+		fnShowWindow.Call(uintptr(fv.edtCellInline), gSWHide)
+	}
+	if fv.hwnd != 0 {
+		fnSetFocus.Call(uintptr(fv.hwnd))
+		fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+	}
+}
+
+func (fv *floatViewWindowState) mostrarMenuContextual(clientX, clientY int32) {
+	if fv == nil || fv.parent == nil || fv.parent.img == nil || fv.viewMode != 0 {
+		return
+	}
+	var items []darkMenuItem
+	add := func(id uintptr, lbl, sc string) {
+		items = append(items, darkMenuItem{id: id, label: lbl, shortcut: sc})
+	}
+	sep := func() {
+		items = append(items, darkMenuItem{isSep: true})
+	}
+	add(idMenuCopiar, tr("m_copy", "Copiar"), "Ctrl+C")
+	add(idMenuPegar, tr("m_paste", "Pegar"), "Ctrl+V")
+	add(idMenuSelTodo, tr("m_sel_all", "Seleccionar todo"), "Ctrl+A")
+	sep()
+	add(idMenuDeltaMas, tr("m_inc1", "Incrementar (+1)"), "+")
+	add(idMenuDeltaMenos, tr("m_dec1", "Decrementar (-1)"), "-")
+	add(idMenuMasPct, "+1%", "Shift++")
+	add(idMenuMenosPct, "-1%", "Shift+-")
+	add(idMenuSmooth, tr("m_smooth", "Suavizar (Gaussiano)"), "")
+	add(idMenuInterpolate, tr("m_interp", "Interpolar (2D/1D)"), "")
+	sep()
+	add(idMenuRestaurar, tr("restore_orig", "Restaurar original (Orig)"), "Del")
+	add(idMenuRevertMap, tr("revert_map_orig", "Revertir mapa completo (Orig)"), "")
+
+	pt := gPoint{X: clientX, Y: clientY}
+	fnClientToScreen.Call(uintptr(fv.hwnd), uintptr(unsafe.Pointer(&pt)))
+	cerrarPopupOscuro()
+	fv.parent.mostrarPopupOscuroCoreTarget(fv.hwnd, 0, 0, pt.X, pt.Y, pt.Y, items)
+}
+
+func (fv *floatViewWindowState) posVerticalDesdeThumbY(thumbTop int32) int64 {
+	trackH := (fv.vSBRect.Bottom - fv.vSBRect.Top) - 4
+	thumbH := fv.vSBThumbY2 - fv.vSBThumbY1
+	avail := trackH - thumbH
+	maxPos := fv.vSBTotal - fv.vSBVis
+	if avail <= 0 || maxPos <= 0 {
+		return 0
+	}
+	rel := thumbTop - (fv.vSBRect.Top + 2)
+	if rel <= 0 {
+		return 0
+	}
+	if rel >= avail {
+		return maxPos
+	}
+	return int64(float64(rel)/float64(avail)*float64(maxPos) + 0.5)
+}
+
+func (fv *floatViewWindowState) posHorizontalDesdeThumbX(thumbLeft int32) int64 {
+	trackW := (fv.hSBRect.Right - fv.hSBRect.Left) - 4
+	thumbW := fv.hSBThumbX2 - fv.hSBThumbX1
+	avail := trackW - thumbW
+	maxPos := fv.hSBTotal - fv.hSBVis
+	if avail <= 0 || maxPos <= 0 {
+		return 0
+	}
+	rel := thumbLeft - (fv.hSBRect.Left + 2)
+	if rel <= 0 {
+		return 0
+	}
+	if rel >= avail {
+		return maxPos
+	}
+	return int64(float64(rel)/float64(avail)*float64(maxPos) + 0.5)
+}
+
+func (fv *floatViewWindowState) clampGridScroll() {
+	if fv.gridRows > 0 {
+		maxR := fv.gridTotalR - fv.gridRows
+		if maxR < 0 {
+			maxR = 0
+		}
+		if fv.gridRowOff > maxR {
+			fv.gridRowOff = maxR
+		}
+		if fv.gridRowOff < 0 {
+			fv.gridRowOff = 0
+		}
+	}
+	if fv.gridCols > 0 {
+		maxC := fv.gridTotalC - fv.gridCols
+		if maxC < 0 {
+			maxC = 0
+		}
+		if fv.gridColOff > maxC {
+			fv.gridColOff = maxC
+		}
+		if fv.gridColOff < 0 {
+			fv.gridColOff = 0
+		}
+	}
+}
+
+// manejarTecla procesa los atajos y edición por teclado cuando esta ventana flotante tiene foco.
+func (fv *floatViewWindowState) manejarTecla(vk uintptr, ctrlDown, shiftDown, altDown bool, msgHwnd syscall.Handle) bool {
+	if fv == nil || fv.parent == nil {
+		return false
+	}
+	// 1. Editor inline activo en esta ventana flotante
+	if fv.inlineActive {
+		if vk == gVKEscape {
+			fv.cancelarEdicionInline()
+			return true
+		}
+		if vk == gVKReturn {
+			fv.confirmarEdicionInline()
+			return true
+		}
+		if vk == 0x09 && fv.inlineKind == 0 { // Tab / Shift+Tab
+			nr, nc := fv.inlineRow, fv.inlineCol
+			fv.confirmarEdicionInline()
+			if fv.gridTotalR > 0 && fv.gridTotalC > 0 {
+				if shiftDown {
+					nc--
+					if nc < 0 {
+						nc = fv.gridTotalC - 1
+						nr--
+					}
+				} else {
+					nc++
+					if nc >= fv.gridTotalC {
+						nc = 0
+						nr++
+					}
+				}
+				if nr >= 0 && nr < fv.gridTotalR {
+					fv.abrirEdicionInlineCelda(nr, nc, false, "")
+				}
+			}
+			return true
+		}
+		return false
+	}
+
+	// 2. Caja de edición superior de la ventana flotante (fv.edtValor)
+	if fv.edtValor != 0 && msgHwnd == fv.edtValor {
+		if vk == gVKReturn {
+			fv.aplicarValorTexto(getCtrlText(fv.edtValor))
+			fnSetFocus.Call(uintptr(fv.hwnd))
+			return true
+		}
+		if vk == gVKEscape {
+			fv.sincronizarBarraEdicion()
+			fnSetFocus.Call(uintptr(fv.hwnd))
+			return true
+		}
+		if ctrlDown && (vk == 'A' || vk == 'a') {
+			fnSendMessageW.Call(uintptr(fv.edtValor), gEMSetSel, 0, ^uintptr(0))
+			return true
+		}
+		return false
+	}
+
+	if vk == gVKEscape && activeDarkMenu != nil && activeDarkMenu.hwnd != 0 {
+		cerrarPopupOscuro()
+		return true
+	}
+
+	// 3. Atajos Ctrl+* en la ventana flotante
+	if ctrlDown {
+		switch vk {
+		case 'Z':
+			fv.parent.deshacer()
+			return true
+		case 'Y':
+			fv.parent.rehacer()
+			return true
+		case 'S':
+			fv.parent.guardarBinario()
+			return true
+		case 'C':
+			if fv.viewMode == 0 {
+				fv.copiarSeleccion()
+				return true
+			}
+		case 'V':
+			if fv.viewMode == 0 {
+				fv.pegarPortapapeles()
+				return true
+			}
+		case 'A':
+			if fv.viewMode == 0 {
+				fv.seleccionarTodo()
+				return true
+			}
+		case 0xBB, 0x6B: // Ctrl++ -> +10
+			if fv.viewMode <= 2 {
+				fv.aplicarDeltaEntero(10)
+				return true
+			}
+		case 0xBD, 0x6D: // Ctrl+- -> -10
+			if fv.viewMode <= 2 {
+				fv.aplicarDeltaEntero(-10)
+				return true
+			}
+		}
+		return false
+	}
+
+	if fv.viewMode != 0 || fv.parent.img == nil || fv.parent.ecu == nil {
+		return false
+	}
+
+	// 4. Navegación y edición rápida directa en Tabla 2D de la ventana flotante
+	switch vk {
+	case gVKUp, gVKDown, gVKLeft, gVKRight:
+		rows, cols := fv.activeMapDims()
+		if rows <= 0 || cols <= 0 {
+			return false
+		}
+		moved := false
+		switch vk {
+		case gVKUp:
+			if fv.selRow > 0 {
+				fv.selRow--
+				moved = true
+			}
+		case gVKDown:
+			if fv.selRow+1 < rows {
+				fv.selRow++
+				moved = true
+			}
+		case gVKLeft:
+			if fv.selCol > 0 {
+				fv.selCol--
+				moved = true
+			}
+		case gVKRight:
+			if fv.selCol+1 < cols {
+				fv.selCol++
+				moved = true
+			}
+		}
+		if moved {
+			fv.selMask = nil
+			if !shiftDown {
+				fv.selRowStart = fv.selRow
+				fv.selColStart = fv.selCol
+			}
+			fv.asegurarCeldaVisible()
+			fv.sincronizarBarraEdicion()
+			fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+			return true
+		}
+		return true
+	case gVKReturn:
+		return fv.abrirEdicionInlineCelda(fv.selRow, fv.selCol, true, "")
+	case 0x2E, 0x7A: // Del o F11 -> Restaurar original
+		fv.restaurarOriginal()
+		return true
+	case 0xBB, 0x6B: // + / Shift++
+		if shiftDown {
+			fv.aplicarAjustePct(1.0)
+		} else {
+			fv.aplicarDeltaEntero(1)
+		}
+		return true
+	case 0xBD, 0x6D: // - / Shift+-
+		if shiftDown {
+			fv.aplicarAjustePct(-1.0)
+		} else {
+			fv.aplicarDeltaEntero(-1)
+		}
+		return true
+	default:
+		if !shiftDown && !altDown {
+			if vk >= '0' && vk <= '9' {
+				return fv.abrirEdicionInlineCelda(fv.selRow, fv.selCol, true, string(rune(vk)))
+			}
+			if vk >= 0x60 && vk <= 0x69 {
+				return fv.abrirEdicionInlineCelda(fv.selRow, fv.selCol, true, string(rune('0'+(vk-0x60))))
+			}
+			if vk == 0x6A {
+				return fv.abrirEdicionInlineCelda(fv.selRow, fv.selCol, true, "*")
+			}
+			if vk == 0x6F || vk == 0xBF {
+				return fv.abrirEdicionInlineCelda(fv.selRow, fv.selCol, true, "/")
+			}
+		}
+	}
+	return false
 }
 
 func (fv *floatViewWindowState) relayout() {
@@ -239,6 +1301,19 @@ func (fv *floatViewWindowState) relayout() {
 	if cw < 540 || ch < 280 {
 		return
 	}
+	if fv.parent != nil {
+		for _, bh := range []syscall.Handle{fv.btn2D, fv.btnChart, fv.btn3D, fv.btnHex, fv.btnPin, fv.btnSavePer, fv.btnLoadPer, fv.btnClose, fv.lblValor, fv.btnAplicar, fv.btnMasPct, fv.btnMenosPct, fv.btnRestaurar} {
+			if bh != 0 {
+				fnSendMessageW.Call(uintptr(bh), gWMSetFont, uintptr(fv.parent.fontUI), 0)
+			}
+		}
+		for _, mh := range []syscall.Handle{fv.edtValor, fv.lblSelInfo} {
+			if mh != 0 {
+				fnSendMessageW.Call(uintptr(mh), gWMSetFont, uintptr(fv.parent.fontMono), 0)
+			}
+		}
+	}
+
 	pad := uiPx32(12)
 	gap := uiPx32(6)
 	btnH := uiPx32(28)
@@ -285,7 +1360,63 @@ func (fv *floatViewWindowState) relayout() {
 	fnMoveWindow.Call(uintptr(fv.btnLoadPer), uintptr(cw-pad-closeW-gap-perW), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
 	fnMoveWindow.Call(uintptr(fv.btnSavePer), uintptr(cw-pad-closeW-2*(gap+perW)), uintptr(topY), uintptr(perW), uintptr(btnH), 1)
 
-	fv.viewRect = gRect{Left: pad, Top: topY + btnH + uiPx32(10), Right: cw - pad, Bottom: ch - uiPx32(28)}
+	// Fila 2: Barra de edición 2D (visible en Tabla 2D / Gráfica 2D / Vista 3D; oculta en Hexdump)
+	showEditBar := fv.viewMode <= 2
+	editBarVis := uintptr(gSWHide)
+	if showEditBar {
+		editBarVis = uintptr(gSWShow)
+	}
+	for _, eh := range []syscall.Handle{fv.lblValor, fv.edtValor, fv.btnAplicar, fv.btnMasPct, fv.btnMenosPct, fv.btnRestaurar, fv.lblSelInfo} {
+		if eh != 0 {
+			fnShowWindow.Call(uintptr(eh), editBarVis)
+		}
+	}
+
+	viewTop := topY + btnH + uiPx32(10)
+	if showEditBar {
+		ebY := topY + btnH + uiPx32(6)
+		ebH := uiPx32(26)
+		lblW := uiPx32(96)
+		appW := uiPx32(74)
+		pctW := uiPx32(48)
+		origW := uiPx32(58)
+		edtW := uiPx32(124)
+		if fv.parent != nil {
+			if tw := fv.parent.medirTextoUI(getCtrlText(fv.lblValor)) + uiPx32(22); tw > lblW {
+				lblW = tw
+			}
+			if tw := fv.parent.medirTextoUI(getCtrlText(fv.btnAplicar)) + uiPx32(24); tw > appW {
+				appW = tw
+			}
+			if tw := fv.parent.medirTextoUI(getCtrlText(fv.btnRestaurar)) + uiPx32(24); tw > origW {
+				origW = tw
+			}
+		}
+		ex := pad
+		fnMoveWindow.Call(uintptr(fv.lblValor), uintptr(ex), uintptr(ebY), uintptr(lblW), uintptr(ebH), 1)
+		ex += lblW + gap
+		fnMoveWindow.Call(uintptr(fv.edtValor), uintptr(ex), uintptr(ebY), uintptr(edtW), uintptr(ebH), 1)
+		ex += edtW + gap
+		fnMoveWindow.Call(uintptr(fv.btnAplicar), uintptr(ex), uintptr(ebY), uintptr(appW), uintptr(ebH), 1)
+		ex += appW + gap
+		fnMoveWindow.Call(uintptr(fv.btnMasPct), uintptr(ex), uintptr(ebY), uintptr(pctW), uintptr(ebH), 1)
+		ex += pctW + gap
+		fnMoveWindow.Call(uintptr(fv.btnMenosPct), uintptr(ex), uintptr(ebY), uintptr(pctW), uintptr(ebH), 1)
+		ex += pctW + gap
+		fnMoveWindow.Call(uintptr(fv.btnRestaurar), uintptr(ex), uintptr(ebY), uintptr(origW), uintptr(ebH), 1)
+		ex += origW + uiPx32(10)
+		selW := cw - pad - ex
+		if selW < 80 {
+			selW = 80
+		}
+		fnMoveWindow.Call(uintptr(fv.lblSelInfo), uintptr(ex), uintptr(ebY), uintptr(selW), uintptr(ebH), 1)
+		viewTop = ebY + ebH + uiPx32(8)
+	}
+
+	fv.viewRect = gRect{Left: pad, Top: viewTop, Right: cw - pad, Bottom: ch - uiPx32(28)}
+	if fv.inlineActive {
+		fv.cancelarEdicionInline()
+	}
 	fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
 }
 
@@ -356,7 +1487,7 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 	case gWMGetMinMaxInfo:
 		if lParam != 0 {
 			mmi := (*aiMinMaxInfo)(ptrFromLParam(lParam))
-			minW, minH := uiClampClientToScreen(uiPx32(900), uiPx32(400))
+			minW, minH := uiClampClientToScreen(uiPx32(900), uiPx32(420))
 			mmi.MinTrackSize.X = minW
 			mmi.MinTrackSize.Y = minH
 			return 0
@@ -369,6 +1500,31 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		return 0
 	case gWMEraseBkgnd:
 		return 1
+	case gWMCtlColorStatic:
+		th := currentTheme()
+		if syscall.Handle(lParam) == fv.lblSelInfo {
+			fnSetTextColor.Call(wParam, gRGB(th.Accent.r, th.Accent.g, th.Accent.b))
+		} else {
+			fnSetTextColor.Call(wParam, gRGB(th.Text.r, th.Text.g, th.Text.b))
+		}
+		fnSetBkColor.Call(wParam, gRGB(th.Bg.r, th.Bg.g, th.Bg.b))
+		return uintptr(g.brushBg)
+	case gWMCtlColorEdit:
+		th := currentTheme()
+		edBg := darkenRGB(th.Bg, 0.12)
+		trC, tgC, tbC := th.Text.r, th.Text.g, th.Text.b
+		if syscall.Handle(lParam) == fv.edtCellInline && fv.inlineActive {
+			if fv.inlineKind == 1 {
+				trC, tgC, tbC = 0xE0, 0xF2, 0xFE
+			} else if fv.inlineKind == 2 {
+				trC, tgC, tbC = 0xD1, 0xFA, 0xE5
+			} else {
+				trC, tgC, tbC = 0xFF, 0xFF, 0xFF
+			}
+		}
+		fnSetTextColor.Call(wParam, gRGB(trC, tgC, tbC))
+		fnSetBkColor.Call(wParam, gRGB(edBg.r, edBg.g, edBg.b))
+		return uintptr(g.brushEditor)
 	case gWMDrawItem:
 		if lParam != 0 {
 			dis := (*drawItemStruct)(ptrFromLParam(lParam))
@@ -376,9 +1532,241 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				(dis.ctlID == idFltBtnChart && fv.viewMode == 1) ||
 				(dis.ctlID == idFltBtn3D && fv.viewMode == 2) ||
 				(dis.ctlID == idFltBtnHex && fv.viewMode == 3) ||
-				(dis.ctlID == idFltBtnPin && fv.pinnedCharIdx >= 0)
-			dibujarBotonDialogoOscuro(dis, isP, false, g.fontUI)
+				(dis.ctlID == idFltBtnPin && fv.pinnedCharIdx >= 0) ||
+				dis.ctlID == idFltBtnApply
+			isDanger := dis.ctlID == idFltBtnOrig
+			dibujarBotonDialogoOscuro(dis, isP, isDanger, g.fontUI)
 			return 1
+		}
+	case gWMLButtonDown:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if fv.inlineActive {
+			fv.confirmarEdicionInline()
+		}
+		if fv.viewMode == 0 && ptInGRect(x, y, fv.viewRect) {
+			vx := x - fv.viewRect.Left
+			vy := y - fv.viewRect.Top
+			// 1) Scrollbar vertical interactiva de la tabla 2D
+			if fv.vSBVisible && ptInGRect(vx, vy, fv.vSBRect) {
+				fnSetFocus.Call(uintptr(hwnd))
+				if vy >= fv.vSBThumbY1 && vy <= fv.vSBThumbY2 {
+					fv.vSBDragging = true
+					fv.vSBDragOffset = vy - fv.vSBThumbY1
+					fnSetCapture.Call(uintptr(hwnd))
+				} else {
+					thumbH := fv.vSBThumbY2 - fv.vSBThumbY1
+					fv.gridRowOff = int(fv.posVerticalDesdeThumbY(vy - thumbH/2))
+					fv.clampGridScroll()
+				}
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			// 2) Scrollbar horizontal interactiva de la tabla 2D
+			if fv.hSBVisible && ptInGRect(vx, vy, fv.hSBRect) {
+				fnSetFocus.Call(uintptr(hwnd))
+				if vx >= fv.hSBThumbX1 && vx <= fv.hSBThumbX2 {
+					fv.hSBDragging = true
+					fv.hSBDragOffset = vx - fv.hSBThumbX1
+					fnSetCapture.Call(uintptr(hwnd))
+				} else {
+					thumbW := fv.hSBThumbX2 - fv.hSBThumbX1
+					fv.gridColOff = int(fv.posHorizontalDesdeThumbX(vx - thumbW/2))
+					fv.clampGridScroll()
+				}
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			// 3) Selección de celda o rango (con Shift o arrastre)
+			if fv.gridCellW > 0 && fv.gridCellH > 0 {
+				vc := int((vx - fv.gridOriginX) / fv.gridCellW)
+				vr := int((vy - fv.gridOriginY) / fv.gridCellH)
+				if vx >= fv.gridOriginX && vy >= fv.gridOriginY && vr >= 0 && vr < fv.gridRows && vc >= 0 && vc < fv.gridCols {
+					r := fv.gridRowOff + vr
+					c := fv.gridColOff + vc
+					if r >= 0 && r < fv.gridTotalR && c >= 0 && c < fv.gridTotalC {
+						fnSetFocus.Call(uintptr(hwnd))
+						fv.selMask = nil
+						shiftDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKShift); return rv }()) < 0
+						fv.selRow = r
+						fv.selCol = c
+						if !shiftDown {
+							fv.selRowStart = r
+							fv.selColStart = c
+						}
+						fv.drag2D = true
+						fnSetCapture.Call(uintptr(hwnd))
+						fv.sincronizarBarraEdicion()
+						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+						return 0
+					}
+				}
+			}
+			fnSetFocus.Call(uintptr(hwnd))
+			return 0
+		}
+	case gWMMouseMove:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		vx := x - fv.viewRect.Left
+		vy := y - fv.viewRect.Top
+		if fv.vSBDragging {
+			newPos := int(fv.posVerticalDesdeThumbY(vy - fv.vSBDragOffset))
+			if newPos != fv.gridRowOff {
+				fv.gridRowOff = newPos
+				fv.clampGridScroll()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+			return 0
+		}
+		if fv.hSBDragging {
+			newPos := int(fv.posHorizontalDesdeThumbX(vx - fv.hSBDragOffset))
+			if newPos != fv.gridColOff {
+				fv.gridColOff = newPos
+				fv.clampGridScroll()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+			return 0
+		}
+		if fv.drag2D && fv.viewMode == 0 && fv.gridCellW > 0 && fv.gridCellH > 0 {
+			vc := int((vx - fv.gridOriginX) / fv.gridCellW)
+			vr := int((vy - fv.gridOriginY) / fv.gridCellH)
+			if vr < 0 {
+				vr = 0
+			} else if vr >= fv.gridRows {
+				vr = fv.gridRows - 1
+			}
+			if vc < 0 {
+				vc = 0
+			} else if vc >= fv.gridCols {
+				vc = fv.gridCols - 1
+			}
+			r := fv.gridRowOff + vr
+			c := fv.gridColOff + vc
+			if r >= fv.gridTotalR {
+				r = fv.gridTotalR - 1
+			}
+			if c >= fv.gridTotalC {
+				c = fv.gridTotalC - 1
+			}
+			if r >= 0 && c >= 0 && (r != fv.selRow || c != fv.selCol) {
+				fv.selRow = r
+				fv.selCol = c
+				fv.sincronizarBarraEdicion()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+			return 0
+		}
+	case gWMLButtonUp:
+		if fv.vSBDragging || fv.hSBDragging {
+			fv.vSBDragging = false
+			fv.hSBDragging = false
+			fnReleaseCapture.Call()
+			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			return 0
+		}
+		if fv.drag2D {
+			fv.drag2D = false
+			fnReleaseCapture.Call()
+			r0, r1 := fv.selRowStart, fv.selRow
+			if r1 < r0 {
+				r0, r1 = r1, r0
+			}
+			c0, c1 := fv.selColStart, fv.selCol
+			if c1 < c0 {
+				c0, c1 = c1, c0
+			}
+			cnt := (r1 - r0 + 1) * (c1 - c0 + 1)
+			if cnt > 1 {
+				fv.statusText = fmt.Sprintf(tr("st_2d_sel_range", "Tabla 2D selección: [%d,%d..%d,%d] (%d celdas) — usa Aplicar/+1%%/-1%%/Orig"), r0, c0, r1, c1, cnt)
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
+			return 0
+		}
+	case gWMLButtonDbl:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if fv.viewMode == 0 && fv.gridCellW > 0 && fv.gridCellH > 0 && ptInGRect(x, y, fv.viewRect) {
+			vx := x - fv.viewRect.Left
+			vy := y - fv.viewRect.Top
+			if vx >= fv.gridOriginX && vy >= fv.gridOriginY {
+				vc := int((vx - fv.gridOriginX) / fv.gridCellW)
+				vr := int((vy - fv.gridOriginY) / fv.gridCellH)
+				if vr >= 0 && vr < fv.gridRows && vc >= 0 && vc < fv.gridCols {
+					fv.abrirEdicionInlineCelda(fv.gridRowOff+vr, fv.gridColOff+vc, false, "")
+					return 0
+				}
+			} else if vx >= fv.gridOriginX && vy >= fv.gridColHdrTop && vy < fv.gridOriginY {
+				vc := int((vx - fv.gridOriginX) / fv.gridCellW)
+				if vc >= 0 && vc < fv.gridCols {
+					fv.abrirEdicionInlineEje(false, fv.gridColOff+vc)
+					return 0
+				}
+			} else if fv.gridTotalR >= 2 && vx >= fv.gridRowHdrLeft && vx < fv.gridOriginX-2 && vy >= fv.gridOriginY {
+				vr := int((vy - fv.gridOriginY) / fv.gridCellH)
+				if vr >= 0 && vr < fv.gridRows {
+					fv.abrirEdicionInlineEje(true, fv.gridRowOff+vr)
+					return 0
+				}
+			}
+		}
+	case gWMRButtonUp:
+		x := int32(int16(lParam & 0xFFFF))
+		y := int32(int16((lParam >> 16) & 0xFFFF))
+		if fv.viewMode == 0 && ptInGRect(x, y, fv.viewRect) {
+			fv.mostrarMenuContextual(x, y)
+			return 0
+		}
+	case gWMMouseWhl:
+		if fv.viewMode == 0 && g != nil {
+			ctrlDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKControl); return rv }()) < 0
+			altDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(0x12); return rv }()) < 0
+			shiftDown := int16(func() uintptr { rv, _, _ := fnGetKeyState.Call(gVKShift); return rv }()) < 0
+			delta := int16((wParam >> 16) & 0xFFFF)
+			if altDown && !ctrlDown && g.img != nil {
+				fv.cancelarEdicionInline()
+				if shiftDown {
+					if delta > 0 {
+						fv.aplicarAjustePct(1.0)
+					} else {
+						fv.aplicarAjustePct(-1.0)
+					}
+				} else {
+					if delta > 0 {
+						fv.aplicarDeltaEntero(1)
+					} else {
+						fv.aplicarDeltaEntero(-1)
+					}
+				}
+				return 0
+			}
+			if ctrlDown {
+				fv.cancelarEdicionInline()
+				if delta > 0 {
+					fv.zoom2D += 0.10
+				} else {
+					fv.zoom2D -= 0.10
+				}
+				if fv.zoom2D < 0.70 {
+					fv.zoom2D = 0.70
+				}
+				if fv.zoom2D > 1.80 {
+					fv.zoom2D = 1.80
+				}
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			if fv.gridTotalR > fv.gridRows && fv.gridRows > 0 {
+				fv.cancelarEdicionInline()
+				if delta < 0 {
+					fv.gridRowOff += 2
+				} else {
+					fv.gridRowOff -= 2
+				}
+				fv.clampGridScroll()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
 		}
 	case gWMPaint:
 		var ps gPaintStruct
@@ -427,34 +1815,37 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						}
 						drawTextAt(vHandle, g.fontMono, hdr, hx, 0, vw-10, 30, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 					}
-					switch fv.viewMode {
-					case 0:
-						d := g.cargarDatosMapaPorIndice(mapIdx)
-						if d.filas > 0 && d.cols > 0 {
-							paintFloatMapHdr(&d)
-							g.pintarHeatmap2D(vHandle, vw, vh, &d)
-						} else {
-							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+					fv.withActiveMapState(true, func() {
+						g.resetCanvasScrollbars()
+						switch fv.viewMode {
+						case 0:
+							d := g.cargarDatosMapaPorIndice(mapIdx)
+							if d.filas > 0 && d.cols > 0 {
+								paintFloatMapHdr(&d)
+								g.pintarHeatmap2D(vHandle, vw, vh, &d)
+							} else {
+								drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+							}
+						case 1:
+							d := g.cargarDatosMapaPorIndice(mapIdx)
+							if d.filas > 0 && d.cols > 0 {
+								paintFloatMapHdr(&d)
+								g.pintarGrafica2D(vHandle, vw, vh, &d)
+							} else {
+								drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+							}
+						case 2:
+							d := g.cargarDatosMapaPorIndice(mapIdx)
+							if d.filas > 0 && d.cols > 0 {
+								paintFloatMapHdr(&d)
+								g.pintarSuperficie3D(vHandle, vw, vh, &d)
+							} else {
+								drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+							}
+						case 3:
+							g.pintarHexdumpCanvas(vHandle, vw, vh)
 						}
-					case 1:
-						d := g.cargarDatosMapaPorIndice(mapIdx)
-						if d.filas > 0 && d.cols > 0 {
-							paintFloatMapHdr(&d)
-							g.pintarGrafica2D(vHandle, vw, vh, &d)
-						} else {
-							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
-						}
-					case 2:
-						d := g.cargarDatosMapaPorIndice(mapIdx)
-						if d.filas > 0 && d.cols > 0 {
-							paintFloatMapHdr(&d)
-							g.pintarSuperficie3D(vHandle, vw, vh, &d)
-						} else {
-							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
-						}
-					case 3:
-						g.pintarHexdumpCanvas(vHandle, vw, vh)
-					}
+					})
 					fnBitBlt.Call(mdc, uintptr(vr.Left), uintptr(vr.Top), uintptr(vw), uintptr(vh), vdc, 0, 0, gSRCCOPY)
 					fnSelectObject.Call(vdc, oldV)
 					fnDeleteObject.Call(vbm)
@@ -477,28 +1868,85 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		}
 		return 0
 	case gWMCommand:
-		switch uint32(wParam & 0xFFFF) {
+		cid := uint32(wParam & 0xFFFF)
+		code := uint32((wParam >> 16) & 0xFFFF)
+		if cid == idFltEdtInline && code == gENKillFoc {
+			if fv.inlineActive {
+				fv.confirmarEdicionInline()
+			}
+			return 0
+		}
+		switch cid {
 		case idFltBtn2D:
+			fv.cancelarEdicionInline()
 			fv.viewMode = 0
+			fv.relayout()
+			fv.sincronizarBarraEdicion()
 			fv.redrawHeaderAndCanvas()
 			_ = guardarPerspectivaActual(g, "")
 			return 0
 		case idFltBtnChart:
+			fv.cancelarEdicionInline()
 			fv.viewMode = 1
+			fv.relayout()
+			fv.sincronizarBarraEdicion()
 			fv.redrawHeaderAndCanvas()
 			_ = guardarPerspectivaActual(g, "")
 			return 0
 		case idFltBtn3D:
+			fv.cancelarEdicionInline()
 			fv.viewMode = 2
+			fv.relayout()
+			fv.sincronizarBarraEdicion()
 			fv.redrawHeaderAndCanvas()
 			_ = guardarPerspectivaActual(g, "")
 			return 0
 		case idFltBtnHex:
+			fv.cancelarEdicionInline()
 			fv.viewMode = 3
+			fv.relayout()
 			fv.redrawHeaderAndCanvas()
 			_ = guardarPerspectivaActual(g, "")
 			return 0
+		case idFltBtnApply:
+			fv.aplicarValorTexto(getCtrlText(fv.edtValor))
+			fnSetFocus.Call(uintptr(hwnd))
+			return 0
+		case idFltBtnPlusPct, idMenuMasPct:
+			fv.aplicarAjustePct(1.0)
+			return 0
+		case idFltBtnMinusPct, idMenuMenosPct:
+			fv.aplicarAjustePct(-1.0)
+			return 0
+		case idFltBtnOrig, idMenuRestaurar:
+			fv.restaurarOriginal()
+			return 0
+		case idMenuDeltaMas:
+			fv.aplicarDeltaEntero(1)
+			return 0
+		case idMenuDeltaMenos:
+			fv.aplicarDeltaEntero(-1)
+			return 0
+		case idMenuCopiar:
+			fv.copiarSeleccion()
+			return 0
+		case idMenuPegar:
+			fv.pegarPortapapeles()
+			return 0
+		case idMenuSelTodo:
+			fv.seleccionarTodo()
+			return 0
+		case idMenuSmooth:
+			fv.suavizarSeleccion()
+			return 0
+		case idMenuInterpolate:
+			fv.interpolarSeleccion()
+			return 0
+		case idMenuRevertMap:
+			fv.revertirMapaCompleto()
+			return 0
 		case idFltBtnPin:
+			fv.cancelarEdicionInline()
 			if fv.pinnedCharIdx >= 0 {
 				fv.pinnedCharIdx = -1
 				setCtrlText(fv.hwnd, "Binols "+binols.AppVersion+" — "+tr("flt_dlg_title", "Detached Multi-Monitor View"))
@@ -509,6 +1957,7 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				setCtrlText(fv.hwnd, fmt.Sprintf("%s (%s) — Binols %s", mc.Nombre, formatDimsShort(mc.Dims), binols.AppVersion))
 				fv.statusText = fmt.Sprintf(tr("flt_pin_locked_st", "Mapa fijado: %s — selecciona otros mapas en la ventana principal para ver varios a la vez."), mc.Nombre)
 			}
+			fv.sincronizarBarraEdicion()
 			setCtrlText(fv.btnPin, fv.pinButtonLabel())
 			fnInvalidateRect.Call(uintptr(fv.btnPin), 0, 1)
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
@@ -531,6 +1980,8 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				if r[2]-r[0] >= 480 && r[3]-r[1] >= 320 {
 					fnMoveWindow.Call(uintptr(hwnd), uintptr(r[0]), uintptr(r[1]), uintptr(r[2]-r[0]), uintptr(r[3]-r[1]), 1)
 				}
+				fv.relayout()
+				fv.sincronizarBarraEdicion()
 				fv.statusText = tr("flt_per_loaded", "Workspace perspective restored.")
 				fv.redrawHeaderAndCanvas()
 			}
@@ -560,8 +2011,10 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 }
 
 func (fv *floatViewWindowState) redrawHeaderAndCanvas() {
-	for _, h := range []syscall.Handle{fv.btn2D, fv.btnChart, fv.btn3D, fv.btnHex} {
-		fnInvalidateRect.Call(uintptr(h), 0, 1)
+	for _, h := range []syscall.Handle{fv.btn2D, fv.btnChart, fv.btn3D, fv.btnHex, fv.btnAplicar, fv.btnMasPct, fv.btnMenosPct, fv.btnRestaurar} {
+		if h != 0 {
+			fnInvalidateRect.Call(uintptr(h), 0, 1)
+		}
 	}
 	fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
 }

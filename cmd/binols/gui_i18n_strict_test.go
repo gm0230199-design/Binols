@@ -130,7 +130,7 @@ func TestI18nZeroMissingKeysAndNoSpanishLeak(t *testing.T) {
 			fmt.Sprintf("%s (%s0..%s%d)", tr("axis_y_rows", "Eje Y"), tr("row_abbr", "F"), tr("row_abbr", "F"), 15),
 			tr("st_nothing_undo", "Nada que deshacer"),
 			tr("st_unsaved", "Sin guardar"),
-			tr("guide_title", "Guía Rápida — Binols 7.3.0"),
+			tr("guide_title", "Guía Rápida — Binols 7.3.1"),
 			fmt.Sprintf(tr("st_bin_loaded", "Binary: %s (%d B, %s)%s"), "ecu.bin", 65536, nombreFormatoI18n(binols.FormatoPorExtension("ecu.bin")), ""),
 			tr("st_cs_scanning_bg", "Scanning checksums in background..."),
 			tr("view_pct_diff", "Difference % (Percent)"),

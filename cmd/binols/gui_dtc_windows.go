@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -30,6 +31,8 @@ const (
 	idDtcBtnExport  = 4106
 	idDtcBtnClose   = 4107
 	idDtcBtnModules = 4108
+
+	gWMAppDTCScanDone = 0x8024
 )
 
 type dtcDialogState struct {
@@ -43,6 +46,11 @@ type dtcDialogState struct {
 	selRow      int
 	scroll      int
 	statusText  string
+
+	scanMu     sync.Mutex
+	scanGen    uint64
+	scanning   bool
+	pendingTbl *binols.DTCTable
 
 	lblSearch  syscall.Handle
 	edtSearch  syscall.Handle
@@ -74,6 +82,7 @@ func (g *guiAppState) abrirDialogoGestorDTC() {
 	hIconBig, hIconSm := crearIconosPikachu()
 	wc := gWndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		style:         0x0008, // CS_DBLCLKS
 		lpfnWndProc:   syscall.NewCallback(dtcDlgWndProc),
 		hInstance:     g.hInst,
 		hIcon:         hIconBig,
@@ -92,14 +101,14 @@ func (g *guiAppState) abrirDialogoGestorDTC() {
 	}
 	activeDTCDlg = dlg
 
-	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
+	style := uint32(gWSOverlappedWindow | gWSClipChildren)
 	dlgW, dlgH := ajustarTamanoVentanaCliente(920, 580, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("dtc_dlg_title", "Offline ECU DTC Manager")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols "+binols.AppVersion+" — "+tr("dtc_dlg_title", "Offline ECU DTC Manager")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -155,11 +164,132 @@ func (g *guiAppState) abrirDialogoGestorDTC() {
 	dlg.btnModules = mkBtn(tr("tb_modules", "Módulos OFF")+" ->", 580, 534, 156, 30, idDtcBtnModules)
 	dlg.btnClose = mkBtn(tr("btn_close", "Close"), 744, 534, 120, 30, idDtcBtnClose)
 
-	dlg.rescan()
 	dlg.relayout()
+	if g.img != nil {
+		dlg.statusText = tr("cs_scanning", "SCANNING...")
+	} else {
+		dlg.statusText = tr("st_open_bin_first", "Open a main binary (Ctrl+B) first.")
+	}
 	fnShowWindow.Call(uintptr(dlg.hwnd), gSWShow)
 	fnUpdateWindow.Call(uintptr(dlg.hwnd))
 	fnSetFocus.Call(uintptr(dlg.edtSearch))
+	dlg.rescanAsync()
+}
+
+// snapshotImagenParaEscaneo crea una copia inmutable de MemoryImage y origBytes para escanear sin bloquear la UI.
+func snapshotImagenParaEscaneo(img *binols.MemoryImage, orig []byte) (*binols.MemoryImage, []byte) {
+	if img == nil {
+		return nil, nil
+	}
+	cp := &binols.MemoryImage{Segmentos: make([]binols.Segmento, len(img.Segmentos))}
+	for i, s := range img.Segmentos {
+		b := make([]byte, len(s.Bytes))
+		copy(b, s.Bytes)
+		cp.Segmentos[i] = binols.Segmento{Inicio: s.Inicio, Bytes: b}
+	}
+	var origCp []byte
+	if len(orig) > 0 {
+		origCp = make([]byte, len(orig))
+		copy(origCp, orig)
+	}
+	return cp, origCp
+}
+
+// snapshotEcuParaEscaneo hace una copia segura de metadatos ECU para escaneo asíncrono de solo lectura.
+func snapshotEcuParaEscaneo(ecu *binols.Ecu) *binols.Ecu {
+	if ecu == nil {
+		return nil
+	}
+	cp := *ecu
+	if len(ecu.Caracteristicas) > 0 {
+		cp.Caracteristicas = make([]binols.Characteristic, len(ecu.Caracteristicas))
+		copy(cp.Caracteristicas, ecu.Caracteristicas)
+	}
+	if len(ecu.Segmentos) > 0 {
+		cp.Segmentos = make([]binols.MemorySegment, len(ecu.Segmentos))
+		copy(cp.Segmentos, ecu.Segmentos)
+	}
+	if len(ecu.CompuMethods) > 0 {
+		cp.CompuMethods = make(map[string]binols.CompuMethod, len(ecu.CompuMethods))
+		for k, v := range ecu.CompuMethods {
+			cp.CompuMethods[k] = v
+		}
+	}
+	return &cp
+}
+
+func (dlg *dtcDialogState) rescanAsync() {
+	if dlg == nil || dlg.parent == nil {
+		return
+	}
+	if dlg.parent.img == nil {
+		dlg.scanMu.Lock()
+		dlg.scanGen++
+		dlg.scanning = false
+		dlg.pendingTbl = nil
+		dlg.scanMu.Unlock()
+		dlg.table = nil
+		dlg.filteredIdx = nil
+		dlg.statusText = tr("st_open_bin_first", "Open a main binary (Ctrl+B) first.")
+		if dlg.hwnd != 0 {
+			fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		}
+		return
+	}
+	imgSnap, origSnap := snapshotImagenParaEscaneo(dlg.parent.img, dlg.parent.imgOrig)
+	ecuSnap := snapshotEcuParaEscaneo(dlg.parent.ecu)
+	hwnd := dlg.hwnd
+
+	dlg.scanMu.Lock()
+	dlg.scanGen++
+	gen := dlg.scanGen
+	dlg.scanning = true
+	dlg.scanMu.Unlock()
+
+	dlg.statusText = tr("cs_scanning", "SCANNING...")
+	if hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+	}
+
+	go func() {
+		tbl := binols.DetectarDTCs(imgSnap, origSnap, ecuSnap)
+		dlg.scanMu.Lock()
+		stillCurrent := dlg.scanGen == gen
+		if stillCurrent {
+			dlg.pendingTbl = tbl
+		}
+		dlg.scanMu.Unlock()
+		if stillCurrent && hwnd != 0 {
+			fnPostMessageW.Call(uintptr(hwnd), gWMAppDTCScanDone, uintptr(gen), 0)
+		}
+	}()
+}
+
+func (dlg *dtcDialogState) onAsyncScanDone(gen uint64) {
+	if dlg == nil {
+		return
+	}
+	dlg.scanMu.Lock()
+	if gen != dlg.scanGen {
+		dlg.scanMu.Unlock()
+		return
+	}
+	tbl := dlg.pendingTbl
+	dlg.pendingTbl = nil
+	dlg.scanning = false
+	dlg.scanMu.Unlock()
+
+	dlg.table = tbl
+	dlg.applyFilter()
+	if dlg.table == nil || len(dlg.table.Entries) == 0 {
+		dlg.statusText = tr("dtc_none_found", "No SAE J2012 DTC table detected in current ROM.")
+	} else {
+		dlg.statusText = fmt.Sprintf(tr("dtc_found_fmt", "Detected %d DTC(s) [%s | %s]"),
+			len(dlg.table.Entries), dlg.table.Source, dlg.table.Family)
+	}
+	if dlg.hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+	}
 }
 
 func (dlg *dtcDialogState) rescan() {
@@ -280,7 +410,7 @@ func (dlg *dtcDialogState) relayout() {
 }
 
 func (dlg *dtcDialogState) toggleSelected() {
-	if dlg == nil || dlg.parent == nil || dlg.parent.img == nil || dlg.table == nil || len(dlg.filteredIdx) == 0 {
+	if dlg == nil || dlg.scanning || dlg.parent == nil || dlg.parent.img == nil || dlg.table == nil || len(dlg.filteredIdx) == 0 {
 		return
 	}
 	if dlg.selRow < 0 || dlg.selRow >= len(dlg.filteredIdx) {
@@ -305,7 +435,7 @@ func (dlg *dtcDialogState) toggleSelected() {
 }
 
 func (dlg *dtcDialogState) disableFilteredBatch() {
-	if dlg == nil || dlg.parent == nil || dlg.parent.img == nil || dlg.table == nil || len(dlg.filteredIdx) == 0 {
+	if dlg == nil || dlg.scanning || dlg.parent == nil || dlg.parent.img == nil || dlg.table == nil || len(dlg.filteredIdx) == 0 {
 		return
 	}
 	var targets []int
@@ -355,7 +485,7 @@ func (dlg *dtcDialogState) disableFilteredBatch() {
 }
 
 func (dlg *dtcDialogState) restoreAll() {
-	if dlg == nil || dlg.parent == nil || dlg.parent.img == nil || dlg.table == nil {
+	if dlg == nil || dlg.scanning || dlg.parent == nil || dlg.parent.img == nil || dlg.table == nil {
 		return
 	}
 	restored := 0
@@ -520,6 +650,9 @@ func dtcDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uint
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
+	case gWMAppDTCScanDone:
+		dlg.onAsyncScanDone(uint64(wParam))
+		return 0
 	case gWMCommand:
 		cid := uint32(wParam & 0xFFFF)
 		code := uint32((wParam >> 16) & 0xFFFF)
@@ -529,8 +662,7 @@ func dtcDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uint
 		}
 		switch cid {
 		case idDtcBtnRescan:
-			dlg.rescan()
-			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			dlg.rescanAsync()
 			return 0
 		case idDtcBtnToggle:
 			dlg.toggleSelected()
@@ -555,6 +687,11 @@ func dtcDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uint
 		fnDestroyWindow.Call(uintptr(hwnd))
 		return 0
 	case gWMDestroy:
+		dlg.scanMu.Lock()
+		dlg.scanGen++
+		dlg.scanning = false
+		dlg.pendingTbl = nil
+		dlg.scanMu.Unlock()
 		activeDTCDlg = nil
 		return 0
 	}

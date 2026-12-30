@@ -1,6 +1,6 @@
-# User Manual — Binols 7.3.0
+# User Manual — Binols 7.3.1
 
-> **Binols 7.3.0** is a native ECU map editor for Windows x64 (Windows 10 / Windows 11), written in pure Go (`CGO_ENABLED=0`), with zero external dependencies, 100% offline operation, and a dark Win32 interface in **36 languages**.
+> **Binols 7.3.1** is a native ECU map editor for Windows x64 (Windows 10 / Windows 11), written in pure Go (`CGO_ENABLED=0`), with zero external dependencies, 100% offline operation, and a dark Win32 interface in **36 languages**.
 
 ---
 
@@ -10,13 +10,13 @@ All packages are **100% self-contained (`CGO_ENABLED=0`, zero runtime dependenci
 
 | Package | OS | Usage |
 |---|---|---|
-| [**`Binols-7.3.0-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.0-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | All-in-one installer embedding `binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`, fonts, Neural Engine v4-Pro (`440k` params), and manuals. Installs into `%LOCALAPPDATA%\binols` with no administrator rights required. |
-| [**`binols-7.3.0-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-win64.zip) | **Windows 10 / 11 (x64)** | Portable mode: extract anywhere and run `binols-gui.exe` (or `binols.exe ui`). |
-| [**`binols-7.3.0-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-linux-amd64.zip) | **Linux (x86_64)** | Extract and run `bash install-linux.sh` or `./binols ui`. |
-| [**`binols-7.3.0-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Extract and run `bash install-macos.sh`. |
+| [**`Binols-7.3.1-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.1-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | All-in-one installer embedding `binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`, fonts, Neural Engine v4-Pro (`440k` params), and manuals. Installs into `%LOCALAPPDATA%\binols` with no administrator rights required. |
+| [**`binols-7.3.1-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-win64.zip) | **Windows 10 / 11 (x64)** | Portable mode: extract anywhere and run `binols-gui.exe` (or `binols.exe ui`). |
+| [**`binols-7.3.1-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-linux-amd64.zip) | **Linux (x86_64)** | Extract and run `bash install-linux.sh` or `./binols ui`. |
+| [**`binols-7.3.1-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Extract and run `bash install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All** | SHA-256 cryptographic checksums to verify every package. |
 
-- **Windows Defender / SmartScreen note:** Because **Binols** is free/non-commercial software without a paid commercial EV Authenticode certificate, Windows 11 may display a SmartScreen warning on the `.exe` installer. You can always use the portable **`binols-7.3.0-win64.zip`** archive and verify its integrity against `SHA256SUMS.txt`.
+- **Windows Defender / SmartScreen note:** Because **Binols** is free/non-commercial software without a paid commercial EV Authenticode certificate, Windows 11 may display a SmartScreen warning on the `.exe` installer. You can always use the portable **`binols-7.3.1-win64.zip`** archive and verify its integrity against `SHA256SUMS.txt`.
 - **CLI mode:** Run `binols.exe --help` or `binols.exe --help-474` for scripting and all **111 WinOLS-style CLI subcommands**.
 
 ---

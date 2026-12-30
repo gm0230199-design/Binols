@@ -50,7 +50,7 @@ func isUnsafeZipEntryName(name string) bool {
 }
 
 // extractEmbeddedPayload extrae de forma segura (anti Zip-Slip y anti Zip-Bomb)
-// el payload ZIP embebido dentro de Binols-7.3.0-Windows-Setup.exe en dstDir.
+// el payload ZIP embebido dentro de Binols-7.3.1-Windows-Setup.exe en dstDir.
 func extractEmbeddedPayload(zipBytes []byte, dstDir string) (int, error) {
 	if len(zipBytes) == 0 {
 		return 0, fmt.Errorf("embedded payload empty")

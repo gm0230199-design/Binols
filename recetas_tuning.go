@@ -198,6 +198,14 @@ func buscarCardReceta(id RecipeID) RecipeCard {
 // y clasificaciones del Motor Neuronal v3 (Capa 3) junto a la tabla DTC para construir
 // una vista previa editable y verificable antes de escribir un solo byte.
 func AnalizarRecetaTuning(id RecipeID, ecu *Ecu, img *MemoryImage, dtcTbl *DTCTable, param float64) *RecipePlan {
+	var binCtx *ecuBinaryScanCtx
+	if img != nil && moduloTieneEscanerBinario(id) {
+		binCtx = nuevoECUBinaryScanCtx(img)
+	}
+	return analizarRecetaTuningConCtx(id, ecu, img, dtcTbl, param, binCtx)
+}
+
+func analizarRecetaTuningConCtx(id RecipeID, ecu *Ecu, img *MemoryImage, dtcTbl *DTCTable, param float64, binCtx *ecuBinaryScanCtx) *RecipePlan {
 	card := buscarCardReceta(id)
 	if param == 0 && card.HasParam {
 		param = card.DefaultParam
@@ -263,8 +271,10 @@ func AnalizarRecetaTuning(id RecipeID, ecu *Ecu, img *MemoryImage, dtcTbl *DTCTa
 	}
 
 	// Capa 2: Escáner Estructural Binario determinista (sin necesidad de A2L/DAMOS)
-	binCands := escanearModuloBinarioEstructural(id, img, param, seenAddr)
-	plan.Candidates = append(plan.Candidates, binCands...)
+	if binCtx != nil {
+		binCands := escanearModuloBinarioEstructuralConCtx(id, binCtx, param, seenAddr)
+		plan.Candidates = append(plan.Candidates, binCands...)
+	}
 
 	// Emparejar DTCs relacionados automáticamente si existe tabla DTC
 	if dtcTbl != nil && len(card.RelatedDTCs) > 0 {
@@ -285,8 +295,9 @@ func AnalizarRecetaTuning(id RecipeID, ecu *Ecu, img *MemoryImage, dtcTbl *DTCTa
 func AnalizarTodosLosModulosECU(ecu *Ecu, img *MemoryImage, dtcTbl *DTCTable) map[RecipeID]*RecipePlan {
 	cards := CatalogoRecetasTuning()
 	out := make(map[RecipeID]*RecipePlan, len(cards))
+	binCtx := nuevoECUBinaryScanCtx(img)
 	for _, c := range cards {
-		out[c.ID] = AnalizarRecetaTuning(c.ID, ecu, img, dtcTbl, c.DefaultParam)
+		out[c.ID] = analizarRecetaTuningConCtx(c.ID, ecu, img, dtcTbl, c.DefaultParam, binCtx)
 	}
 	return out
 }

@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"sort"
 	"strings"
 )
@@ -522,6 +523,8 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 		score     int
 	}
 
+	seenGen := make([]uint32, 65536)
+	var gen uint32
 	scanEndian := func(be bool) candidateTbl {
 		var best candidateTbl
 		n := len(ref)
@@ -531,15 +534,22 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 				continue
 			}
 			// Expandir mientras el bloque mantenga alta densidad de códigos SAE J2012 válidos
-			cnt, valCnt, zeroCnt, badRun := 0, 0, 0, 0
-			uniq := make(map[uint16]struct{}, 64)
+			gen++
+			if gen == 0 {
+				clear(seenGen)
+				gen = 1
+			}
+			cnt, valCnt, zeroCnt, badRun, uniqCnt := 0, 0, 0, 0, 0
 			p0Cnt := 0
 			for p := off; p+2 <= n && cnt < 1024; p += 2 {
 				w := readU16At(ref, p, be)
 				if EsCodigoSAEJ2012Valido(w) {
 					valCnt++
 					badRun = 0
-					uniq[w] = struct{}{}
+					if seenGen[w] != gen {
+						seenGen[w] = gen
+						uniqCnt++
+					}
 					if (w >> 12) == 0 { // P0xxx
 						p0Cnt++
 					}
@@ -565,7 +575,7 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 				}
 				cnt--
 			}
-			if valCnt < 8 || len(uniq) < 6 {
+			if valCnt < 8 || uniqCnt < 6 {
 				if cnt > 2 {
 					off += (cnt - 1) * 2
 				}
@@ -578,7 +588,7 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 				}
 				continue
 			}
-			score := valCnt*10 + len(uniq)*12 + p0Cnt*8
+			score := valCnt*10 + uniqCnt*12 + p0Cnt*8
 			if be == prefBE {
 				score += 25
 			}
@@ -587,7 +597,7 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 					off:    off,
 					count:  cnt,
 					valid:  valCnt,
-					unique: len(uniq),
+					unique: uniqCnt,
 					be:     be,
 					score:  score,
 				}
@@ -721,23 +731,26 @@ func localizarTablaSwitchesDTC(buf []byte, codeOff, count int) int {
 		if off+count > codeOff && off < codeEnd {
 			continue
 		}
-		inRange, nonZero := 0, 0
-		uniq := make(map[byte]struct{}, 16)
+		nonZero := 0
+		var uniqMask uint32
+		okRange := true
 		for i := 0; i < count; i++ {
 			v := buf[off+i]
-			if v <= 0x1F {
-				inRange++
+			if v > 0x1F {
+				okRange = false
+				break
 			}
 			if v != 0 {
 				nonZero++
 			}
-			uniq[v] = struct{}{}
+			uniqMask |= 1 << v
 		}
-		if inRange != count || nonZero < count/2 {
+		if !okRange || nonZero < count/2 {
 			continue
 		}
 		// Un vector de clases de fallo real tiene entre 1 y 16 clases distintas, casi todos pequeños (1..15)
-		if len(uniq) == 0 || len(uniq) > 20 {
+		uniqCnt := bits.OnesCount32(uniqMask)
+		if uniqCnt == 0 || uniqCnt > 20 {
 			continue
 		}
 		dist := off - codeEnd
@@ -745,7 +758,7 @@ func localizarTablaSwitchesDTC(buf []byte, codeOff, count int) int {
 			dist = codeOff - (off + count)
 		}
 		score := 10000 - dist/4 + nonZero*4
-		if len(uniq) >= 2 && len(uniq) <= 12 {
+		if uniqCnt >= 2 && uniqCnt <= 12 {
 			score += 500
 		}
 		if score > bestScore {

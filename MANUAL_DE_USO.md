@@ -1,6 +1,6 @@
-# Manual de Usuario — Binols 7.3.0
+# Manual de Usuario — Binols 7.3.1
 
-> **Binols 7.3.0** es un editor nativo de mapas ECU para Windows x64 (Windows 10 / Windows 11), escrito en Go puro, sin dependencias externas, 100 % offline y con interfaz oscura Win32 en **36 idiomas** (los 24 oficiales de la Unión Europea + 10 idiomas asiáticos + `RU` y `AR`).
+> **Binols 7.3.1** es un editor nativo de mapas ECU para Windows x64 (Windows 10 / Windows 11), escrito en Go puro, sin dependencias externas, 100 % offline y con interfaz oscura Win32 en **36 idiomas** (los 24 oficiales de la Unión Europea + 10 idiomas asiáticos + `RU` y `AR`).
 
 ---
 
@@ -10,13 +10,13 @@ Todos los paquetes son **100 % autocontenidos (`CGO_ENABLED=0`, cero dependencia
 
 | Paquete (descarga directa) | Sistema | Cómo usarlo |
 |---|---|---|
-| [**`Binols-7.3.0-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.0-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v4-Pro (`440k` params) y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
-| [**`binols-7.3.0-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
-| [**`binols-7.3.0-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
-| [**`binols-7.3.0-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
+| [**`Binols-7.3.1-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.1-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v4-Pro (`440k` params) y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
+| [**`binols-7.3.1-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
+| [**`binols-7.3.1-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
+| [**`binols-7.3.1-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **Todos** | Sumas criptográficas SHA-256 para comprobar la integridad de cualquier descarga. |
 
-- **Nota sobre Windows Defender / SmartScreen:** como **Binols** es un proyecto gratuito sin certificado comercial EV de pago, Windows 11 puede mostrar una advertencia al ejecutar el instalador `.exe`. Si lo prefieres, puedes usar directamente el paquete portátil **`binols-7.3.0-win64.zip`** y verificar su huella criptográfica contra `SHA256SUMS.txt`.
+- **Nota sobre Windows Defender / SmartScreen:** como **Binols** es un proyecto gratuito sin certificado comercial EV de pago, Windows 11 puede mostrar una advertencia al ejecutar el instalador `.exe`. Si lo prefieres, puedes usar directamente el paquete portátil **`binols-7.3.1-win64.zip`** y verificar su huella criptográfica contra `SHA256SUMS.txt`.
 - **Modo consola (CLI):** ejecuta `binols.exe --help` o `binols.exe --help-474` (`./binols` en Linux/macOS) para automatización, scripting y los **111 subcomandos** WinOLS de consola.
 
 ---

@@ -219,9 +219,17 @@ func identificarCandidatoMapaECU(id RecipeID, c *Characteristic) (act RecipeActi
 	return "", "", "", 0, false
 }
 
-// escanearModuloBinarioEstructural implementa la Capa 2: identificación determinista en
-// archivos .bin crudos (sin A2L/DAMOS) por firmas estructurales multi-familia ECU.
-func escanearModuloBinarioEstructural(id RecipeID, img *MemoryImage, param float64, seen map[uint64]bool) []RecipeCandidate {
+// ecuBinaryScanCtx evita clonar img.ABin() y re-ejecutar DetectarPerfilECU 17 veces al escanear todos los módulos.
+type ecuBinaryScanCtx struct {
+	buf       []byte
+	base      uint64
+	bigEndian bool
+	hasEDC15  bool
+	hasEDC16  bool
+	hasEDC17  bool
+}
+
+func nuevoECUBinaryScanCtx(img *MemoryImage) *ecuBinaryScanCtx {
 	if img == nil || img.TotalBytes() < 256 {
 		return nil
 	}
@@ -231,13 +239,46 @@ func escanearModuloBinarioEstructural(id RecipeID, img *MemoryImage, param float
 	}
 	buf := img.ABin()
 	perfil := DetectarPerfilECU(buf)
-	isBigEndian := perfil.BigEndian
+	return &ecuBinaryScanCtx{
+		buf:       buf,
+		base:      base,
+		bigEndian: perfil.BigEndian,
+		hasEDC15:  bytes.Contains(buf, []byte("EDC15")),
+		hasEDC16:  bytes.Contains(buf, []byte("EDC16")),
+		hasEDC17:  bytes.Contains(buf, []byte("EDC17")),
+	}
+}
+
+func moduloTieneEscanerBinario(id RecipeID) bool {
+	switch id {
+	case RecipeIMMOOBD, RecipeEGROff, RecipeDPFOff, RecipeHotStartFix:
+		return true
+	}
+	return false
+}
+
+// escanearModuloBinarioEstructural implementa la Capa 2: identificación determinista en
+// archivos .bin crudos (sin A2L/DAMOS) por firmas estructurales multi-familia ECU.
+func escanearModuloBinarioEstructural(id RecipeID, img *MemoryImage, param float64, seen map[uint64]bool) []RecipeCandidate {
+	if !moduloTieneEscanerBinario(id) {
+		return nil
+	}
+	return escanearModuloBinarioEstructuralConCtx(id, nuevoECUBinaryScanCtx(img), param, seen)
+}
+
+func escanearModuloBinarioEstructuralConCtx(id RecipeID, ctx *ecuBinaryScanCtx, param float64, seen map[uint64]bool) []RecipeCandidate {
+	if ctx == nil || !moduloTieneEscanerBinario(id) || len(ctx.buf) < 256 {
+		return nil
+	}
+	buf := ctx.buf
+	base := ctx.base
+	isBigEndian := ctx.bigEndian
 	var out []RecipeCandidate
 
 	switch id {
 	case RecipeIMMOOBD:
 		// Reutiliza el detector limpio de OBD Read Unlock (TriCore Gen1/Gen2/MG1/MD1/MEVD17.2.G)
-		findings := DetectarOBDUnlock(img)
+		findings := detectarOBDUnlockBuf(buf, base)
 		for _, f := range findings {
 			if seen[f.Offset] {
 				continue
@@ -267,19 +308,21 @@ func escanearModuloBinarioEstructural(id RecipeID, img *MemoryImage, param float
 
 	case RecipeEGROff:
 		// Patrón estructural Bosch EDC16/EDC17: pares de curvas de histéresis EGR 20x1 (16-bit)
-		// Característica: 20 valores consecutivos con rampa/meseta entre 2000..12000 seguidos de
-		// segunda curva de histéresis (20x1) con niveles desplazados ~500..2500 unidades.
-		out = append(out, detectarHisteresisEGRBinaria(buf, base, isBigEndian, seen)...)
+		if ctx.hasEDC15 || ctx.hasEDC16 || ctx.hasEDC17 {
+			out = append(out, detectarHisteresisEGRBinaria(buf, base, isBigEndian, seen)...)
+		}
 
 	case RecipeDPFOff:
-		// Patrón estructural de switch DPF (Bosch EDC16/EDC17): secuencia característica de
-		// configuración DPF (0x0100 / 0x0001 tras patrón de temperatura/presión diferencial).
-		out = append(out, detectarSwitchDPFBinario(buf, base, seen)...)
+		// Patrón estructural de switch DPF (Bosch EDC16/EDC17)
+		if ctx.hasEDC16 || ctx.hasEDC17 {
+			out = append(out, detectarSwitchDPFBinario(buf, base, seen)...)
+		}
 
 	case RecipeHotStartFix:
-		// Patrón estructural Bosch EDC15/EDC16: tabla StartIQ 9x9 con valores 0 en filas calientes
-		// y valores crecientes en filas frías (> 500..3000 raw = 5..30 mg/st).
-		out = append(out, detectarHotStartBinario(buf, base, isBigEndian, param, seen)...)
+		// Patrón estructural Bosch EDC15/EDC16: tabla StartIQ 9x9
+		if ctx.hasEDC15 || ctx.hasEDC16 {
+			out = append(out, detectarHotStartBinario(buf, base, isBigEndian, param, seen)...)
+		}
 	}
 
 	return out

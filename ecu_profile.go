@@ -93,12 +93,12 @@ func DetectarPerfilECU(raw []byte) PerfilECU {
 		return perfilGenerico()
 	}
 
-	// Normalizar a mayúsculas solo para búsqueda ASCII rápida (límite 8 MiB por rendimiento)
+	// Normalizar a mayúsculas ASCII en 1 pase rápido (sin decode UTF-8 runa a runa sobre megabytes binarios)
 	limit := len(raw)
 	if limit > 8*1024*1024 {
 		limit = 8 * 1024 * 1024
 	}
-	upper := bytes.ToUpper(raw[:limit])
+	upper := asciiToUpperBytes(raw[:limit])
 
 	has := func(s string) bool {
 		return bytes.Contains(upper, []byte(s))
@@ -295,4 +295,17 @@ func extraerSoftwareID(raw []byte) string {
 		}
 	}
 	return ""
+}
+
+// asciiToUpperBytes convierte solo ASCII 'a'..'z' -> 'A'..'Z' en un solo pase sin decode UTF-8.
+func asciiToUpperBytes(src []byte) []byte {
+	out := make([]byte, len(src))
+	for i, b := range src {
+		if b >= 'a' && b <= 'z' {
+			out[i] = b - 32
+		} else {
+			out[i] = b
+		}
+	}
+	return out
 }

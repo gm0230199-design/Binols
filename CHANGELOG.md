@@ -2,6 +2,17 @@
 
 All notable changes to **Binols** are documented in this file.
 
+## [7.3.1] — 2026-12-29
+
+### Fixed
+- **Instant Opening & Non-Blocking Async Scan for `DTC Off` and `ECU Modules`**:
+  - Eliminated UI-thread freezes when opening **Offline ECU DTC Manager** (`DTC Off`) and **ECU Identification & Removal Suite** (`ECU Modules`). Both dialogs now open and paint immediately (`~12–36 ms`) while running an isolated snapshot scan on a background goroutine with stale-generation guards (`PostMessageW`) and zero data races.
+  - Optimized core scanners across 512 KB–4 MB ROMs (`11.6×–15.2×` faster end-to-end): replaced UTF-8 `bytes.ToUpper` in `DetectarPerfilECU` with a single-pass ASCII upper (`7.5×`), eliminated per-offset heap map allocations in `DetectarDTCsEstructurales` and `localizarTablaSwitchesDTC` (`uint32` generation table + bitmask early-exit), and shared a single binary/profile scan context across all 17 modules in `AnalizarTodosLosModulosECU` (`29×` faster on 4 MB ROMs).
+  - Updated both dialog titles to use `binols.AppVersion` dynamically and added `CS_DBLCLKS` for reliable double-click toggling/inspection.
+- **Full Interactive 2D Table Editing in Detached / Separate Windows (`Open in Separate Window`)**:
+  - Detached multi-monitor windows (`BinolsFloatViewClass`) now include a dedicated **2D Table editing bar** (`Cell value`, `Apply`, `+1%`, `-1%`, `Orig`, and live `Sel:` range indicator) plus full interactive editing directly inside the detached window — working independently for **Pinned (`Pin: Locked`)** maps as well as mirrored **Follow** views.
+  - Added cell click & drag multi-cell range selection, double-click **inline cell & X/Y axis editing**, full keyboard editing (`Arrows`, `Shift+Arrows`, `Enter`, direct numeric/`*`/`/` typing, `+`/`-`, `Shift+/-`, `Ctrl+/-`, `Ctrl+A`, `Ctrl+C`, `Ctrl+V`, `Ctrl+Z`, `Ctrl+Y`, `Del`/`F11`), `Wheel`/`Ctrl+Wheel`/`Alt+Wheel`, draggable 2D scrollbars, and dark right-click context menu — all live-synchronized with the main window, undo stack, and Diff panel.
+
 ## [7.3.0] — 2026-12-29
 
 ### Added

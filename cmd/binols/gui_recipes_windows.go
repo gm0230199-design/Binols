@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -38,21 +39,30 @@ const (
 	idRecBtnScanAll = 4137
 	idRecBtnOpenDTC = 4138
 	idRecBtnInspect = 4139
+
+	gWMAppRecScanDone = 0x8025
 )
 
 type recipesDialogState struct {
-	parent      *guiAppState
-	hwnd        syscall.Handle
-	cards       []binols.RecipeCard
-	plans       map[binols.RecipeID]*binols.RecipePlan
+	parent       *guiAppState
+	hwnd         syscall.Handle
+	cards        []binols.RecipeCard
+	plans        map[binols.RecipeID]*binols.RecipePlan
 	batchChecked map[binols.RecipeID]bool
-	activeIdx   int
-	selCandRow  int
-	includeDTCs bool
-	dtcTable    *binols.DTCTable
-	modScroll   int
-	candScroll  int
-	statusText  string
+	activeIdx    int
+	selCandRow   int
+	includeDTCs  bool
+	dtcTable     *binols.DTCTable
+	modScroll    int
+	candScroll   int
+	statusText   string
+
+	scanMu         sync.Mutex
+	scanGen        uint64
+	scanning       bool
+	keepStatusOnce bool
+	pendingDTC     *binols.DTCTable
+	pendingPlans   map[binols.RecipeID]*binols.RecipePlan
 
 	btnScanAll syscall.Handle
 	btnOpenDTC syscall.Handle
@@ -88,6 +98,7 @@ func (g *guiAppState) abrirDialogoRecetasTuning() {
 	hIconBig, hIconSm := crearIconosPikachu()
 	wc := gWndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(gWndClassExW{})),
+		style:         0x0008, // CS_DBLCLKS
 		lpfnWndProc:   syscall.NewCallback(recipesDlgWndProc),
 		hInstance:     g.hInst,
 		hIcon:         hIconBig,
@@ -110,14 +121,14 @@ func (g *guiAppState) abrirDialogoRecetasTuning() {
 	}
 	activeRecipesDlg = dlg
 
-	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
+	style := uint32(gWSOverlappedWindow | gWSClipChildren)
 	dlgW, dlgH := ajustarTamanoVentanaCliente(1140, 620, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("rec_dlg_title", "Suite de Módulos ECU OFF")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols "+binols.AppVersion+" — "+tr("rec_dlg_title", "Suite de Módulos ECU OFF")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -175,11 +186,31 @@ func (g *guiAppState) abrirDialogoRecetasTuning() {
 	dlg.btnApply = mkBtn(tr("rec_btn_apply", "Aplicar selección (Seguro)"), 630, 576, 272, 30, idRecBtnApply)
 	dlg.btnClose = mkBtn(tr("btn_close", "Cerrar"), 910, 576, 114, 30, idRecBtnClose)
 
-	dlg.scanAllModules()
-	dlg.selectRecipe(0)
+	dlg.syncParamControlsForActive()
 	dlg.relayout()
+	if g.img != nil {
+		dlg.statusText = tr("cs_scanning", "SCANNING...")
+	} else {
+		dlg.statusText = tr("st_open_bin_first", "Open a main binary (Ctrl+B) first.")
+	}
 	fnShowWindow.Call(uintptr(dlg.hwnd), gSWShow)
 	fnUpdateWindow.Call(uintptr(dlg.hwnd))
+	dlg.scanAllModulesAsync(false)
+}
+
+func (dlg *recipesDialogState) syncParamControlsForActive() {
+	if dlg == nil || dlg.activeIdx < 0 || dlg.activeIdx >= len(dlg.cards) {
+		return
+	}
+	c := dlg.cards[dlg.activeIdx]
+	if c.HasParam {
+		setCtrlText(dlg.edtParam, fmt.Sprintf("%.0f", c.DefaultParam))
+		setCtrlText(dlg.lblParam, fmt.Sprintf("%s (%s):", tr("rec_param_short", "Objetivo"), c.ParamUnit))
+	} else {
+		setCtrlText(dlg.edtParam, "0")
+		setCtrlText(dlg.lblParam, tr("rec_param_lbl", "Objetivo:"))
+	}
+	setCtrlText(dlg.btnInclDTC, dlg.dtcToggleLabel())
 }
 
 func (dlg *recipesDialogState) activeCard() binols.RecipeCard {
@@ -206,6 +237,104 @@ func (dlg *recipesDialogState) dtcToggleLabel() string {
 		prefix = "[x] "
 	}
 	return fmt.Sprintf("%s%s (%d)", prefix, tr("rec_incl_dtc", "Anular DTCs asociados"), cnt)
+}
+
+func (dlg *recipesDialogState) scanAllModulesAsync(keepStatus bool) {
+	if dlg == nil || dlg.parent == nil {
+		return
+	}
+	if dlg.parent.img == nil {
+		dlg.scanMu.Lock()
+		dlg.scanGen++
+		dlg.scanning = false
+		dlg.pendingDTC = nil
+		dlg.pendingPlans = nil
+		dlg.scanMu.Unlock()
+		dlg.dtcTable = nil
+		dlg.plans = binols.AnalizarTodosLosModulosECU(dlg.parent.ecu, nil, nil)
+		if !keepStatus {
+			dlg.statusText = tr("st_open_bin_first", "Open a main binary (Ctrl+B) first.")
+		}
+		if dlg.hwnd != 0 {
+			setCtrlText(dlg.btnInclDTC, dlg.dtcToggleLabel())
+			fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+		}
+		return
+	}
+	imgSnap, origSnap := snapshotImagenParaEscaneo(dlg.parent.img, dlg.parent.imgOrig)
+	ecuSnap := snapshotEcuParaEscaneo(dlg.parent.ecu)
+	hwnd := dlg.hwnd
+
+	dlg.scanMu.Lock()
+	dlg.scanGen++
+	gen := dlg.scanGen
+	dlg.scanning = true
+	dlg.keepStatusOnce = keepStatus
+	dlg.scanMu.Unlock()
+
+	if !keepStatus {
+		dlg.statusText = tr("cs_scanning", "SCANNING...")
+	}
+	if hwnd != 0 {
+		fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+	}
+
+	go func() {
+		dtcTbl := binols.DetectarDTCs(imgSnap, origSnap, ecuSnap)
+		plans := binols.AnalizarTodosLosModulosECU(ecuSnap, imgSnap, dtcTbl)
+		dlg.scanMu.Lock()
+		stillCurrent := dlg.scanGen == gen
+		if stillCurrent {
+			dlg.pendingDTC = dtcTbl
+			dlg.pendingPlans = plans
+		}
+		dlg.scanMu.Unlock()
+		if stillCurrent && hwnd != 0 {
+			fnPostMessageW.Call(uintptr(hwnd), gWMAppRecScanDone, uintptr(gen), 0)
+		}
+	}()
+}
+
+func (dlg *recipesDialogState) onAsyncScanDone(gen uint64) {
+	if dlg == nil {
+		return
+	}
+	dlg.scanMu.Lock()
+	if gen != dlg.scanGen {
+		dlg.scanMu.Unlock()
+		return
+	}
+	dtcTbl := dlg.pendingDTC
+	plans := dlg.pendingPlans
+	keepStatus := dlg.keepStatusOnce
+	dlg.pendingDTC = nil
+	dlg.pendingPlans = nil
+	dlg.scanning = false
+	dlg.keepStatusOnce = false
+	dlg.scanMu.Unlock()
+
+	dlg.dtcTable = dtcTbl
+	dlg.plans = plans
+	if !keepStatus {
+		totalCands, activeMods := 0, 0
+		for _, c := range dlg.cards {
+			if p := dlg.plans[c.ID]; p != nil && (len(p.Candidates) > 0 || len(p.RelatedDTCIdx) > 0) {
+				activeMods++
+				totalCands += len(p.Candidates)
+			}
+		}
+		dlg.statusText = fmt.Sprintf(tr("rec_scanall_fmt", "Escaneo 3-capas listo: %d candidato(s) en %d/%d módulos"),
+			totalCands, activeMods, len(dlg.cards))
+	}
+	if dlg.hwnd != 0 {
+		setCtrlText(dlg.btnInclDTC, dlg.dtcToggleLabel())
+		totalC := 0
+		if p := dlg.activePlan(); p != nil {
+			totalC = len(p.Candidates)
+		}
+		dlg.candScroll = clampScrollPos(dlg.candScroll, dlg.visibleCandRows(), totalC)
+		fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
+	}
 }
 
 func (dlg *recipesDialogState) scanAllModules() {
@@ -241,15 +370,13 @@ func (dlg *recipesDialogState) selectRecipe(idx int) {
 	dlg.selCandRow = 0
 	dlg.candScroll = 0
 	c := dlg.cards[idx]
-	if c.HasParam {
-		setCtrlText(dlg.edtParam, fmt.Sprintf("%.0f", c.DefaultParam))
-		setCtrlText(dlg.lblParam, fmt.Sprintf("%s (%s):", tr("rec_param_short", "Objetivo"), c.ParamUnit))
-	} else {
-		setCtrlText(dlg.edtParam, "0")
-		setCtrlText(dlg.lblParam, tr("rec_param_lbl", "Objetivo:"))
-	}
+	dlg.syncParamControlsForActive()
 	if dlg.plans[c.ID] == nil {
-		dlg.analyzeCurrent()
+		if dlg.scanning {
+			dlg.statusText = tr("cs_scanning", "SCANNING...")
+		} else {
+			dlg.analyzeCurrent()
+		}
 	} else {
 		p := dlg.plans[c.ID]
 		dlg.statusText = fmt.Sprintf(tr("rec_found_fmt", "%s: %d candidato(s), %d DTC(s) activos asociados"),
@@ -386,7 +513,7 @@ func (dlg *recipesDialogState) inspectSelectedCandidate() {
 }
 
 func (dlg *recipesDialogState) applySelected() {
-	if dlg == nil || dlg.parent == nil || dlg.parent.img == nil {
+	if dlg == nil || dlg.scanning || dlg.parent == nil || dlg.parent.img == nil {
 		return
 	}
 	// Determinar si el usuario marcó módulos en lote o aplica el módulo activo
@@ -494,9 +621,9 @@ func (dlg *recipesDialogState) applySelected() {
 		dlg.statusText = err.Error()
 	} else {
 		cksFixed = dlg.parent.recalcularChecksumsAntesDeGuardar()
-		dlg.scanAllModules()
 		dlg.statusText = fmt.Sprintf(tr("rec_applied_cks_fmt", "Aplicado %s: %d mapa(s), %d B, %d DTC(s) OFF, %d checksum(s) OK."),
 			opName, mapsMod, bytesChg, dtcsChg, cksFixed)
+		dlg.scanAllModulesAsync(true)
 	}
 	fnInvalidateRect.Call(uintptr(dlg.hwnd), 0, 0)
 }
@@ -650,17 +777,22 @@ func recipesDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) 
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
+	case gWMAppRecScanDone:
+		dlg.onAsyncScanDone(uint64(wParam))
+		return 0
 	case gWMCommand:
 		cid := uint32(wParam & 0xFFFF)
 		switch cid {
 		case idRecBtnScanAll:
-			dlg.scanAllModules()
+			dlg.scanAllModulesAsync(false)
 			return 0
 		case idRecBtnOpenDTC:
 			g.abrirDialogoGestorDTC()
 			return 0
 		case idRecBtnAnalyze:
-			dlg.analyzeCurrent()
+			if !dlg.scanning {
+				dlg.analyzeCurrent()
+			}
 			return 0
 		case idRecBtnInclDTC:
 			dlg.includeDTCs = !dlg.includeDTCs
@@ -697,6 +829,12 @@ func recipesDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) 
 		fnDestroyWindow.Call(uintptr(hwnd))
 		return 0
 	case gWMDestroy:
+		dlg.scanMu.Lock()
+		dlg.scanGen++
+		dlg.scanning = false
+		dlg.pendingDTC = nil
+		dlg.pendingPlans = nil
+		dlg.scanMu.Unlock()
 		activeRecipesDlg = nil
 		return 0
 	}
@@ -811,6 +949,9 @@ func (dlg *recipesDialogState) pintar(hdc syscall.Handle, cw, ch int32) {
 	}
 	if total == 0 {
 		hint := tr("rec_empty_hint", "No se hallaron candidatos en A2L, binario ni Motor Neuronal para este módulo.")
+		if dlg.scanning {
+			hint = tr("cs_scanning", "SCANNING...")
+		}
 		drawTextAt(hdc, dlg.parent.fontUI, hint, lr.Left+14, lr.Top+38, lr.Right-14, lr.Top+66,
 			th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 		dlg.vScroll.visible = false
