@@ -2875,9 +2875,9 @@ func (g *guiAppState) textoTelemetriaCursor() string {
 	oriTxt := formatearNumDiff(origVal, c.Format, cm, false)
 	delTxt := formatearNumDiff(delta, c.Format, cm, true)
 	if math.Abs(delta) > 1e-9 {
-		return fmt.Sprintf("0x%06X => %s (%s) -> %s (%+.1f%%) | Sel: %d", addr+g.displayOffset, curTxt, oriTxt, delTxt, pct, cnt)
+		return fmt.Sprintf("0x%06X => %s (%s) -> %s (%+.1f%%) | Sel: %d", g.dispAddr(addr), curTxt, oriTxt, delTxt, pct, cnt)
 	}
-	return fmt.Sprintf("0x%06X => %s | Sel: %d", addr+g.displayOffset, curTxt, cnt)
+	return fmt.Sprintf("0x%06X => %s | Sel: %d", g.dispAddr(addr), curTxt, cnt)
 }
 
 func (g *guiAppState) actualizarIndicadorSeleccion() {
@@ -2948,7 +2948,25 @@ func (g *guiAppState) sincronizarValorCeldaSeleccionada() {
 		g.actualizarIndicadorSeleccion()
 		return
 	}
-	if v, err := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano()); err == nil {
+	sz := c.Format.Tamano()
+	var v binols.Valor
+	var err error
+	if g.viewOrigPreview && len(g.imgOrig) > 0 {
+		base := g.hexOriginAddr()
+		if addr >= base {
+			if origSlice, okS := g.origSliceAt(int(addr-base), sz); okS {
+				tmpImg := &binols.MemoryImage{Segmentos: []binols.Segmento{{Inicio: 0, Bytes: origSlice}}}
+				v, err = binols.LeerValor(tmpImg, 0, c.Format, c.ByteOrder, sz)
+			} else {
+				v, err = binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, sz)
+			}
+		} else {
+			v, err = binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, sz)
+		}
+	} else {
+		v, err = binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, sz)
+	}
+	if err == nil {
 		if cm, usePhys := g.compuMethodActivo(c); usePhys {
 			var rawF float64
 			if v.Kind == binols.ValorReal {
@@ -3428,6 +3446,9 @@ func (g *guiAppState) guardarBinarioComo() {
 	}
 	if filepath.Ext(dst) == "" {
 		dst += ".bin"
+	}
+	if !g.preguntarGuardarNuevaVersionAlExportar(dst) {
+		return
 	}
 	dstFmt := binols.FormatoPorExtension(dst)
 	csFixed := 0
@@ -5860,7 +5881,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 					guiApp.hexJumpPointerUnderCursor()
 					handled = true
 				}
-			} else if m.wParam == 'O' && !ctrlDown && guiApp.tabActiva == 3 && guiApp.img != nil {
+			} else if m.wParam == 'L' && !ctrlDown && guiApp.tabActiva == 3 && guiApp.img != nil {
 				foc, _, _ := fnGetFocus.Call()
 				fh := syscall.Handle(foc)
 				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && activeMapPropsDlg == nil {
@@ -5903,7 +5924,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 					guiApp.alternarTransponerEjesMapa()
 					handled = true
 				}
-			} else if m.wParam == 'O' && !ctrlDown && (guiApp.tabActiva == 0 || (guiApp.tabActiva == 1 && !guiApp.viewBin2D) || guiApp.tabActiva == 2) && guiApp.img != nil {
+			} else if m.wParam == 'O' && !ctrlDown && guiApp.tabActiva <= 3 && guiApp.img != nil {
 				foc, _, _ := fnGetFocus.Call()
 				fh := syscall.Handle(foc)
 				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && activeMapPropsDlg == nil {

@@ -745,6 +745,33 @@ func (g *guiAppState) hexParseSingleToken(tok string, step int) (uint64, error) 
 	return v, nil
 }
 
+// hexReadDisplayCell devuelve el valor a mostrar en Hexdump/Cell value:
+// cuando View Original (O) está activo lee la referencia (imgOrig/Cmp), sin modificar g.img.
+func (g *guiAppState) hexReadDisplayCell(addr uint64, step int) (uint64, bool) {
+	if g.viewOrigPreview && len(g.imgOrig) > 0 {
+		base := g.hexOriginAddr()
+		if addr >= base {
+			if origSlice, okS := g.origSliceAt(int(addr-base), step); okS && len(origSlice) >= step {
+				switch step {
+				case 1:
+					return uint64(origSlice[0]), true
+				case 2:
+					if g.viewBigEnd {
+						return uint64(binary.BigEndian.Uint16(origSlice)), true
+					}
+					return uint64(binary.LittleEndian.Uint16(origSlice)), true
+				case 4:
+					if g.viewBigEnd {
+						return uint64(binary.BigEndian.Uint32(origSlice)), true
+					}
+					return uint64(binary.LittleEndian.Uint32(origSlice)), true
+				}
+			}
+		}
+	}
+	return g.hexReadCell(addr, step)
+}
+
 func (g *guiAppState) hexSincronizarValorSeleccionado() {
 	if !g.hexEnsureSelection() {
 		setCtrlText(g.edtValor, "")
@@ -752,7 +779,7 @@ func (g *guiAppState) hexSincronizarValorSeleccionado() {
 		return
 	}
 	step := g.hexStep()
-	if val, ok := g.hexReadCell(g.hexSelEnd, step); ok {
+	if val, ok := g.hexReadDisplayCell(g.hexSelEnd, step); ok {
 		setCtrlText(g.edtValor, g.hexFormatValue(val, step))
 	} else {
 		setCtrlText(g.edtValor, "")
@@ -1487,15 +1514,15 @@ func (g *guiAppState) hexToggleCellBars() {
 	}
 }
 
-// hexToggleLegend activa/desactiva la leyenda de 8 categorías del minimapa Hexdump (O).
+// hexToggleLegend activa/desactiva la leyenda de 8 categorías del minimapa Hexdump (L).
 func (g *guiAppState) hexToggleLegend() {
 	g.hexShowLegend = !g.hexShowLegend
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
 	if g.hexShowLegend {
-		g.actualizarTituloYEstado(tr("st_hex_leg_on", "Leyenda de minimapa (8 categorías): ON (O)"))
+		g.actualizarTituloYEstado(tr("st_hex_leg_on", "Leyenda de minimapa (8 categorías): ON (L)"))
 	} else {
-		g.actualizarTituloYEstado(tr("st_hex_leg_off", "Leyenda de minimapa (8 categorías): OFF (O)"))
+		g.actualizarTituloYEstado(tr("st_hex_leg_off", "Leyenda de minimapa (8 categorías): OFF (L)"))
 	}
 }

@@ -55,6 +55,7 @@ func (g *guiAppState) toggleVistaOriginalPreview() {
 	}
 	g.viewOrigPreview = !g.viewOrigPreview
 	g.sincronizarBarraContextoInline()
+	g.sincronizarValorCeldaSeleccionada()
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}

@@ -732,14 +732,32 @@ func (fv *floatViewWindowState) sincronizarBarraEdicion() {
 		if fv.viewMode == 3 {
 			if g.hexEnsureSelection() {
 				step := g.hexStep()
-				if val, ok := g.hexReadCell(g.hexSelEnd, step); ok {
+				if val, ok := g.hexReadDisplayCell(g.hexSelEnd, step); ok {
 					valTxt = g.hexFormatValue(val, step)
 				}
 			}
 		} else {
 			addr, c, ok := g.offsetCeldaSeleccionada()
 			if ok && g.img != nil {
-				if v, err := binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, c.Format.Tamano()); err == nil {
+				sz := c.Format.Tamano()
+				var v binols.Valor
+				var err error
+				if g.viewOrigPreview && len(g.imgOrig) > 0 {
+					base := g.hexOriginAddr()
+					if addr >= base {
+						if origSlice, okS := g.origSliceAt(int(addr-base), sz); okS {
+							tmpImg := &binols.MemoryImage{Segmentos: []binols.Segmento{{Inicio: 0, Bytes: origSlice}}}
+							v, err = binols.LeerValor(tmpImg, 0, c.Format, c.ByteOrder, sz)
+						} else {
+							v, err = binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, sz)
+						}
+					} else {
+						v, err = binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, sz)
+					}
+				} else {
+					v, err = binols.LeerValor(g.img, addr, c.Format, c.ByteOrder, sz)
+				}
+				if err == nil {
 					if cm, usePhys := g.compuMethodActivo(c); usePhys {
 						var rawF float64
 						if v.Kind == binols.ValorReal {
@@ -1410,7 +1428,7 @@ func (fv *floatViewWindowState) mostrarMenuContextualHex(clientX, clientY int32)
 	add(idMenuHexRelOrig, tr("m_hex_rel_orig", "Hexdump: Origen relativo"), "Ctrl+J")
 	add(idMenuHexJumpPtr, tr("m_hex_jump_ptr", "Hexdump: Saltar puntero"), "J")
 	add(idMenuHexCellBars, tr("m_hex_bars", "Hexdump: Bargraph por celda"), "B")
-	add(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)"), "O")
+	add(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)"), "L")
 	sep()
 	add(idMenuDeltaMas, tr("m_inc1", "Incrementar (+1)"), "+")
 	add(idMenuDeltaMenos, tr("m_dec1", "Decrementar (-1)"), "-")
@@ -1767,6 +1785,16 @@ func (fv *floatViewWindowState) manejarTecla(vk uintptr, ctrlDown, shiftDown, al
 			}
 		case 'O':
 			if !altDown {
+				fv.parent.toggleVistaOriginalPreview()
+				fv.statusText = fv.parent.statusMsg
+				fv.sincronizarBarraEdicion()
+				if fv.hwnd != 0 {
+					fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+				}
+				return true
+			}
+		case 'L':
+			if !altDown {
 				fv.withActiveMapState(true, func() {
 					fv.parent.hexToggleLegend()
 				})
@@ -1829,11 +1857,30 @@ func (fv *floatViewWindowState) manejarTecla(vk uintptr, ctrlDown, shiftDown, al
 	}
 
 	if fv.viewMode != 0 || fv.parent.img == nil || fv.parent.ecu == nil {
+		if vk == 'O' && !altDown && fv.viewMode <= 2 && fv.parent.img != nil {
+			fv.parent.toggleVistaOriginalPreview()
+			fv.statusText = fv.parent.statusMsg
+			fv.sincronizarBarraEdicion()
+			if fv.hwnd != 0 {
+				fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+			}
+			return true
+		}
 		return false
 	}
 
 	// 4. Navegación y edición rápida directa en Tabla 2D de la ventana flotante
 	switch vk {
+	case 'O':
+		if !altDown {
+			fv.parent.toggleVistaOriginalPreview()
+			fv.statusText = fv.parent.statusMsg
+			fv.sincronizarBarraEdicion()
+			if fv.hwnd != 0 {
+				fnInvalidateRect.Call(uintptr(fv.hwnd), 0, 0)
+			}
+			return true
+		}
 	case gVKUp, gVKDown, gVKLeft, gVKRight:
 		rows, cols := fv.activeMapDims()
 		if rows <= 0 || cols <= 0 {

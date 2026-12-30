@@ -61,6 +61,12 @@ func init() {
 		"st_3d_sel_area":       "3D selection: %d cell(s) — Shift+Drag, +/-, Enter or Shift+5 to edit Z",
 		"st_select_map_mark":   "Select a map first to mark or unmark.",
 		"st_sim_proj_imported": "Imported maps & metadata from similar project: %s",
+		"dlg_exp_ver_title":    "Export — Save New Project Version?",
+		"dlg_exp_ver_head":     "Save as a new project version before exporting?",
+		"dlg_exp_ver_body":     "Enter a version name to record a snapshot in the project history before exporting, or choose Export Only to write the file without creating a new version.",
+		"btn_save_ver_exp":     "Save Version & Export",
+		"btn_export_only":      "Export Only",
+		"st_exp_ver_saved":     "Saved new version '%s' (%d B diff) before export.",
 	}
 
 	overrides := map[string]map[string]string{
@@ -117,6 +123,12 @@ func init() {
 			"st_3d_sel_area":       "Selección 3D: %d celda(s) — Shift+Arrastrar, +/-, Enter o Shift+5 para editar Z",
 			"st_select_map_mark":   "Selecciona primero un mapa para marcar o desmarcar.",
 			"st_sim_proj_imported": "Mapas y metadatos importados desde proyecto similar: %s",
+			"dlg_exp_ver_title":    "Exportar — ¿Guardar nueva versión del proyecto?",
+			"dlg_exp_ver_head":     "¿Guardar como nueva versión antes de exportar?",
+			"dlg_exp_ver_body":     "Escribe un nombre de versión para guardar un snapshot en el historial del proyecto antes de exportar, o elige Solo exportar para escribir el archivo sin crear una nueva versión.",
+			"btn_save_ver_exp":     "Guardar versión y exportar",
+			"btn_export_only":      "Solo exportar",
+			"st_exp_ver_saved":     "Nueva versión guardada '%s' (%d B diff) antes de exportar.",
 		},
 		"it": {
 			"ctx_hex_open_2d":      "Apri mappa in Tabella 2D",
@@ -161,6 +173,12 @@ func init() {
 			"pp_on_import_on":      "All'import: ON",
 			"pp_on_import_off":     "All'import: OFF",
 			"pp_btn_save":          "Salva metadati",
+			"dlg_exp_ver_title":    "Esporta — Salvare nuova versione del progetto?",
+			"dlg_exp_ver_head":     "Salvare come nuova versione prima di esportare?",
+			"dlg_exp_ver_body":     "Inserisci un nome di versione per salvare uno snapshot nella cronologia del progetto prima di esportare, oppure scegli Solo esporta.",
+			"btn_save_ver_exp":     "Salva versione ed esporta",
+			"btn_export_only":      "Solo esporta",
+			"st_exp_ver_saved":     "Nuova versione salvata '%s' (%d B diff) prima dell'esportazione.",
 		},
 		"de": {
 			"dlg_open_bin":      "ECU-Binärdatei, OLS/OLSX oder ZIP öffnen",
@@ -170,6 +188,12 @@ func init() {
 			"sim_proj_imp_maps": "Kennfelder & Metadaten auf diese Datei übertragen",
 			"sim_proj_new":      "Neues Projekt erstellen (Projekteigenschaften)",
 			"sim_proj_open":     "Vorhandenes Projekt öffnen: %s",
+			"dlg_exp_ver_title": "Exportieren — Neue Projektversion speichern?",
+			"dlg_exp_ver_head":  "Als neue Projektversion vor dem Export speichern?",
+			"dlg_exp_ver_body":  "Geben Sie einen Versionsnamen für den Snapshot im Projektverlauf ein oder wählen Sie Nur exportieren.",
+			"btn_save_ver_exp":  "Version speichern & exportieren",
+			"btn_export_only":   "Nur exportieren",
+			"st_exp_ver_saved":  "Neue Version '%s' (%d B Diff) vor dem Export gespeichert.",
 		},
 		"fr": {
 			"dlg_open_bin":      "Ouvrir image binaire ECU, OLS/OLSX ou ZIP",
@@ -179,6 +203,12 @@ func init() {
 			"sim_proj_imp_maps": "Importer les cartes et métadonnées sur ce fichier",
 			"sim_proj_new":      "Créer un nouveau projet (Propriétés du projet)",
 			"sim_proj_open":     "Ouvrir le projet existant : %s",
+			"dlg_exp_ver_title": "Exporter — Enregistrer une nouvelle version ?",
+			"dlg_exp_ver_head":  "Enregistrer comme nouvelle version avant l'export ?",
+			"dlg_exp_ver_body":  "Saisissez un nom de version pour créer un instantané dans le projet avant l'export, ou choisissez Exporter uniquement.",
+			"btn_save_ver_exp":  "Enregistrer la version et exporter",
+			"btn_export_only":   "Exporter uniquement",
+			"st_exp_ver_saved":  "Nouvelle version enregistrée '%s' (%d o diff) avant export.",
 		},
 		"pl": {
 			"dlg_open_bin":      "Otwórz obraz binarny ECU, OLS/OLSX lub ZIP",
@@ -188,6 +218,12 @@ func init() {
 			"sim_proj_imp_maps": "Importuj mapy i metadane do tego pliku",
 			"sim_proj_new":      "Utwórz nowy projekt (Właściwości projektu)",
 			"sim_proj_open":     "Otwórz istniejący projekt: %s",
+			"dlg_exp_ver_title": "Eksport — Zapisać nową wersję projektu?",
+			"dlg_exp_ver_head":  "Zapisać jako nową wersję przed eksportem?",
+			"dlg_exp_ver_body":  "Wpisz nazwę wersji, aby zapisać migawkę w historii projektu przed eksportem, lub wybierz Tylko eksportuj.",
+			"btn_save_ver_exp":  "Zapisz wersję i eksportuj",
+			"btn_export_only":   "Tylko eksportuj",
+			"st_exp_ver_saved":  "Zapisano nową wersję '%s' (%d B różnic) przed eksportem.",
 		},
 	}
 

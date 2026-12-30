@@ -3641,18 +3641,22 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 		colInfo = fmt.Sprintf("Cols:%d +%dB", perRow, g.hexPhaseOff)
 	}
 	var hdr string
+	hexTag := "HEXDUMP"
+	if g.viewOrigPreview && len(g.imgOrig) > 0 {
+		hexTag = "HEXDUMP [ORIG]"
+	}
 	rSelCnt, cSelCnt := g.hexSelBlockDims()
 	if hasSel && selCount > 1 {
 		if !g.hexSelLinear && rSelCnt > 1 {
-			hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | Sel %dx%d (%d)",
-				filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, rSelCnt, cSelCnt, selCount)
+			hdr = fmt.Sprintf("%s | %s @ %s | %s | %s | Sel %dx%d (%d)",
+				hexTag, filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, rSelCnt, cSelCnt, selCount)
 		} else {
-			hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | Sel %s..%s (%d)",
-				filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, g.formatDispAddr(selLo), g.formatDispAddr(selHi), selCount)
+			hdr = fmt.Sprintf("%s | %s @ %s | %s | %s | Sel %s..%s (%d)",
+				hexTag, filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, g.formatDispAddr(selLo), g.formatDispAddr(selHi), selCount)
 		}
 	} else {
-		hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | %s",
-			filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, selInfo)
+		hdr = fmt.Sprintf("%s | %s @ %s | %s | %s | %s",
+			hexTag, filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, selInfo)
 	}
 	g.hexPillBar = gRect{}
 	g.hexPillOrig = gRect{}
@@ -3841,6 +3845,7 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 			b := chunk[i*step : (i+1)*step]
 			abs := rowAddr + uint64(i*step)
 			mod := false
+			dispB := b
 			if len(g.imgOrig) > 0 && abs >= baseImg {
 				rel := int(abs - baseImg)
 				if origSlice, okS := g.origSliceAt(rel, step); okS {
@@ -3849,6 +3854,9 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 							mod = true
 							break
 						}
+					}
+					if g.viewOrigPreview {
+						dispB = origSlice
 					}
 				}
 			}
@@ -3859,18 +3867,18 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 			var rawVal uint64
 			switch step {
 			case 1:
-				rawVal = uint64(b[0])
+				rawVal = uint64(dispB[0])
 			case 2:
 				if g.viewBigEnd {
-					rawVal = uint64(binary.BigEndian.Uint16(b))
+					rawVal = uint64(binary.BigEndian.Uint16(dispB))
 				} else {
-					rawVal = uint64(binary.LittleEndian.Uint16(b))
+					rawVal = uint64(binary.LittleEndian.Uint16(dispB))
 				}
 			case 4:
 				if g.viewBigEnd {
-					rawVal = uint64(binary.BigEndian.Uint32(b))
+					rawVal = uint64(binary.BigEndian.Uint32(dispB))
 				} else {
-					rawVal = uint64(binary.LittleEndian.Uint32(b))
+					rawVal = uint64(binary.LittleEndian.Uint32(dispB))
 				}
 			}
 			txt := g.hexFormatValue(rawVal, step)
@@ -3971,7 +3979,7 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 			if step == 1 && perRow == 16 && i == 7 {
 				x += 8 // Separador visual en mitad de fila (byte 8)
 			}
-			for bi, ch := range b {
+			for bi, ch := range dispB {
 				if ch >= 32 && ch < 127 {
 					asc = append(asc, ch)
 				} else {

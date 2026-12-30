@@ -315,6 +315,10 @@ func ptrFromLParam(lp uintptr) unsafe.Pointer {
 }
 
 func (g *guiAppState) registrarEdicion(addr uint64, antes, despues []byte, desc string) {
+	if g.viewOrigPreview {
+		g.viewOrigPreview = false
+		g.sincronizarBarraContextoInline()
+	}
 	if len(antes) == 0 || len(despues) == 0 {
 		return
 	}
@@ -361,6 +365,10 @@ func (g *guiAppState) registrarEdicion(addr uint64, antes, despues []byte, desc 
 func (g *guiAppState) registrarEdicionPatches(patches []editPatch, desc string) {
 	if len(patches) == 0 {
 		return
+	}
+	if g.viewOrigPreview {
+		g.viewOrigPreview = false
+		g.sincronizarBarraContextoInline()
 	}
 	if len(patches) == 1 {
 		g.registrarEdicion(patches[0].addr, patches[0].antes, patches[0].despues, desc)

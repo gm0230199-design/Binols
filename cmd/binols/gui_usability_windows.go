@@ -577,7 +577,7 @@ func (g *guiAppState) construirMenuContextualCanvas() []darkMenuItem {
 		add(idMenuHexRelOrig, tr("m_hex_rel_orig", "Hexdump: Origen relativo"), "Ctrl+J")
 		add(idMenuHexJumpPtr, tr("m_hex_jump_ptr", "Hexdump: Saltar puntero"), "J")
 		add(idMenuHexCellBars, tr("m_hex_bars", "Hexdump: Bargraph por celda"), "B")
-		add(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)"), "O")
+		add(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)"), "L")
 		sep()
 		add(idMenuDeltaMas, tr("m_inc1", "Incrementar (+1)"), "+")
 		add(idMenuDeltaMenos, tr("m_dec1", "Decrementar (-1)"), "-")

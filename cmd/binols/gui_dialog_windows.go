@@ -27,28 +27,32 @@ const (
 )
 
 type darkDialogState struct {
-	hwnd       syscall.Handle
-	parent     syscall.Handle
-	title      string
-	heading    string
-	body       string
-	isWarning  bool
-	yesNoCan      bool
-	isConfirm     bool
-	isPassword    bool
-	yesLabel      string
-	cancelLabel   string
-	result     int
-	password   string
-	done       bool
-	fontTitle  syscall.Handle
-	fontBody   syscall.Handle
-	btnYes     syscall.Handle
-	btnNo      syscall.Handle
-	btnCancel  syscall.Handle
-	edtPass    syscall.Handle
-	editBrush  syscall.Handle
-	hoverBtnID uintptr
+	hwnd         syscall.Handle
+	parent       syscall.Handle
+	title        string
+	heading      string
+	body         string
+	isWarning    bool
+	yesNoCan     bool
+	isConfirm    bool
+	isPassword   bool
+	isTextInput  bool
+	noIsNeutral  bool
+	defaultInput string
+	yesLabel     string
+	noLabel      string
+	cancelLabel  string
+	result       int
+	password     string
+	done         bool
+	fontTitle    syscall.Handle
+	fontBody     syscall.Handle
+	btnYes       syscall.Handle
+	btnNo        syscall.Handle
+	btnCancel    syscall.Handle
+	edtPass      syscall.Handle
+	editBrush    syscall.Handle
+	hoverBtnID   uintptr
 }
 
 var (
@@ -102,24 +106,38 @@ func mostrarDialogoClaveOscuro(parent syscall.Handle, title, heading, body strin
 	return pass, true
 }
 
+// mostrarDialogoExportVersionOscuro abre un diálogo modal oscuro con campo de texto para nombre de versión
+// y 3 botones (Save Version & Export / Export Only / Cancel). Devuelve (dlgResYes|dlgResNo|dlgResCancel, texto).
+func mostrarDialogoExportVersionOscuro(parent syscall.Handle, title, heading, body, defaultName, btnSaveVer, btnExportOnly, btnCancel string) (int, string) {
+	return ejecutarDialogoOscuroExt(parent, title, heading, body, false, true, false, true, true, defaultName, btnSaveVer, btnExportOnly, btnCancel)
+}
+
 func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, isWarning, yesNoCancel, isPassword bool, yesLabel, cancelLabel string) (int, string) {
+	return ejecutarDialogoOscuroExt(parent, title, heading, body, isWarning, yesNoCancel, isPassword, false, false, "", yesLabel, "", cancelLabel)
+}
+
+func ejecutarDialogoOscuroExt(parent syscall.Handle, title, heading, body string, isWarning, yesNoCancel, isPassword, isTextInput, noIsNeutral bool, defaultInput, yesLabel, noLabel, cancelLabel string) (int, string) {
 	registerDarkDialogClass()
 
-	isConfirm := !yesNoCancel && !isPassword && strings.TrimSpace(yesLabel) != ""
+	isConfirm := !yesNoCancel && !isPassword && !isTextInput && strings.TrimSpace(yesLabel) != ""
 	st := &darkDialogState{
-		parent:      parent,
-		title:       title,
-		heading:     heading,
-		body:        body,
-		isWarning:   isWarning,
-		yesNoCan:    yesNoCancel,
-		isConfirm:   isConfirm,
-		isPassword:  isPassword,
-		yesLabel:    yesLabel,
-		cancelLabel: cancelLabel,
-		result:      dlgResCancel,
+		parent:       parent,
+		title:        title,
+		heading:      heading,
+		body:         body,
+		isWarning:    isWarning,
+		yesNoCan:     yesNoCancel,
+		isConfirm:    isConfirm,
+		isPassword:   isPassword,
+		isTextInput:  isTextInput,
+		noIsNeutral:  noIsNeutral,
+		defaultInput: defaultInput,
+		yesLabel:     yesLabel,
+		noLabel:      noLabel,
+		cancelLabel:  cancelLabel,
+		result:       dlgResCancel,
 	}
-	if !yesNoCancel && !isPassword && !isConfirm {
+	if !yesNoCancel && !isPassword && !isTextInput && !isConfirm {
 		st.result = dlgResYes
 	}
 	activeDarkDlg = st
@@ -130,12 +148,14 @@ func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, i
 	}()
 
 	hInst, _, _ := fnGetModuleHandleW.Call(0)
-	style := uintptr(0x90C80000)   // WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE
+	style := uintptr(0x80C80000)   // WS_POPUP | WS_CAPTION | WS_SYSMENU (mostrar tras crear hijos)
 	exStyle := uintptr(0x00000100) // WS_EX_WINDOWEDGE (muestra icono Binols en barra de título)
 	// Calcular altura cliente adaptada a la longitud del mensaje para no cortar cuerpos largos ni dejar huecos
-	clientW, clientH := int32(504), int32(178)
-	if isPassword {
-		clientH = 200
+	clientW, clientH := uiPx32(520), uiPx32(182)
+	if isTextInput {
+		clientW, clientH = uiPx32(560), uiPx32(236)
+	} else if isPassword {
+		clientH = uiPx32(204)
 	} else {
 		estLines := 0
 		for _, ln := range strings.Split(body, "\n") {
@@ -147,9 +167,9 @@ func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, i
 			}
 		}
 		if estLines > 4 {
-			extra := int32(estLines-4) * 20
-			if extra > 240 {
-				extra = 240
+			extra := int32(estLines-4) * uiPx32(20)
+			if extra > uiPx32(240) {
+				extra = uiPx32(240)
 			}
 			clientH += extra
 		}
@@ -174,7 +194,7 @@ func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, i
 
 	st.fontTitle = crearFuenteUI(16, 700)
 	st.fontBody = crearFuenteUI(14, 400)
-	if isPassword {
+	if isPassword || isTextInput {
 		th := currentTheme()
 		br, _, _ := fnCreateSolidBrush.Call(gRGB(th.Surface.r, th.Surface.g, th.Surface.b))
 		st.editBrush = syscall.Handle(br)
@@ -196,8 +216,8 @@ func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, i
 	cw := rc.Right - rc.Left
 	ch := rc.Bottom - rc.Top
 
-	btnY := ch - 44
-	btnH := int32(30)
+	btnY := ch - uiPx32(44)
+	btnH := uiPx32(30)
 	mkBtn := func(txt string, id uintptr, x, w int32) syscall.Handle {
 		bh, _, _ := fnCreateWindowExW.Call(
 			0,
@@ -212,26 +232,47 @@ func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, i
 		}
 		return syscall.Handle(bh)
 	}
+	measureBtnW := func(s string, minW int32) int32 {
+		w := int32(len([]rune(s))*8 + 28)
+		if hdcD, _, _ := fnMenuGetDC.Call(uintptr(st.hwnd)); hdcD != 0 {
+			tw := medirAnchoTextoPx(syscall.Handle(hdcD), st.fontBody, s) + uiPx32(28)
+			fnMenuReleaseDC.Call(uintptr(st.hwnd), hdcD)
+			if tw > w {
+				w = tw
+			}
+		}
+		if w < minW {
+			w = minW
+		}
+		return w
+	}
 
 	if yesNoCancel {
-		txtYes := tr("btn_save_exit", "Guardar y salir")
-		txtNo := tr("btn_discard_exit", "Salir sin guardar")
-		txtCan := tr("btn_cancel", "Cancelar")
-		// Calcular anchos dinámicos proporcionales a longitud para soportar los 10 idiomas sin recorte
-		calcW := func(s string, minW int32) int32 {
-			w := int32(len([]rune(s))*8 + 26)
-			if w < minW {
-				w = minW
-			}
-			if w > 180 {
-				w = 180
-			}
-			return w
+		txtYes := st.yesLabel
+		if strings.TrimSpace(txtYes) == "" {
+			txtYes = tr("btn_save_exit", "Guardar y salir")
 		}
-		wYes := calcW(txtYes, 128)
-		wNo := calcW(txtNo, 128)
-		wCan := calcW(txtCan, 90)
-		needCW := wYes + wNo + wCan + 48
+		txtNo := st.noLabel
+		if strings.TrimSpace(txtNo) == "" {
+			txtNo = tr("btn_discard_exit", "Salir sin guardar")
+		}
+		txtCan := st.cancelLabel
+		if strings.TrimSpace(txtCan) == "" {
+			txtCan = tr("btn_cancel", "Cancelar")
+		}
+		wYes := measureBtnW(txtYes, uiPx32(128))
+		wNo := measureBtnW(txtNo, uiPx32(118))
+		wCan := measureBtnW(txtCan, uiPx32(92))
+		gap := uiPx32(8)
+		padR := uiPx32(16)
+		needCW := wYes + wNo + wCan + 2*gap + 2*padR + uiPx32(16)
+		if hdcH, _, _ := fnMenuGetDC.Call(uintptr(st.hwnd)); hdcH != 0 {
+			headNeed := medirAnchoTextoPx(syscall.Handle(hdcH), st.fontTitle, st.heading) + uiPx32(96)
+			fnMenuReleaseDC.Call(uintptr(st.hwnd), hdcH)
+			if headNeed > needCW {
+				needCW = headNeed
+			}
+		}
 		if needCW > cw {
 			extra := needCW - cw
 			dlgW += extra
@@ -239,9 +280,24 @@ func ejecutarDialogoOscuro(parent syscall.Handle, title, heading, body string, i
 			fnGetClientRect.Call(uintptr(st.hwnd), uintptr(unsafe.Pointer(&rc)))
 			cw = rc.Right - rc.Left
 		}
-		xCan := cw - 16 - wCan
-		xNo := xCan - 8 - wNo
-		xYes := xNo - 8 - wYes
+		if isTextInput {
+			eh, _, _ := fnCreateWindowExW.Call(
+				0x00000200, // WS_EX_CLIENTEDGE
+				uintptr(unsafe.Pointer(utf16Ptr("EDIT"))),
+				uintptr(unsafe.Pointer(utf16Ptr(st.defaultInput))),
+				gWSChild|gWSVisible|gWSTabStop|0x0080, // ES_AUTOHSCROLL
+				uintptr(uiPx32(66)), uintptr(ch-uiPx32(100)), uintptr(cw-uiPx32(84)), uintptr(uiPx32(28)),
+				uintptr(st.hwnd), idDlgEdtPass, hInst, 0,
+			)
+			st.edtPass = syscall.Handle(eh)
+			if eh != 0 && st.fontBody != 0 {
+				fnSendMessageW.Call(eh, gWMSetFont, uintptr(st.fontBody), 1)
+				fnSendMessageW.Call(eh, gEMSetSel, 0, ^uintptr(0))
+			}
+		}
+		xCan := cw - padR - wCan
+		xNo := xCan - gap - wNo
+		xYes := xNo - gap - wYes
 		st.btnYes = mkBtn(txtYes, idDlgBtnYes, xYes, wYes)
 		st.btnNo = mkBtn(txtNo, idDlgBtnNo, xNo, wNo)
 		st.btnCancel = mkBtn(txtCan, idDlgBtnCancel, xCan, wCan)
@@ -350,25 +406,31 @@ func darkDialogWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) 
 
 		th := currentTheme()
 		// Fondo del tema activo + zona de botones inferior diferenciada
+		footH := uiPx32(56)
 		fillSolidRect(hdc, 0, 0, w, h, th.Bg.r, th.Bg.g, th.Bg.b)
-		fillSolidRect(hdc, 0, h-56, w, h, th.Panel.r, th.Panel.g, th.Panel.b)
-		drawLine(hdc, 0, h-56, w, h-56, 1, th.Border.r, th.Border.g, th.Border.b)
+		fillSolidRect(hdc, 0, h-footH, w, h, th.Panel.r, th.Panel.g, th.Panel.b)
+		drawLine(hdc, 0, h-footH, w, h-footH, 1, th.Border.r, th.Border.g, th.Border.b)
 
 		if st != nil {
 			// Badge de icono (ámbar para advertencia, acento del tema para info)
+			icL, icT, icR, icB := uiPx32(18), uiPx32(20), uiPx32(52), uiPx32(54)
 			if st.isWarning {
 				wC := th.Warning()
-				drawEdgeGlowPill(hdc, 18, 20, 52, 54, 6, wC)
+				drawEdgeGlowPill(hdc, icL, icT, icR, icB, 6, wC)
 				wHi := lightenRGB(wC, 0.35)
-				drawTextAt(hdc, st.fontTitle, "!", 18, 20, 52, 54, wHi.r, wHi.g, wHi.b, gDTCenter|gDTVCenter|gDTSingleLine)
+				drawTextAt(hdc, st.fontTitle, "!", icL, icT, icR, icB, wHi.r, wHi.g, wHi.b, gDTCenter|gDTVCenter|gDTSingleLine)
 			} else {
-				drawEdgeGlowPill(hdc, 18, 20, 52, 54, 6, th.Accent)
+				drawEdgeGlowPill(hdc, icL, icT, icR, icB, 6, th.Accent)
 				aHi := lightenRGB(th.Accent, 0.35)
-				drawTextAt(hdc, st.fontTitle, "i", 18, 20, 52, 54, aHi.r, aHi.g, aHi.b, gDTCenter|gDTVCenter|gDTSingleLine)
+				drawTextAt(hdc, st.fontTitle, "i", icL, icT, icR, icB, aHi.r, aHi.g, aHi.b, gDTCenter|gDTVCenter|gDTSingleLine)
 			}
 			// Título y cuerpo multilínea nítido (DT_WORDBREAK | DT_NOPREFIX)
-			drawTextAt(hdc, st.fontTitle, st.heading, 66, 18, w-18, 42, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00000800)
-			drawTextAt(hdc, st.fontBody, st.body, 66, 46, w-18, h-64, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|0x00000010|0x00000800)
+			bodyBot := h - footH - uiPx32(8)
+			if st.isPassword || st.isTextInput {
+				bodyBot = h - uiPx32(106)
+			}
+			drawTextAt(hdc, st.fontTitle, st.heading, uiPx32(66), uiPx32(18), w-uiPx32(18), uiPx32(44), th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00000800)
+			drawTextAt(hdc, st.fontBody, st.body, uiPx32(66), uiPx32(48), w-uiPx32(18), bodyBot, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|0x00000010|0x00000800)
 		}
 		fnEndPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
 		return 0
@@ -395,11 +457,18 @@ func darkDialogWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) 
 			bdC = blendRGB(th.Border, acc, 0.65)
 			fgC = lightenRGB(acc, 0.65)
 		case idDlgBtnNo:
-			dn := th.Danger()
-			topC = blendRGB(th.Surface, dn, 0.22)
-			botC = blendRGB(th.Panel, dn, 0.12)
-			bdC = blendRGB(th.Border, dn, 0.60)
-			fgC = lightenRGB(dn, 0.65)
+			if st.noIsNeutral {
+				topC = th.Surface
+				botC = th.Panel
+				bdC = blendRGB(th.Border, th.Accent, 0.28)
+				fgC = th.Text
+			} else {
+				dn := th.Danger()
+				topC = blendRGB(th.Surface, dn, 0.22)
+				botC = blendRGB(th.Panel, dn, 0.12)
+				bdC = blendRGB(th.Border, dn, 0.60)
+				fgC = lightenRGB(dn, 0.65)
+			}
 		default:
 			topC = th.Surface
 			botC = th.Panel

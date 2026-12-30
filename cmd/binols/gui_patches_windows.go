@@ -85,6 +85,9 @@ func (g *guiAppState) exportarProyectoOLSGUI() {
 	if filepath.Ext(dst) == "" {
 		dst += ".ols"
 	}
+	if !g.preguntarGuardarNuevaVersionAlExportar(dst) {
+		return
+	}
 	rep, err := binols.GuardarProyectoOLSArchivo(dst, g.proyecto, g.imgOrig, g.img, g.ecu)
 	if err != nil {
 		g.actualizarTituloYEstado(fmt.Sprintf("Error .ols: %v", err))

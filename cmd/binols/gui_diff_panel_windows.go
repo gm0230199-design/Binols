@@ -697,7 +697,7 @@ func (g *guiAppState) pintarPanelDiferencias(hwnd syscall.Handle) {
 
 			vals := [6]string{
 				strconv.Itoa(e.Index),
-				fmt.Sprintf("%06X", e.Addr+g.displayOffset),
+				fmt.Sprintf("%06X", g.dispAddr(e.Addr)),
 				e.OrigText,
 				e.CurText,
 				e.DeltaText,

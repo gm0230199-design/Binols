@@ -196,8 +196,11 @@ func (g *guiAppState) pintarBinario2DCanvas(hdc syscall.Handle, w, h int32) {
 		}
 	}
 	autoTag := ""
+	if g.viewOrigPreview && len(g.imgOrig) > 0 {
+		autoTag += " [ORIG]"
+	}
 	if g.bin2DAutoScale {
-		autoTag = " [AutoY]"
+		autoTag += " [AutoY]"
 	}
 	if zy := g.bin2DZoomYPct(); zy > 100 {
 		autoTag += fmt.Sprintf(" [Y:%d%%]", zy)
@@ -217,10 +220,15 @@ func (g *guiAppState) pintarBinario2DCanvas(hdc syscall.Handle, w, h int32) {
 	g.bin2DPlotT = padT
 	g.bin2DPlotH = ph
 
-	// Leer muestras del rango visible
+	// Leer muestras del rango visible (si View Original está ON, previsualizar referencia sin alterar g.img)
 	chunk, err := g.img.Read(startAddr, int(winBytes))
 	if err != nil || len(chunk) < step {
 		return
+	}
+	if g.viewOrigPreview && len(g.imgOrig) > 0 && startAddr >= baseImg {
+		if origChunk, okS := g.origSliceAt(int(startAddr-baseImg), len(chunk)); okS {
+			chunk = origChunk
+		}
 	}
 	nSamp := len(chunk) / step
 	vals := make([]float64, nSamp)

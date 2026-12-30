@@ -397,7 +397,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		addChk(idMenuHexCellBars, tr("m_hex_bars", "Hexdump: Bargraph por celda")+"\tB", g.hexCellBars)
 		addChk(idMenuHexRelOrig, tr("m_hex_rel_orig", "Hexdump: Origen relativo")+"\tCtrl+J", g.hexRelOriginActive)
 		add(idMenuHexJumpPtr, tr("m_hex_jump_ptr", "Hexdump: Saltar puntero")+"\tJ")
-		addChk(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)")+"\tO", g.hexShowLegend)
+		addChk(idMenuHexLegend, tr("m_hex_legend", "Hexdump: Leyenda minimapa (8 cat.)")+"\tL", g.hexShowLegend)
 		sep()
 		addChk(idMenuBin2D, "2D Bin HD", g.viewBin2D)
 		addChk(idMenuPrev3D, "Prev 3D", g.showPreview3D)

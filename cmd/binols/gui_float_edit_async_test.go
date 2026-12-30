@@ -5,6 +5,8 @@ package main
 import (
 	"encoding/binary"
 	"math/rand"
+	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -329,12 +331,172 @@ func TestDetachedWindowHexdumpEditingPinnedAndSynced(t *testing.T) {
 	if !fv.manejarTecla('B', false, false, false, 0) || !fv.hexCellBars {
 		t.Fatalf("B cell bars failed")
 	}
-	if !fv.manejarTecla('O', false, false, false, 0) || !fv.hexShowLegend {
-		t.Fatalf("O legend failed")
+	if !fv.manejarTecla('L', false, false, false, 0) || !fv.hexShowLegend {
+		t.Fatalf("L legend failed")
 	}
 	if g.hexCols != 8 || g.hexPhaseOff != 0 || g.hexRelOriginActive || g.hexCellBars || g.hexShowLegend || g.hexSelStart != addr0 {
 		t.Fatalf("main window Hexdump state leaked: cols=%d phase=%d rel=%v bars=%v leg=%v sel=0x%X",
 			g.hexCols, g.hexPhaseOff, g.hexRelOriginActive, g.hexCellBars, g.hexShowLegend, g.hexSelStart)
+	}
+}
+
+func TestHexdumpViewOrigKeyShortcutsAndDiffAddr(t *testing.T) {
+	// Reproduce exact scenario reported by Claudio #RCE on Telegram:
+	// Original file has 0x01, 0x01 at 0x1000; modified file has 0x00, 0x00 at 0x1000.
+	orig := make([]byte, 0x4000)
+	orig[0x1000] = 0x01
+	orig[0x1001] = 0x01
+	orig[0x1002] = 0xAB
+	orig[0x1003] = 0xCD
+
+	mod := append([]byte(nil), orig...)
+	mod[0x1000] = 0x00
+	mod[0x1001] = 0x00
+	mod[0x1002] = 0x12
+	mod[0x1003] = 0x34
+
+	g := &guiAppState{
+		img:           binols.DesdeBin(mod, 0),
+		imgOrig:       orig,
+		tabActiva:     3, // Hexdump
+		viewBits:      8,
+		hexSelValid:   true,
+		hexSelStart:   0x1000,
+		hexSelEnd:     0x1000,
+		displayOffset: 0x40000,
+	}
+
+	// 1. Modified mode (View Orig OFF): displays 0x00 (8-bit) and 0x0000 (16-bit)
+	if v, ok := g.hexReadDisplayCell(0x1000, 1); !ok || v != 0x00 {
+		t.Fatalf("ViewOrig OFF 8-bit = 0x%02X (ok=%v), want 0x00", v, ok)
+	}
+	if v, ok := g.hexReadDisplayCell(0x1002, 2); !ok || v != 0x3412 {
+		t.Fatalf("ViewOrig OFF 16-bit = 0x%04X (ok=%v), want 0x3412", v, ok)
+	}
+
+	// 2. Toggle View Orig ON -> Hexdump display returns ORIGINAL bytes without modifying g.img
+	g.toggleVistaOriginalPreview()
+	if !g.viewOrigPreview {
+		t.Fatalf("toggleVistaOriginalPreview did not enable viewOrigPreview")
+	}
+	if v, ok := g.hexReadDisplayCell(0x1000, 1); !ok || v != 0x01 {
+		t.Fatalf("ViewOrig ON 8-bit = 0x%02X (ok=%v), want 0x01", v, ok)
+	}
+	if v, ok := g.hexReadDisplayCell(0x1001, 1); !ok || v != 0x01 {
+		t.Fatalf("ViewOrig ON 8-bit @+1 = 0x%02X (ok=%v), want 0x01", v, ok)
+	}
+	if v, ok := g.hexReadDisplayCell(0x1002, 2); !ok || v != 0xCDAB {
+		t.Fatalf("ViewOrig ON 16-bit = 0x%04X (ok=%v), want 0xCDAB", v, ok)
+	}
+	// Underlying modified binary MUST remain untouched
+	if v, ok := g.hexReadCell(0x1000, 1); !ok || v != 0x00 {
+		t.Fatalf("g.img was mutated while ViewOrig ON: got 0x%02X", v)
+	}
+
+	// 3. In detached Hexdump window: 'O' toggles View Orig (NOT legend), 'L' toggles legend!
+	fv := &floatViewWindowState{parent: g, viewMode: 3, pinnedCharIdx: -1, hexContextMapIdx: -1}
+	fv.initHexStateIfNeeded()
+	if !fv.manejarTecla('O', false, false, false, 0) {
+		t.Fatalf("detached Hexdump 'O' key was not handled")
+	}
+	if g.viewOrigPreview || fv.hexShowLegend {
+		t.Fatalf("after 'O': viewOrigPreview=%v hexShowLegend=%v, want false/false", g.viewOrigPreview, fv.hexShowLegend)
+	}
+	if !fv.manejarTecla('L', false, false, false, 0) || !fv.hexShowLegend || g.viewOrigPreview {
+		t.Fatalf("after 'L': hexShowLegend=%v viewOrigPreview=%v, want true/false", fv.hexShowLegend, g.viewOrigPreview)
+	}
+
+	// 4. Display offset consistency between Diff panel and Hexdump (dispAddr vs formatDispAddr)
+	if got := g.dispAddr(0x1EF43C); got != 0x1EF43C {
+		t.Fatalf("dispAddr(0x1EF43C) with displayOffset=0x40000 = 0x%X, want 0x1EF43C", got)
+	}
+	if got := g.dispAddr(0x001000); got != 0x041000 {
+		t.Fatalf("dispAddr(0x001000) with displayOffset=0x40000 = 0x%X, want 0x041000", got)
+	}
+}
+
+func TestExportAskNewVersionWorkflow(t *testing.T) {
+	raw := make([]byte, 0x1000)
+	for i := range raw {
+		raw[i] = byte(i & 0xFF)
+	}
+	orig := append([]byte(nil), raw...)
+	g := &guiAppState{
+		img:     binols.DesdeBin(raw, 0),
+		imgOrig: orig,
+		binPath: "Volvo_S60R.bin",
+	}
+
+	// No changes yet -> should NOT prompt for new version
+	if g.tieneCambiosPendientesDeVersion() {
+		t.Fatalf("expected tieneCambiosPendientesDeVersion() == false on unmodified binary")
+	}
+
+	// Modify a byte -> must detect pending changes
+	if err := g.img.Write(0x100, []byte{0x99}); err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+	g.dirty = true
+	if !g.tieneCambiosPendientesDeVersion() {
+		t.Fatalf("expected tieneCambiosPendientesDeVersion() == true after edit")
+	}
+
+	// Suggested version name includes export filename
+	sug := g.nombreSugeridoVersionExport(`C:\tunes\Volvo_Stage1.bin`)
+	if sug != "Stage v1 — Volvo_Stage1" {
+		t.Fatalf("nombreSugeridoVersionExport = %q, want %q", sug, "Stage v1 — Volvo_Stage1")
+	}
+
+	// Save version snapshot (also persists .bproj if projPath is set)
+	tmpDir := t.TempDir()
+	g.projPath = tmpDir + `\volvo.bproj`
+	idx, ok := g.guardarVersionSnapshotExportacion("Stage 1 Export", "Export: Volvo_Stage1.bin")
+	if !ok || idx != 1 || g.proyecto == nil || len(g.proyecto.Versions) != 2 {
+		t.Fatalf("guardarVersionSnapshotExportacion failed: ok=%v idx=%d vers=%v", ok, idx, g.proyecto)
+	}
+	if g.proyecto.Versions[idx].Name != "Stage 1 Export" || g.proyecto.Versions[idx].DiffCount != 1 {
+		t.Fatalf("unexpected saved version: %+v", g.proyecto.Versions[idx])
+	}
+	// Reload .bproj from disk and verify version persisted
+	reloaded, err := binols.CargarProyectoBProj(g.projPath)
+	if err != nil || len(reloaded.Versions) != 2 || reloaded.Versions[1].Name != "Stage 1 Export" {
+		t.Fatalf("persisted .bproj mismatch: err=%v vers=%+v", err, reloaded)
+	}
+
+	// Once dirty is cleared after export, same bytes must NOT prompt again
+	g.dirty = false
+	if g.tieneCambiosPendientesDeVersion() {
+		t.Fatalf("expected tieneCambiosPendientesDeVersion() == false right after version snapshot")
+	}
+
+	// Another edit triggers prompt again
+	_ = g.img.Write(0x101, []byte{0xAA})
+	if !g.tieneCambiosPendientesDeVersion() {
+		t.Fatalf("expected tieneCambiosPendientesDeVersion() == true after second edit")
+	}
+}
+
+func TestExportVersionDialogLiveWin32(t *testing.T) {
+	if os.Getenv("BINOLS_QA_LIVE_EXPORT_DLG") != "1" {
+		t.Skip("set BINOLS_QA_LIVE_EXPORT_DLG=1 to exercise live Win32 export version dialog")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	fnSetProcessDPIAware := u32.NewProc("SetProcessDPIAware")
+	_, _, _ = fnSetProcessDPIAware.Call()
+	actualizarMonitorDPI(0)
+	res, name := mostrarDialogoExportVersionOscuro(
+		0,
+		tr("dlg_exp_ver_title", "Export — Save New Project Version?"),
+		tr("dlg_exp_ver_head", "Save as a new project version before exporting?"),
+		tr("dlg_exp_ver_body", "Enter a version name to record a snapshot in the project history before exporting, or choose Export Only to write the file without creating a new version."),
+		"Stage v2 — Volvo_S60R_mod",
+		tr("btn_save_ver_exp", "Save Version & Export"),
+		tr("btn_export_only", "Export Only"),
+		tr("btn_cancel", "Cancelar"),
+	)
+	if res != dlgResYes || name != "Stage v2 — Volvo_S60R_mod" {
+		t.Fatalf("dialog returned res=%d name=%q, want (%d, %q)", res, name, dlgResYes, "Stage v2 — Volvo_S60R_mod")
 	}
 }
 

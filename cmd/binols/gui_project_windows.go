@@ -356,8 +356,105 @@ func (g *guiAppState) crearNuevaVersionProyectoGUI() {
 	verName := fmt.Sprintf("Stage v%d", len(g.proyecto.Versions))
 	idx := g.proyecto.AgregarVersion(verName, "", g.img.ABin())
 	ver := g.proyecto.Versions[idx]
+	g.sincronizarBarraContextoInline()
 	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_ver_created", "Nueva versión creada: %d/%d '%s' (%d B diff vs Original)"),
 		idx+1, len(g.proyecto.Versions), ver.Name, ver.DiffCount))
+}
+
+// tieneCambiosPendientesDeVersion comprueba si la imagen en memoria tiene modificaciones que aún no están
+// registradas como snapshot exacto en la versión activa del proyecto (o respecto al original).
+func (g *guiAppState) tieneCambiosPendientesDeVersion() bool {
+	if g == nil || g.img == nil {
+		return false
+	}
+	if g.dirty {
+		return true
+	}
+	cur := g.img.ABin()
+	if len(cur) == 0 {
+		return false
+	}
+	if g.proyecto != nil && g.proyecto.ActiveVersion >= 0 && g.proyecto.ActiveVersion < len(g.proyecto.Versions) {
+		if activeBytes, err := g.proyecto.ReconstruirVersion(g.proyecto.ActiveVersion); err == nil && len(activeBytes) == len(cur) {
+			for i := range cur {
+				if cur[i] != activeBytes[i] {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	if len(g.imgOrig) == len(cur) {
+		for i := range cur {
+			if cur[i] != g.imgOrig[i] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nombreSugeridoVersionExport genera un nombre sugerido limpio para guardar una nueva versión al exportar.
+func (g *guiAppState) nombreSugeridoVersionExport(exportFile string) string {
+	nextNum := 1
+	if g != nil && g.proyecto != nil && len(g.proyecto.Versions) > 0 {
+		nextNum = len(g.proyecto.Versions)
+	}
+	base := strings.TrimSpace(strings.TrimSuffix(filepath.Base(exportFile), filepath.Ext(exportFile)))
+	if base != "" {
+		if len([]rune(base)) > 28 {
+			base = string([]rune(base)[:28])
+		}
+		return fmt.Sprintf("Stage v%d — %s", nextNum, base)
+	}
+	return fmt.Sprintf("Stage v%d", nextNum)
+}
+
+// guardarVersionSnapshotExportacion registra una nueva versión snapshot en g.proyecto (y persiste .bproj si está abierto).
+func (g *guiAppState) guardarVersionSnapshotExportacion(verName, comment string) (int, bool) {
+	if !g.asegurarProyectoInicializado() {
+		return -1, false
+	}
+	name := strings.TrimSpace(verName)
+	if name == "" {
+		name = g.nombreSugeridoVersionExport("")
+	}
+	idx := g.proyecto.AgregarVersion(name, strings.TrimSpace(comment), g.img.ABin())
+	if g.projPath != "" {
+		_ = binols.GuardarProyectoBProj(g.projPath, g.proyecto)
+	}
+	g.sincronizarBarraContextoInline()
+	return idx, true
+}
+
+// preguntarGuardarNuevaVersionAlExportar pregunta al usuario (estilo WinOLS) si desea guardar
+// los cambios como una nueva versión del proyecto antes de exportar el archivo binario/.ols.
+// Devuelve false solo si el usuario elige Cancelar para abortar la exportación.
+func (g *guiAppState) preguntarGuardarNuevaVersionAlExportar(exportFile string) bool {
+	if g == nil || g.img == nil || g.hwnd == 0 || !g.tieneCambiosPendientesDeVersion() {
+		return true
+	}
+	suggested := g.nombreSugeridoVersionExport(exportFile)
+	res, chosenName := mostrarDialogoExportVersionOscuro(
+		g.hwnd,
+		tr("dlg_exp_ver_title", "Export — Save New Project Version?"),
+		tr("dlg_exp_ver_head", "Save changes as a new project version before exporting?"),
+		tr("dlg_exp_ver_body", "Enter a version name to record a snapshot in the project history before exporting, or choose Export Only to write the file without creating a new version."),
+		suggested,
+		tr("btn_save_ver_exp", "Save Version & Export"),
+		tr("btn_export_only", "Export Only"),
+		tr("btn_cancel", "Cancelar"),
+	)
+	if res == dlgResCancel {
+		return false
+	}
+	if res == dlgResYes {
+		if idx, ok := g.guardarVersionSnapshotExportacion(chosenName, "Export: "+filepath.Base(exportFile)); ok {
+			ver := g.proyecto.Versions[idx]
+			g.actualizarTituloYEstado(fmt.Sprintf(tr("st_exp_ver_saved", "Saved new version '%s' (%d B diff) before export."), ver.Name, ver.DiffCount))
+		}
+	}
+	return true
 }
 
 // cambiarVersionProyectoGUI carga en memoria la versión idx de g.proyecto (manteniendo Original para Diff en vivo).
