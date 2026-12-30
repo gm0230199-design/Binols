@@ -109,15 +109,32 @@ func NewLinear(in, out int, rng *rand.Rand, xavier bool) *Linear {
 	}
 }
 
-// Forward calcula out = W*x + b.
+// Forward calcula out = W*x + b (desenrollado 4x para mejor pipelining FPU en Go puro).
 func (l *Linear) Forward(x []float32, out []float32) {
 	rows, cols := l.W.Rows, l.W.Cols
 	w := l.W.Data
+	if cols <= 0 {
+		for r := 0; r < rows; r++ {
+			out[r] = l.B[r]
+		}
+		return
+	}
+	_ = x[cols-1]
+	cols4 := cols &^ 3
 	for r := 0; r < rows; r++ {
-		sum := l.B[r]
-		rowOff := r * cols
-		for c := 0; c < cols; c++ {
-			sum += w[rowOff+c] * x[c]
+		row := w[r*cols : r*cols+cols]
+		s0 := l.B[r]
+		var s1, s2, s3 float32
+		c := 0
+		for ; c < cols4; c += 4 {
+			s0 += row[c] * x[c]
+			s1 += row[c+1] * x[c+1]
+			s2 += row[c+2] * x[c+2]
+			s3 += row[c+3] * x[c+3]
+		}
+		sum := (s0 + s1) + (s2 + s3)
+		for ; c < cols; c++ {
+			sum += row[c] * x[c]
 		}
 		out[r] = sum
 	}
@@ -132,20 +149,40 @@ func (l *Linear) Backward(x, dy, dx, dW, dB []float32, addToDX bool) {
 			dx[c] = 0
 		}
 	}
+	c4 := cols &^ 3
 	for r := 0; r < rows; r++ {
 		g := dy[r]
+		if g == 0 {
+			continue
+		}
 		if dB != nil {
 			dB[r] += g
 		}
 		rowOff := r * cols
 		if dW != nil {
-			for c := 0; c < cols; c++ {
-				dW[rowOff+c] += g * x[c]
+			dwRow := dW[rowOff : rowOff+cols]
+			var c int
+			for c = 0; c < c4; c += 4 {
+				dwRow[c] += g * x[c]
+				dwRow[c+1] += g * x[c+1]
+				dwRow[c+2] += g * x[c+2]
+				dwRow[c+3] += g * x[c+3]
+			}
+			for ; c < cols; c++ {
+				dwRow[c] += g * x[c]
 			}
 		}
 		if dx != nil {
-			for c := 0; c < cols; c++ {
-				dx[c] += w[rowOff+c] * g
+			wRow := w[rowOff : rowOff+cols]
+			var c int
+			for c = 0; c < c4; c += 4 {
+				dx[c] += wRow[c] * g
+				dx[c+1] += wRow[c+1] * g
+				dx[c+2] += wRow[c+2] * g
+				dx[c+3] += wRow[c+3] * g
+			}
+			for ; c < cols; c++ {
+				dx[c] += wRow[c] * g
 			}
 		}
 	}

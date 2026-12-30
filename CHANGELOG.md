@@ -2,6 +2,20 @@
 
 All notable changes to **Binols** are documented in this file.
 
+## [7.3.0] — 2026-12-29
+
+### Added
+- **Neural Engine v4-Pro (`440,488` parameters = `5.2×` v3, `FeatureSchemaV4 = 3`, pure Go `CGO_ENABLED=0`)**:
+  - Dual-branch architecture combining a **2D spatial mini-CNN over `8×8` surfaces** (`Conv3×3 1→16 → SiLU → Conv3×3 16→32 → SiLU → Avg+MaxPool = 64`) with **80 clean tabular features** strictly separating raw binary stats from physical scaled stats + `ROMOffset`, fused into `Stem(144→256) + 3×Pre-RMSNorm SwiGLU(256, inner=144)` and deep 2-layer heads (`HeadMap 256→128→16`, `HeadECU 256→96→12`, `HeadFormat 256→11`, `HeadAnomaly 256→1`).
+  - Trained on a real multi-OEM open calibration corpus (`50,175` raw maps / `5,252` real paired `.bin` maps, zero leaked third-party text) with 50% Modality Dropout, inverse-sqrt class weights, Dropout, Label Smoothing, and deterministic multi-core gradient accumulation.
+  - **Honest real-INT8 benchmarks (`packs_src/default_v4.bpack`, `v6.0.0`, 96 canonical map templates)**: **100% blind `.bin` `MapAcc=28.24%` (`+4.13 pp` vs v3)**, `ECUAcc=99.49%`, **`FmtAcc=100.00%`**, Golden hold-out **`100.00%`**, Hard Noise Rejection **`100.00%`**, inference `~0.67 ms/map` (`46.2 µs/map` for v3 after 4× loop unrolling).
+  - Seamless coexistence and full backward compatibility with v1/v2/v3 `.bpack` / `.bnn` models (`packs_src/default_v1.bpack` and `default_v3.bpack` preserved untouched).
+- **Federated Learning & Local LoRA Hardening (M1 + M2)**:
+  - **FFA-LoRA (Frozen-A)** across 16 v4-Pro layers (`rank=8, alpha=8`) with `||B||_2 <= 12.0` hard cap and exact effective weight-space aggregation (`ΔW = (α/r)·B·A`, eliminating FedAvg-LoRA cross-term drift).
+  - **Dual Byzantine Cosine Guard (`cosDW && cosB`)**, `[V-1, V]` lagging-client version window, FP32 master checkpoint persistence (`--master-fp32`) in `binols-hub consolidate-inbox` (zero generational INT8 re-quantization loss), cross-save map deduplication (`Ctrl+S`), and `HasUnsharedLoRA`/`MarkLoRAShared` OTA cycle preventing double counting.
+  - **Real Template Dimensions & Expanded 20-Case Gatekeeper**: Anonymous hub proposals now include real `Rows×Cols`, `Factor`, `Offset`, and `AxisXType`/`AxisYType`; German DAMOS keywords (`ch.Descripcion`) and `Generic ECU -> -1` improve local learning coherence; Golden Gatekeeper expanded to 20 deterministic cases (10 rich + 8 blind `.bin` + 2 noise).
+  - **`binols-train -arch v4`**: Pure-Go multi-core trainer supporting `.xdf`, `.xml`, `.a2l`, `.dam`, `.kp`, and `.ols`/`.olsx` corpora with FP32 + INT8 export.
+
 ## [7.2.6] — 2026-12-29
 
 ### Added

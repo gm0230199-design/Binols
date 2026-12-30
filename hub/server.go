@@ -360,7 +360,11 @@ func (h *Hub) SubmitContribution(p ContributionPayload) (int, error) {
 
 	accepted := 0
 	if p.Delta != nil {
-		if p.Delta.SchemaVersion != neural.FeatureSchemaVersion {
+		wantSchema := neural.FeatureSchemaVersion
+		if h.model != nil {
+			wantSchema = h.model.SchemaVersion()
+		}
+		if p.Delta.SchemaVersion != wantSchema {
 			return 0, errors.New("hub: esquema neuronal de delta incompatible")
 		}
 		if h.model != nil && (p.Delta.Rank != h.model.LoRARank || !deltaMatchesAuthShapes(p.Delta, h.model.ExpectedLoRALayerSizes())) {
@@ -524,17 +528,20 @@ func (h *Hub) Consolidate() (ConsolidateResult, error) {
 		for _, d := range h.state.PendingDeltas {
 			deltas = append(deltas, d)
 		}
-		agg, rep, err := AggregateLoRADeltasWithModel(deltas, h.state.ActiveVersion, h.cfg.TrimFraction, h.cfg.MinCosine, h.model)
+		minBase := uint64(1)
+		if h.state.ActiveVersion > 1 {
+			minBase = h.state.ActiveVersion - 1
+		}
+		aggDW, rep, err := AggregateEffectiveDeltaW(deltas, minBase, h.state.ActiveVersion, h.cfg.TrimFraction, h.cfg.MinCosine, h.model)
 		res.DeltaReport = rep
 		// Limpiar siempre la ronda procesada para que deltas rechazados/envenenados no bloqueen rondas futuras
 		h.state.PendingDeltas = make(map[string]*neural.LoRADelta)
 
-		if err == nil && agg != nil {
+		if err == nil && aggDW != nil {
 			rawBase, sErr := neural.SaveBNN(h.model, neural.SaveOptions{QuantMode: neural.QuantFP32})
 			if sErr == nil {
 				if clone, _, lErr := neural.LoadBNN(rawBase, neural.LoadOptions{}); lErr == nil {
-					if aErr := clone.ApplyLoRADelta(agg); aErr == nil {
-						clone.MergeLoRAIntoBase()
+					if mErr := clone.MergeEffectiveDeltaW(aggDW, 0.50); mErr == nil {
 						// Evaluar Gatekeeper sobre la versión cuantizada INT8 real que recibirá el cliente
 						evalModel := clone
 						if rawInt8, qErr := neural.SaveBNN(clone, neural.SaveOptions{QuantMode: neural.QuantInt8}); qErr == nil {

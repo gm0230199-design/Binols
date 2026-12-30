@@ -242,7 +242,11 @@ func ComputeContributionContentHash(
 		h.Write(sc[:])
 		binary.LittleEndian.PutUint64(buf8[:], uint64(delta.Rank))
 		h.Write(buf8[:])
-		for _, k := range neural.CanonicalLoRALayerNames {
+		layerNames := neural.CanonicalLoRALayerNames
+		if delta.SchemaVersion == neural.FeatureSchemaV4 {
+			layerNames = neural.CanonicalV4LoRALayerNames
+		}
+		for _, k := range layerNames {
 			h.Write([]byte(k))
 			vals := delta.Layers[k]
 			binary.LittleEndian.PutUint64(buf8[:], uint64(len(vals)))
@@ -556,8 +560,8 @@ func ContributeToHub(ctx context.Context, cfg HubContributeConfig, eng *NeuralEn
 	}
 
 	findings := eng.PendingFindings()
-	localSamples := model.LocalSamplesCount()
-	if localSamples == 0 && len(findings) == 0 {
+	hasNewLoRA := model.HasUnsharedLoRA()
+	if !hasNewLoRA && len(findings) == 0 {
 		return HubContributeResult{}, ErrNoPendingContribution
 	}
 
@@ -584,12 +588,15 @@ func ContributeToHub(ctx context.Context, cfg HubContributeConfig, eng *NeuralEn
 
 	var delta *neural.LoRADelta
 	baseVer := model.ModelVersion
-	if localSamples > 0 {
+	if hasNewLoRA {
 		delta = model.ExportLoRADelta(8.0)
+		// No incluir prototipos locales en el paquete de red del Hub (solo matrices A/B recortadas)
+		delta.MapPrototypes = nil
+		delta.MapProtoCounts = nil
 		baseVer = delta.BaseVersion
 	}
 
-	// Convertir hallazgos verificados en hasta 8 plantillas canónicas anónimas (cero texto libre)
+	// Convertir hallazgos verificados en hasta 8 plantillas canónicas anónimas con dimensiones/factores reales (cero texto libre)
 	var tpls []MapTemplateRule
 	seenTpl := make(map[string]bool)
 	for _, f := range findings {
@@ -614,22 +621,33 @@ func ContributeToHub(ctx context.Context, cfg HubContributeConfig, eng *NeuralEn
 			}
 		}
 		bigEnd := f.FormatClass == 2 || f.FormatClass == 4 || f.FormatClass == 9 || f.FormatClass == 10
-		key := fmt.Sprintf("%d-%d-%s-%v", f.ECUClass, f.MapClass, fmtName, bigEnd)
+		rows, cols := f.Rows, f.Cols
+		if rows <= 0 || rows > 256 || cols <= 0 || cols > 256 {
+			rows, cols = 16, 16
+		}
+		factor := f.Factor
+		if factor == 0 {
+			factor = 1.0
+		}
+		key := fmt.Sprintf("%d-%d-%dx%d-%s-%v", f.ECUClass, f.MapClass, rows, cols, fmtName, bigEnd)
 		if seenTpl[key] {
 			continue
 		}
 		seenTpl[key] = true
 		cand := MapTemplateRule{
-			ID:        fmt.Sprintf("tpl-mesh-e%d-m%d-%s", f.ECUClass, f.MapClass, strings.ToLower(fmtName)),
+			ID:        fmt.Sprintf("tpl-mesh-e%d-m%d-%dx%d-%s", f.ECUClass, f.MapClass, rows, cols, strings.ToLower(fmtName)),
 			ECUFamily: fam,
 			MapClass:  f.MapClass,
 			Nombre:    neural.MapClassNames[f.MapClass],
-			Rows:      16,
-			Cols:      16,
+			Rows:      rows,
+			Cols:      cols,
 			Format:    fmtName,
 			BigEndian: bigEnd,
 			Unit:      UnidadSugeridaMapaNN(neural.MapClassNames[f.MapClass]),
-			Factor:    1.0,
+			Factor:    factor,
+			Offset:    f.Offset,
+			AxisXType: f.AxisXType,
+			AxisYType: f.AxisYType,
 		}
 		if clean, ok := SanitizeMapTemplateProposal(cand); ok {
 			tpls = append(tpls, clean)
@@ -702,6 +720,10 @@ func ContributeToHub(ctx context.Context, cfg HubContributeConfig, eng *NeuralEn
 			var parsed HubContributeResult
 			_ = json.Unmarshal(body, &parsed)
 			parsed.NodeID = nodeID.NodeID
+			if hasNewLoRA {
+				model.MarkLoRAShared()
+				_ = eng.SaveLocalAdapter(cfg.StorageDir)
+			}
 			eng.ClearFindings()
 			_ = SavePendingFindings(cfg.StorageDir, nil)
 			if prefs, errP := LoadHubMeshPrefs(cfg.StorageDir); errP == nil {
@@ -744,7 +766,7 @@ func TryAutoContributeToHub(ctx context.Context, cfg HubContributeConfig, eng *N
 	if model == nil {
 		return HubContributeResult{}, false, nil
 	}
-	if model.LocalSamplesCount() == 0 && len(eng.PendingFindings()) == 0 {
+	if !model.HasUnsharedLoRA() && len(eng.PendingFindings()) == 0 {
 		return HubContributeResult{}, false, nil
 	}
 	cfg.Enabled = true

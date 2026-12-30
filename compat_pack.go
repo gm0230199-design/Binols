@@ -211,12 +211,16 @@ func BuildSignedCompatPack(in CompatPackInput, signKey ed25519.PrivateKey) ([]by
 		addArtifact(fileMapTemplatesJSON, b)
 	}
 
+	minSchema := neural.FeatureSchemaVersion
+	if in.Model != nil {
+		minSchema = in.Model.SchemaVersion()
+	}
 	unsigned := CompatManifestUnsigned{
 		PackFormatVersion: compatPackFormatVersion,
 		PackVersion:       in.PackVersion,
 		IssuedAtUnix:      now.Unix(),
 		ExpiresAtUnix:     exp.Unix(),
-		MinFeatureSchema:  neural.FeatureSchemaVersion,
+		MinFeatureSchema:  minSchema,
 		KeyID:             in.KeyID,
 		Notes:             in.Notes,
 		Artifacts:         artifacts,
@@ -329,9 +333,9 @@ func VerifyAndParseCompatPack(zipBytes []byte, opts CompatVerifyOptions) (*Loade
 	if manifest.PackFormatVersion != compatPackFormatVersion {
 		return nil, fmt.Errorf("compat: formato de pack no soportado (%d)", manifest.PackFormatVersion)
 	}
-	if manifest.MinFeatureSchema < neural.MinSupportedFeatureSchema || manifest.MinFeatureSchema > neural.FeatureSchemaVersion {
+	if manifest.MinFeatureSchema < neural.MinSupportedFeatureSchema || manifest.MinFeatureSchema > neural.MaxSupportedFeatureSchema {
 		return nil, fmt.Errorf("compat: esquema neuronal incompatible (%d fuera de [%d..%d])",
-			manifest.MinFeatureSchema, neural.MinSupportedFeatureSchema, neural.FeatureSchemaVersion)
+			manifest.MinFeatureSchema, neural.MinSupportedFeatureSchema, neural.MaxSupportedFeatureSchema)
 	}
 	if manifest.PackVersion < opts.MinVersion {
 		return nil, fmt.Errorf("compat: rollback bloqueado (versión %d < mínima %d)", manifest.PackVersion, opts.MinVersion)

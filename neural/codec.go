@@ -89,6 +89,10 @@ func SaveBNN(m *Model, opts SaveOptions) ([]byte, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
+	if m.v4 != nil {
+		return saveBNNV4Locked(m, opts)
+	}
+
 	var payload bytes.Buffer
 	// 1. FeatureScaler [InputDim]
 	writeFloat32Slice(&payload, m.Scaler.Mean[:])
@@ -234,9 +238,9 @@ func LoadBNN(data []byte, opts LoadOptions) (*Model, BNNHeader, error) {
 	if hdr.FormatVersion != bnnFormatVersion {
 		return nil, hdr, fmt.Errorf("neural: versión BNN no soportada (%d)", hdr.FormatVersion)
 	}
-	if hdr.FeatureSchemaVersion < MinSupportedFeatureSchema || hdr.FeatureSchemaVersion > FeatureSchemaVersion {
+	if hdr.FeatureSchemaVersion < MinSupportedFeatureSchema || hdr.FeatureSchemaVersion > MaxSupportedFeatureSchema {
 		return nil, hdr, fmt.Errorf("neural: esquema de features incompatible (%d no está en [%d..%d])",
-			hdr.FeatureSchemaVersion, MinSupportedFeatureSchema, FeatureSchemaVersion)
+			hdr.FeatureSchemaVersion, MinSupportedFeatureSchema, MaxSupportedFeatureSchema)
 	}
 	if hdr.ModelVersion < opts.MinVersion {
 		return nil, hdr, fmt.Errorf("neural: rollback bloqueado (versión %d < mínima %d)", hdr.ModelVersion, opts.MinVersion)
@@ -246,12 +250,19 @@ func LoadBNN(data []byte, opts LoadOptions) (*Model, BNNHeader, error) {
 	}
 
 	isLegacyV1 := hdr.FeatureSchemaVersion == 1
-	if isLegacyV1 {
+	isV4 := hdr.FeatureSchemaVersion == FeatureSchemaV4
+	switch {
+	case isLegacyV1:
 		if hdr.InputDim != LegacyV1InputDim || hdr.HiddenDim != LegacyV1HiddenDim ||
 			hdr.NumECU != NumECUClasses || hdr.NumMap != NumMapClasses || hdr.NumFormat != LegacyV1NumFormatClasses {
 			return nil, hdr, errors.New("neural: dimensiones de arquitectura legada v1 incompatibles")
 		}
-	} else {
+	case isV4:
+		if hdr.InputDim != V4InputDim || hdr.HiddenDim != V4HiddenDim ||
+			hdr.NumECU != NumECUClasses || hdr.NumMap != NumMapClasses || hdr.NumFormat != NumFormatClasses {
+			return nil, hdr, errors.New("neural: dimensiones de arquitectura v4 incompatibles")
+		}
+	default:
 		if hdr.InputDim != InputDim || hdr.HiddenDim != HiddenDim ||
 			hdr.NumECU != NumECUClasses || hdr.NumMap != NumMapClasses || hdr.NumFormat != NumFormatClasses {
 			return nil, hdr, errors.New("neural: dimensiones de arquitectura v3 incompatibles")
@@ -285,6 +296,10 @@ func LoadBNN(data []byte, opts LoadOptions) (*Model, BNNHeader, error) {
 
 	if isLegacyV1 {
 		m, err := loadLegacyV1Payload(payBytes, hdr)
+		return m, hdr, err
+	}
+	if isV4 {
+		m, err := loadBNNV4Payload(payBytes, hdr)
 		return m, hdr, err
 	}
 
@@ -611,14 +626,14 @@ func ExportDeltaJSON(d *LoRADelta) ([]byte, error) {
 	return json.Marshal(d)
 }
 
-// ImportDeltaJSON deserializa y valida un LoRADelta desde JSON.
+// ImportDeltaJSON deserializa y valida un LoRADelta desde JSON (soporta v3 y v4).
 func ImportDeltaJSON(data []byte) (*LoRADelta, error) {
 	var d LoRADelta
 	if err := json.Unmarshal(data, &d); err != nil {
 		return nil, err
 	}
-	if d.SchemaVersion != FeatureSchemaVersion {
-		return nil, fmt.Errorf("neural: schema JSON incompatible (%d != %d)", d.SchemaVersion, FeatureSchemaVersion)
+	if d.SchemaVersion != FeatureSchemaVersion && d.SchemaVersion != FeatureSchemaV4 {
+		return nil, fmt.Errorf("neural: schema JSON incompatible (%d no soportado)", d.SchemaVersion)
 	}
 	return &d, nil
 }

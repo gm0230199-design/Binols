@@ -46,14 +46,22 @@ type FindingRecord struct {
 	AnomalyLabel  float32                  `json:"anomaly_label"`
 	ROMSizeBucket int                      `json:"rom_size_bucket"`
 	ChecksumOK    bool                     `json:"checksum_ok"`
+	// Metadatos estructurales anónimos reales para plantillas del Hub (omitempty para retrocompatibilidad JSON).
+	Rows      int     `json:"rows,omitempty"`
+	Cols      int     `json:"cols,omitempty"`
+	Factor    float64 `json:"factor,omitempty"`
+	Offset    float64 `json:"offset,omitempty"`
+	AxisXType string  `json:"axis_x_type,omitempty"`
+	AxisYType string  `json:"axis_y_type,omitempty"`
 }
 
 // NeuralEngine coordina el modelo neuronal en Go puro, el ensemble y la cola local de hallazgos.
 type NeuralEngine struct {
-	mu       sync.RWMutex
-	Model    *neural.Model
-	findings []FindingRecord
-	maxQueue int
+	mu               sync.RWMutex
+	Model            *neural.Model
+	findings         []FindingRecord
+	maxQueue         int
+	learnedMapHashes map[uint64]struct{}
 }
 
 // NewBootstrappedNeuralEngine crea un motor neuronal v3 pre-destilado con arquetipos físicos
@@ -533,9 +541,9 @@ func ExtractMapFeatures(match WaveformMapMatch, ch *Characteristic, perfil Perfi
 	f[42] = boolF32(strings.Contains(fab, "DELCO") || strings.Contains(fab, "GM"))
 	f[43] = boolF32(strings.Contains(fab, "EDC15"))
 	f[44] = boolF32(strings.Contains(fab, "EDC16"))
-	f[45] = boolF32(strings.Contains(fab, "EDC17") || strings.Contains(fab, "MED17") || strings.Contains(fab, "ME17"))
+	f[45] = boolF32(strings.Contains(fab, "EDC17") || strings.Contains(fab, "MED17") || strings.Contains(fab, "ME17") || strings.Contains(fab, "ME7") || strings.Contains(fab, "MED9"))
 	f[46] = boolF32(strings.Contains(fab, "MD1") || strings.Contains(fab, "MG1"))
-	f[47] = boolF32(strings.Contains(fab, "FORD") || strings.Contains(fab, "HITACHI") || strings.Contains(fab, "KEIHIN"))
+	f[47] = boolF32(strings.Contains(fab, "FORD") || strings.Contains(fab, "HITACHI") || strings.Contains(fab, "KEIHIN") || strings.Contains(fab, "PCR") || strings.Contains(fab, "SIMOS"))
 
 	// [48..63] Señales físicas de unidad/rango/estructura
 	lo, hi := 0.0, 1000.0
@@ -642,8 +650,14 @@ func (ne *NeuralEngine) EvaluateWithEnsemble(match WaveformMapMatch, ch *Charact
 		return res
 	}
 
-	feats := ExtractMapFeatures(match, ch, perfil, auto, romBytes)
-	pred := model.Predict(feats)
+	var pred neural.Prediction
+	if model.IsV4() {
+		featsV4 := ExtractMapFeaturesV4(match, ch, perfil, auto, romBytes)
+		pred = model.PredictV4(featsV4)
+	} else {
+		feats := ExtractMapFeatures(match, ch, perfil, auto, romBytes)
+		pred = model.Predict(feats)
+	}
 	res.Prediction = pred
 	res.IsNewDiscovery = pred.IsOOD
 
@@ -732,40 +746,102 @@ func (ne *NeuralEngine) LearnFromConfirmation(
 	}
 	featsRich := ExtractMapFeatures(cleanMatch, ch, perfil, auto, romBytes)
 
-	// Entrenar también la vista ciega (como se verá el próximo mapa potencial virgen en un .bin sin unidades)
-	if mapClass > 0 && ch != nil {
-		blindMatch := cleanMatch
-		blindMatch.Unidad = "raw"
-		blindMatch.EjeXNombre = ""
-		blindMatch.EjeYNombre = ""
-		blindMatch.Confianza = 45
-		blindCh := *ch
-		blindCh.Unit = "raw"
-		blindCh.AxisXName = ""
-		blindCh.AxisYName = ""
-		featsBlind := ExtractMapFeatures(blindMatch, &blindCh, perfil, nil, romBytes)
-		model.LearnFeedback(neural.Sample{
-			Features:     featsBlind,
+	var stats neural.TrainStats
+	if model.IsV4() {
+		featsRichV4 := ExtractMapFeaturesV4(cleanMatch, ch, perfil, auto, romBytes)
+		if mapClass > 0 && ch != nil {
+			blindMatch := cleanMatch
+			blindMatch.Unidad = "raw"
+			blindMatch.EjeXNombre = ""
+			blindMatch.EjeYNombre = ""
+			blindMatch.Confianza = 45
+			blindCh := *ch
+			blindCh.Unit = "raw"
+			blindCh.AxisXName = ""
+			blindCh.AxisYName = ""
+			featsBlindV4 := ExtractMapFeaturesV4(blindMatch, &blindCh, perfil, nil, romBytes)
+			model.LearnFeedbackV4(neural.SampleV4{
+				Features:     featsBlindV4,
+				ECUClass:     ecuClass,
+				MapClass:     mapClass,
+				FormatClass:  formatClass,
+				AnomalyLabel: 0.0,
+				Weight:       1.0,
+			}, 2, 0.008)
+		}
+		stats = model.LearnFeedbackV4(neural.SampleV4{
+			Features:     featsRichV4,
 			ECUClass:     ecuClass,
 			MapClass:     mapClass,
 			FormatClass:  formatClass,
 			AnomalyLabel: 0.0,
 			Weight:       1.0,
-		}, 2, 0.013)
+		}, 3, 0.008)
+	} else {
+		// Entrenar también la vista ciega (como se verá el próximo mapa potencial virgen en un .bin sin unidades)
+		if mapClass > 0 && ch != nil {
+			blindMatch := cleanMatch
+			blindMatch.Unidad = "raw"
+			blindMatch.EjeXNombre = ""
+			blindMatch.EjeYNombre = ""
+			blindMatch.Confianza = 45
+			blindCh := *ch
+			blindCh.Unit = "raw"
+			blindCh.AxisXName = ""
+			blindCh.AxisYName = ""
+			featsBlind := ExtractMapFeatures(blindMatch, &blindCh, perfil, nil, romBytes)
+			model.LearnFeedback(neural.Sample{
+				Features:     featsBlind,
+				ECUClass:     ecuClass,
+				MapClass:     mapClass,
+				FormatClass:  formatClass,
+				AnomalyLabel: 0.0,
+				Weight:       1.0,
+			}, 2, 0.008)
+		}
+		sample := neural.Sample{
+			Features:     featsRich,
+			ECUClass:     ecuClass,
+			MapClass:     mapClass,
+			FormatClass:  formatClass,
+			AnomalyLabel: 0.0,
+			Weight:       1.0,
+		}
+		stats = model.LearnFeedback(sample, 3, 0.008)
 	}
 
-	sample := neural.Sample{
-		Features:     featsRich,
-		ECUClass:     ecuClass,
-		MapClass:     mapClass,
-		FormatClass:  formatClass,
-		AnomalyLabel: 0.0,
-		Weight:       1.0,
+	// Extraer metadatos anónimos reales para plantillas canónicas del Hub (sin texto propietario)
+	rows, cols := match.Filas, match.Cols
+	factor, offset := 1.0, 0.0
+	if match.Factor != 0 {
+		factor = match.Factor
+		offset = match.Offset
 	}
-	stats := model.LearnFeedback(sample, 3, 0.014)
+	axXRaw, axYRaw := match.EjeXNombre, match.EjeYNombre
+	if ch != nil {
+		if (rows <= 0 || cols <= 0) && len(ch.Dims) >= 2 {
+			rows, cols = ch.Dims[0], ch.Dims[1]
+		} else if cols <= 0 && len(ch.Dims) == 1 && ch.Dims[0] > 0 {
+			rows, cols = 1, ch.Dims[0]
+		}
+		if axXRaw == "" {
+			axXRaw = ch.AxisXName
+		}
+		if axYRaw == "" {
+			axYRaw = ch.AxisYName
+		}
+	}
+	if auto != nil {
+		if axXRaw == "" {
+			axXRaw = auto.EjeXTipo
+		}
+		if axYRaw == "" {
+			axYRaw = auto.EjeYTipo
+		}
+	}
 
 	rec := FindingRecord{
-		SchemaVersion: neural.FeatureSchemaVersion,
+		SchemaVersion: model.SchemaVersion(),
 		Features:      featsRich,
 		ECUClass:      ecuClass,
 		MapClass:      mapClass,
@@ -773,6 +849,12 @@ func (ne *NeuralEngine) LearnFromConfirmation(
 		AnomalyLabel:  0.0,
 		ROMSizeBucket: romBucket(romBytes),
 		ChecksumOK:    checksumOK,
+		Rows:          rows,
+		Cols:          cols,
+		Factor:        factor,
+		Offset:        offset,
+		AxisXType:     canonicalAxisTypeToken(axXRaw),
+		AxisYType:     canonicalAxisTypeToken(axYRaw),
 	}
 	ne.mu.Lock()
 	if ne.maxQueue <= 0 {
@@ -810,7 +892,7 @@ func (ne *NeuralEngine) RestoreFindings(records []FindingRecord) {
 		ne.maxQueue = 256
 	}
 	for _, r := range records {
-		if r.SchemaVersion != neural.FeatureSchemaVersion {
+		if r.SchemaVersion != neural.FeatureSchemaVersion && r.SchemaVersion != neural.FeatureSchemaV4 {
 			continue
 		}
 		if len(ne.findings) >= ne.maxQueue {

@@ -433,7 +433,18 @@ func EvaluarMapaConMotorNeuronal(
 	lap := laplacian2DNorm(mat)
 	hasAxes := len(axisX) > 0 || len(axisY) > 0
 	surf := ComputeMapSurfaceStats(mat, format, hasAxes)
+	surf8, rawMin, rawMax, rawP10, rawP90 := ComputeMapSurface8x8AndRawStats(mat)
 	auto := &ResultadoAutoDeteccion{Transpuesto: DebeTransponer(mat)}
+	var romOff float32
+	if romBytes > 0 {
+		base := uint64(0)
+		if len(img.Segmentos) > 0 {
+			base = img.Segmentos[0].Inicio
+		}
+		if addr >= base {
+			romOff = clamp01(float32(float64(addr-base) / float64(romBytes)))
+		}
+	}
 
 	bo := "MSB_FIRST"
 	if bigEnd {
@@ -467,23 +478,31 @@ func EvaluarMapaConMotorNeuronal(
 		}
 	}
 	wm := WaveformMapMatch{
-		Valido:     true,
-		Filas:      filas,
-		Cols:       cols,
-		Confianza:  hintConf,
-		TipoMapa:   hintTipo,
-		Unidad:     tmpC.Unit,
-		Formato:    format,
-		BigEndian:  bigEnd,
-		Entropia:   ent,
-		Laplaciano: lap,
-		EjeX:       axisX,
-		EjeY:       axisY,
-		EjeXNombre: axisXName,
-		EjeYNombre: axisYName,
-		EsCurva1D:  filas == 1,
-		HasSurface: true,
-		Surface:    surf,
+		Valido:        true,
+		Filas:         filas,
+		Cols:          cols,
+		Confianza:     hintConf,
+		TipoMapa:      hintTipo,
+		Unidad:        tmpC.Unit,
+		Formato:       format,
+		BigEndian:     bigEnd,
+		Entropia:      ent,
+		Laplaciano:    lap,
+		EjeX:          axisX,
+		EjeY:          axisY,
+		EjeXNombre:    axisXName,
+		EjeYNombre:    axisYName,
+		EsCurva1D:     filas == 1,
+		HasSurface:    true,
+		Surface:       surf,
+		HasSurface8x8: true,
+		Surface8x8:    surf8,
+		HasRawRange:   true,
+		RawMin:        rawMin,
+		RawMax:        rawMax,
+		RawP10:        rawP10,
+		RawP90:        rawP90,
+		ROMOffset:     romOff,
 	}
 	return eng.EvaluateWithEnsemble(wm, &tmpC, perfil, auto, romBytes)
 }
@@ -515,6 +534,22 @@ func EvaluarOndaConMotorNeuronal(
 		if !wm.HasSurface {
 			wm.Surface = ComputeMapSurfaceStats(mat, wm.Formato, len(wm.EjeX) > 0 || len(wm.EjeY) > 0)
 			wm.HasSurface = true
+		}
+		if !wm.HasSurface8x8 || !wm.HasRawRange {
+			g8, rMin, rMax, rP10, rP90 := ComputeMapSurface8x8AndRawStats(mat)
+			wm.Surface8x8 = g8
+			wm.HasSurface8x8 = true
+			wm.RawMin, wm.RawMax, wm.RawP10, wm.RawP90 = rMin, rMax, rP10, rP90
+			wm.HasRawRange = true
+		}
+		if wm.ROMOffset == 0 && img.TotalBytes() > 0 {
+			base := uint64(0)
+			if len(img.Segmentos) > 0 {
+				base = img.Segmentos[0].Inicio
+			}
+			if addr >= base {
+				wm.ROMOffset = clamp01(float32(float64(addr-base) / float64(img.TotalBytes())))
+			}
 		}
 		auto = &ResultadoAutoDeteccion{Transpuesto: DebeTransponer(mat)}
 	}
@@ -581,7 +616,12 @@ func clasificarPotencialesConMotorNeuronal(ecu *Ecu, raw []byte, base uint64, pe
 		ent := shannonEntropyBytes(slice)
 		lap := laplacian2DNorm(mat)
 		surf := ComputeMapSurfaceStats(mat, c.Format, len(c.AxisX) > 0 || len(c.AxisY) > 0)
+		surf8, rawMin, rawMax, rawP10, rawP90 := ComputeMapSurface8x8AndRawStats(mat)
 		auto := &ResultadoAutoDeteccion{Transpuesto: DebeTransponer(mat)}
+		var romOff float32
+		if n > 0 {
+			romOff = clamp01(float32(float64(dataOff) / float64(n)))
+		}
 
 		hintTipo := ""
 		hintConf := 40
@@ -603,23 +643,31 @@ func clasificarPotencialesConMotorNeuronal(ecu *Ecu, raw []byte, base uint64, pe
 		}
 
 		wm := WaveformMapMatch{
-			Valido:     true,
-			Filas:      r,
-			Cols:       col,
-			Confianza:  hintConf,
-			TipoMapa:   hintTipo,
-			Unidad:     c.Unit,
-			Formato:    c.Format,
-			BigEndian:  bigEnd,
-			Entropia:   ent,
-			Laplaciano: lap,
-			EjeX:       c.AxisX,
-			EjeY:       c.AxisY,
-			EjeXNombre: c.AxisXName,
-			EjeYNombre: c.AxisYName,
-			EsCurva1D:  r == 1,
-			HasSurface: true,
-			Surface:    surf,
+			Valido:        true,
+			Filas:         r,
+			Cols:          col,
+			Confianza:     hintConf,
+			TipoMapa:      hintTipo,
+			Unidad:        c.Unit,
+			Formato:       c.Format,
+			BigEndian:     bigEnd,
+			Entropia:      ent,
+			Laplaciano:    lap,
+			EjeX:          c.AxisX,
+			EjeY:          c.AxisY,
+			EjeXNombre:    c.AxisXName,
+			EjeYNombre:    c.AxisYName,
+			EsCurva1D:     r == 1,
+			HasSurface:    true,
+			Surface:       surf,
+			HasSurface8x8: true,
+			Surface8x8:    surf8,
+			HasRawRange:   true,
+			RawMin:        rawMin,
+			RawMax:        rawMax,
+			RawP10:        rawP10,
+			RawP90:        rawP90,
+			ROMOffset:     romOff,
 		}
 
 		res := eng.EvaluateWithEnsemble(wm, &tmpC, perfil, auto, n)
@@ -1028,8 +1076,16 @@ func laplacian2DNorm(mat [][]float64) float64 {
 // devolviendo -1 cuando una cabeza no tiene etiqueta concluyente.
 func InferirClasesParaAprendizaje(ch Characteristic, perfil PerfilECU) (ecuClass, mapClass, formatClass int) {
 	ecuClass = -1
-	fab := strings.ToUpper(perfil.Fabricante + " " + perfil.Familia)
+	fab := strings.ToUpper(strings.TrimSpace(perfil.Fabricante + " " + perfil.Familia))
+	isGenericECU := fab == "" ||
+		strings.Contains(fab, "GENERIC") ||
+		strings.Contains(fab, "UNKNOWN") ||
+		strings.Contains(fab, "DESCONOCID") ||
+		strings.Contains(fab, "GENÉRIC") ||
+		strings.Contains(fab, "GENERICO")
 	switch {
+	case isGenericECU:
+		ecuClass = -1
 	case strings.Contains(fab, "EDC15"):
 		ecuClass = 1
 	case strings.Contains(fab, "EDC16"):
@@ -1038,7 +1094,7 @@ func InferirClasesParaAprendizaje(ch Characteristic, perfil PerfilECU) (ecuClass
 		ecuClass = 3
 	case strings.Contains(fab, "MD1") || strings.Contains(fab, "MG1"):
 		ecuClass = 4
-	case strings.Contains(fab, "SID") || strings.Contains(fab, "CONTINENTAL") || strings.Contains(fab, "SIEMENS"):
+	case strings.Contains(fab, "SID") || strings.Contains(fab, "CONTINENTAL") || strings.Contains(fab, "SIEMENS") || strings.Contains(fab, "SIMOS") || strings.Contains(fab, "PCR"):
 		if strings.Contains(fab, "PCR") || strings.Contains(fab, "SIMOS") {
 			ecuClass = 6
 		} else {
@@ -1052,12 +1108,12 @@ func InferirClasesParaAprendizaje(ch Characteristic, perfil PerfilECU) (ecuClass
 		ecuClass = 9
 	case strings.Contains(fab, "DELCO") || strings.Contains(fab, "GM"):
 		ecuClass = 10
-	case strings.TrimSpace(fab) != "":
+	default:
 		ecuClass = 11
 	}
 
 	mapClass = -1
-	n := strings.ToUpper(ch.Nombre)
+	n := strings.ToUpper(ch.Nombre + " " + ch.Descripcion)
 	u := strings.ToLower(strings.TrimSpace(ch.Unit))
 	has := func(pats ...string) bool {
 		for _, p := range pats {
@@ -1068,38 +1124,38 @@ func InferirClasesParaAprendizaje(ch Characteristic, perfil PerfilECU) (ecuClass
 		return false
 	}
 	switch {
-	case has("DRIVER", "WISH", "PEDAL", "ACCEL", "KFMIRL"):
+	case has("DRIVER", "WISH", "PEDAL", "ACCEL", "KFMIRL", "FAHRERWUNSCH", "PEDALWERT", "PEDALKENNFELD"):
 		mapClass = 1
-	case has("TORQ", "TRQ", "KFMIOP", "KFMIZU") && has("LIM", "MAX") || has("TORQUE LIMITER"):
+	case (has("TORQ", "TRQ", "KFMIOP", "KFMIZU", "DREHMOMENT", "MOMENT") && has("LIM", "MAX", "BEGRENZ")) || has("TORQUE LIMITER", "MOMENTENBEGRENZUNG"):
 		mapClass = 2
-	case has("N75", "VGT", "WGDC", "WASTEGATE"):
+	case has("N75", "VGT", "WGDC", "WASTEGATE", "TAKTVERHÄLTNIS", "TAKTVERHAELTNIS", "LADERSTELLER"):
 		mapClass = 4
-	case has("BOOST", "LDRXN", "KFLDHBN", "KFLDIMX", "TURBO") || u == "mbar":
+	case has("BOOST", "LDRXN", "KFLDHBN", "KFLDIMX", "TURBO", "LADEDRUCK") || u == "mbar":
 		mapClass = 3
-	case has("SOI", "EOI") || (has("INJ") && has("TIMING")):
+	case has("SOI", "EOI", "FÖRDERBEGINN", "FOERDERBEGINN", "EINSPRITZBEGINN") || (has("INJ") && has("TIMING")):
 		mapClass = 6
-	case has("RAIL", "FUP") || (u == "bar" && has("PRESS")):
+	case has("RAIL", "FUP", "RAILDRUCK", "KRAFTSTOFFDRUCK") || (u == "bar" && has("PRESS", "DRUCK")):
 		mapClass = 7
-	case has("IQ", "DURAT", "INJ", "FUEL", "TI_", "_TI") || strings.Contains(u, "mg/"):
+	case has("IQ", "DURAT", "INJ", "FUEL", "TI_", "_TI", "EINSPRITZMENGE", "EINSPRITZDAUER", "ANSTEUERDAUER") || strings.Contains(u, "mg/"):
 		mapClass = 5
-	case has("LAMBDA", "AFR", "LAMFA", "KFLBTS", "STOICH") || u == "lambda":
+	case has("LAMBDA", "AFR", "LAMFA", "KFLBTS", "STOICH", "GEMISCH") || u == "lambda":
 		mapClass = 8
-	case has("IGN", "KFZW", "SPARK", "ADVANCE", "KNOCK"):
+	case has("IGN", "KFZW", "SPARK", "ADVANCE", "KNOCK", "ZÜNDWINKEL", "ZUENDWINKEL", "KLOPF"):
 		mapClass = 9
-	case has("SMOKE", "HUMO"):
+	case has("SMOKE", "HUMO", "RAUCHBEGRENZ", "TRÜBUNG", "TRUEBUNG"):
 		mapClass = 10
-	case has("EGR", "MAF", "AIR_MASS", "AIR MASS", "AIRFLOW"):
+	case has("EGR", "MAF", "AIR_MASS", "AIR MASS", "AIRFLOW", "ABGASRÜCKFÜHR", "ABGASRUECKFUEHR", "LUFTMASSE", "AGR_"):
 		mapClass = 11
-	case has("TEMP", "EGT", "COOL", "FAN", "THERM") || u == "°c" || u == "degc":
+	case has("TEMP", "EGT", "COOL", "FAN", "THERM", "ABGASTEMP", "KÜHLWASSER", "KUEHLWASSER", "ÖLTEMP") || u == "°c" || u == "degc":
 		mapClass = 12
-	case has("NMAX", "VMAX", "REV_LIM", "REVLIM", "SPEED_LIM", "SPEEDLIM", "SVBL", "SVRL") ||
-		(has("RPM", "SPEED", "REV") && has("LIM", "MAX")) || u == "km/h":
+	case has("NMAX", "VMAX", "REV_LIM", "REVLIM", "SPEED_LIM", "SPEEDLIM", "SVBL", "SVRL", "DREHZAHLBEGRENZ", "GESCHWINDIGKEITSBEGRENZ") ||
+		(has("RPM", "SPEED", "REV", "DREHZAHL", "GESCHWINDIGKEIT") && has("LIM", "MAX", "BEGRENZ")) || u == "km/h":
 		mapClass = 13
-	case has("DTC", "SWITCH", "DPF", "SCR", "PFLT", "ADBLUE", "CODEWORD"):
+	case has("DTC", "SWITCH", "DPF", "SCR", "PFLT", "ADBLUE", "CODEWORD", "FEHLERKLASSE", "FEHLERPFAD", "SCHALTER"):
 		mapClass = 14
-	case has("TORQ", "TRQ") || u == "nm":
+	case has("TORQ", "TRQ", "DREHMOMENT") || u == "nm":
 		mapClass = 2
-	case (len(ch.Dims) == 1 || (len(ch.Dims) >= 2 && ch.Dims[0] == 1)) && has("AXIS", "EJE", "BREAKPOINT", "STÜTZ", "AX_"):
+	case (len(ch.Dims) == 1 || (len(ch.Dims) >= 2 && ch.Dims[0] == 1)) && has("AXIS", "EJE", "BREAKPOINT", "STÜTZ", "STUETZ", "AX_"):
 		mapClass = 15
 	}
 
@@ -1189,7 +1245,10 @@ func AprenderMapaConfirmadoConEcu(img *MemoryImage, ecu *Ecu, ch Characteristic,
 
 	ent, lap := 0.0, 0.0
 	var surf [32]float32
+	var surf8 [64]float32
 	hasSurf := false
+	hasRaw := false
+	var rawMin, rawMax, rawP10, rawP90 float64
 	var auto *ResultadoAutoDeteccion
 	bigEnd := strings.EqualFold(ch.ByteOrder, "MSB_LAST")
 	tmpC := ch
@@ -1198,7 +1257,9 @@ func AprenderMapaConfirmadoConEcu(img *MemoryImage, ecu *Ecu, ch Characteristic,
 		ent = shannonEntropyBytes(slice)
 		lap = laplacian2DNorm(mat)
 		surf = ComputeMapSurfaceStats(mat, ch.Format, len(ch.AxisX) > 0 || len(ch.AxisY) > 0)
+		surf8, rawMin, rawMax, rawP10, rawP90 = ComputeMapSurface8x8AndRawStats(mat)
 		hasSurf = true
+		hasRaw = true
 		auto = &ResultadoAutoDeteccion{Transpuesto: DebeTransponer(mat)}
 		lo, hi := minV, maxV
 		if tmpC.Lower == nil {
@@ -1215,24 +1276,56 @@ func AprenderMapaConfirmadoConEcu(img *MemoryImage, ecu *Ecu, ch Characteristic,
 	if ecuCls < 0 && mapCls < 0 && fmtCls < 0 {
 		return false
 	}
+	var romOff float32
+	if tb := img.TotalBytes(); tb > 0 {
+		base := uint64(0)
+		if len(img.Segmentos) > 0 {
+			base = img.Segmentos[0].Inicio
+		}
+		if resolvedAddr >= base {
+			romOff = clamp01(float32(float64(resolvedAddr-base) / float64(tb)))
+		}
+	}
+	physFactor, physOffset := 1.0, 0.0
+	if ecu != nil && tmpC.Conversion != "" && ecu.CompuMethods != nil {
+		if cm, ok := ecu.CompuMethods[tmpC.Conversion]; ok && !cm.Reciprocal {
+			p0 := cm.AValorFisico(0)
+			p1 := cm.AValorFisico(1)
+			f := p1 - p0
+			if !math.IsNaN(f) && !math.IsInf(f, 0) && math.Abs(f) > 1e-12 && !math.IsNaN(p0) && !math.IsInf(p0, 0) {
+				physFactor = f
+				physOffset = p0
+			}
+		}
+	}
 	wm := WaveformMapMatch{
-		Valido:     true,
-		Filas:      r,
-		Cols:       col,
-		Confianza:  72,
-		TipoMapa:   "", // Cero fuga de etiqueta textual
-		Unidad:     tmpC.Unit,
-		Formato:    tmpC.Format,
-		BigEndian:  bigEnd,
-		Entropia:   ent,
-		Laplaciano: lap,
-		EjeX:       tmpC.AxisX,
-		EjeY:       tmpC.AxisY,
-		EjeXNombre: tmpC.AxisXName,
-		EjeYNombre: tmpC.AxisYName,
-		EsCurva1D:  r == 1,
-		HasSurface: hasSurf,
-		Surface:    surf,
+		Valido:        true,
+		Filas:         r,
+		Cols:          col,
+		Confianza:     72,
+		TipoMapa:      "", // Cero fuga de etiqueta textual
+		Unidad:        tmpC.Unit,
+		Formato:       tmpC.Format,
+		BigEndian:     bigEnd,
+		Entropia:      ent,
+		Laplaciano:    lap,
+		EjeX:          tmpC.AxisX,
+		EjeY:          tmpC.AxisY,
+		EjeXNombre:    tmpC.AxisXName,
+		EjeYNombre:    tmpC.AxisYName,
+		EsCurva1D:     r == 1,
+		HasSurface:    hasSurf,
+		Surface:       surf,
+		HasSurface8x8: hasSurf,
+		Surface8x8:    surf8,
+		HasRawRange:   hasRaw,
+		RawMin:        rawMin,
+		RawMax:        rawMax,
+		RawP10:        rawP10,
+		RawP90:        rawP90,
+		ROMOffset:     romOff,
+		Factor:        physFactor,
+		Offset:        physOffset,
 	}
 	eng.LearnFromConfirmation(wm, &tmpC, perfil, auto, img.TotalBytes(), ecuCls, mapCls, fmtCls, true)
 	return true
@@ -1272,7 +1365,7 @@ func AprenderProyectoGuardadoConEcu(img *MemoryImage, ecu *Ecu, perfil PerfilECU
 		if r*col < 4 {
 			continue
 		}
-		_, mapCls, fmtCls := InferirClasesParaAprendizaje(ch, perfil)
+		ecuCls, mapCls, fmtCls := InferirClasesParaAprendizaje(ch, perfil)
 		if mapCls <= 0 || fmtCls < 0 {
 			continue
 		}
@@ -1291,6 +1384,11 @@ func AprenderProyectoGuardadoConEcu(img *MemoryImage, ecu *Ecu, perfil PerfilECU
 			continue
 		}
 		seen[k] = true
+		// Deduplicación cross-save: evita re-entrenar los mismos mapas en cada Ctrl+S (fin a la explosión de LoRA)
+		fp := projectMapLearnFingerprint(resolved, r, col, ch.Format, k.order, ecuCls, mapCls, img.TotalBytes())
+		if !eng.MarkLearnedMapFingerprint(fp) {
+			continue
+		}
 		if AprenderMapaConfirmadoConEcu(img, ecu, ch, perfil, eng) {
 			learned++
 		}

@@ -1,4 +1,4 @@
-# Binols 7.2.6 — Native ECU Calibration & Map Editor
+# Binols 7.3.0 — Native ECU Calibration & Map Editor
 
 **Co-Developer:** `pucho`  
 **License:** [PolyForm Noncommercial 1.0.0](LICENSE) *(Noncommercial only — commercial use and resale prohibited)*  
@@ -14,10 +14,10 @@ Choose the package for your operating system (all builds are self-contained `CGO
 
 | Download (Direct Link) | Platform | Type & Notes |
 |---|---|---|
-| [**`Binols-7.2.6-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.6-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
-| [**`binols-7.2.6-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
-| [**`binols-7.2.6-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
-| [**`binols-7.2.6-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
+| [**`Binols-7.3.0-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.0-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v4-Pro pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
+| [**`binols-7.3.0-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
+| [**`binols-7.3.0-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
+| [**`binols-7.3.0-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.0-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All platforms** | Cryptographic SHA-256 verification checksums for every release asset. |
 
 *All releases and source archives (`zip` / `tar.gz`) are also listed on the [Releases page](https://github.com/gm0230199-design/Binols/releases).*
@@ -40,8 +40,8 @@ Choose the package for your operating system (all builds are self-contained `CGO
   * **Hexdump Pro**: 2D rectangular block selection (`rows × cols` via `Block`/`Linear` pill) with direct inline value/expression editing (`+50`, `+10%`, `*1.05`, `Alt+Wheel`, `Enter`), leading-zero unsigned decimal alignment (`00515` via `000` pill), adjustable row density (`Rows` pill), `C-`/`C+` column pills (`M`/`W`), `Ctrl+F` Hex byte-sequence / ASCII / numeric value search, 8-category vertical minimap, relative origin (`Ctrl+J`), pointer jump (`J`/`Alt+←`), cell bargraph (`B`), and persistent bookmarks (`Ctrl+F5`).
   * **Clean Binary Workflow**: Optional Auto-Detect Potential Maps (OFF by default on `.bin` open, toggleable in `ECU` menu) and 1-click **Import file as version to compare** directly from `Ver ▾` / `Cmp ▾` / `Project`.
 
-### Offline Automotive Suite, Neural v3, AI & Lua 5.4 (100% Local & Zero-Trust)
-* **Neural Engine v3 (`INT8`, 96 2D features, `2×Res128`, live LoRA + `[OOD]`)** + opt-in federated learning hub (`binols-hub.exe`, Ed25519 + PoW SHA-256 — never uploads raw ECU binaries).
+### Offline Automotive Suite, Neural v4-Pro, AI & Lua 5.4 (100% Local & Zero-Trust)
+* **Neural Engine v4-Pro (`440,488` params = `5.2×` v3, `INT8`, 2D `8×8` mini-CNN + `3×SwiGLU(256)` + 80 raw/physical tabular features, FFA-LoRA + `[OOD]`)** + hardened opt-in federated learning hub (`binols-hub.exe`, exact `ΔW` aggregation, dual Byzantine cosine guard, FP32 master checkpoint, 20-case Gatekeeper, Ed25519 + PoW SHA-256 — never uploads raw ECU binaries). Full backward compatibility with v1/v2/v3 `.bpack` packs.
 * **Offline DTC Manager (`Ctrl+Alt+D`)**: Dual-path A2L + structural SAE J2012 scanner with 10 subsystem pills and atomic rollback.
 * **17 ECU OFF Modules & 1-Click Recipes (`Ctrl+Alt+E`)**: 3-layer hybrid scanner (A2L + binary heuristics + Neural v3), OBD Unlock, Porsche/Continental BCM decoder, and legal 32-bit BYO-DLL bridge (`binols-chk32.exe`).
 * **1-Click Offline Bosch DAMOS Translator (`Ctrl+Alt+T`)**: `<5 ms` local translation across 36 languages.

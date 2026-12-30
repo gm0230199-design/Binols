@@ -1,6 +1,6 @@
 //go:build windows
 
-// Main Win32 native GUI controller for Binols 7.2.6:
+// Main Win32 native GUI controller for Binols 7.3.0:
 // manages window lifecycle, layout, native menus, keyboard shortcuts,
 // saturation-clamped cell editing, atomic file saving with .bak backups,
 // unsaved-changes close confirmation, and asynchronous checksum scanning.
@@ -1116,7 +1116,7 @@ func (g *guiAppState) crearMenuNativo() syscall.Handle {
 
 	hAyu, _, _ := fnCreatePopupMenu.Call()
 	fnAppendMenuW.Call(hAyu, gMFString, idMenuAyuda, uintptr(unsafe.Pointer(utf16Ptr("&Guia rapida"))))
-	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.6"))))
+	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.3.0"))))
 
 	fnAppendMenuW.Call(hBar, gMFPopup, hProy, uintptr(unsafe.Pointer(utf16Ptr("&Proyecto"))))
 	fnAppendMenuW.Call(hBar, gMFPopup, hEdit, uintptr(unsafe.Pointer(utf16Ptr("&Editar"))))
@@ -1680,7 +1680,7 @@ func (g *guiAppState) modoVistaTexto() string {
 }
 
 func (g *guiAppState) actualizarTituloYEstado(msg string) {
-	partes := []string{"Binols 7.2.6"}
+	partes := []string{"Binols 7.3.0"}
 	if g.a2lPath != "" {
 		partes = append(partes, filepath.Base(g.a2lPath))
 	}
@@ -2170,7 +2170,7 @@ func (g *guiAppState) cargarDesdeZIP(rutaZip string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(rutaZip)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.6 — ZIP", "ZIP", msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.3.0 — ZIP", "ZIP", msg)
 			if !ok {
 				g.actualizarTituloYEstado("ZIP")
 				return
@@ -2239,7 +2239,7 @@ func (g *guiAppState) cargarProyectoOLS(ruta string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(ruta)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.6 — "+extUpper, extUpper, msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.3.0 — "+extUpper, extUpper, msg)
 			if !ok {
 				g.actualizarTituloYEstado(extUpper)
 				return
@@ -2463,7 +2463,7 @@ func (g *guiAppState) origByteAt(rel int) (byte, bool) {
 
 func (g *guiAppState) mostrarResumenProyecto() {
 	var sb strings.Builder
-	sb.WriteString("=== PROYECTO BINOLS 7.2.6 ===\n")
+	sb.WriteString("=== PROYECTO BINOLS 7.3.0 ===\n")
 	if g.ecu == nil {
 		sb.WriteString("Ningún archivo A2L cargado.\nPulsa 'Abrir A2L' y 'Abrir Bin' en la barra superior para trabajar con tu ECU.\n")
 	} else {
@@ -4994,8 +4994,8 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuAcercaDe:
 			mostrarDialogoOscuro(
 				hwnd,
-				tr("about_title", "Acerca de Binols 7.2.6"),
-				"Binols 7.2.6 — Native ECU Map Editor",
+				tr("about_title", "Acerca de Binols 7.3.0"),
+				"Binols 7.3.0 — Native ECU Map Editor",
 				tr("about_body", "Editor nativo de mapas ECU para Windows x64 (Win32 oscuro, 36 idiomas, licencia PolyForm-NC 1.0 — pucho)."),
 				false,
 				false,
@@ -5010,7 +5010,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			}
 			res := mostrarDialogoOscuro(
 				hwnd,
-				tr("unsaved_title", "Binols 7.2.6 — Cambios sin guardar"),
+				tr("unsaved_title", "Binols 7.3.0 — Cambios sin guardar"),
 				tr("unsaved_heading", "Hay cambios sin guardar"),
 				fmt.Sprintf(tr("unsaved_body", "El archivo '%s' tiene modificaciones pendientes.\n¿Deseas guardar los cambios antes de salir?"), bn),
 				true,
@@ -5034,7 +5034,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			if hasDirtyTab, dirtyName := guiApp.hayOtrasPestanasSucias(); hasDirtyTab && !guiApp.dirty {
 				res := mostrarDialogoOscuro(
 					hwnd,
-					tr("unsaved_title", "Binols 7.2.6 — Cambios sin guardar"),
+					tr("unsaved_title", "Binols 7.3.0 — Cambios sin guardar"),
 					tr("unsaved_heading", "Hay cambios sin guardar"),
 					fmt.Sprintf(tr("ws_exit_dirty_tabs", "La pestaña '%s' tiene cambios sin guardar.\n¿Salir igualmente descartando cambios?"), dirtyName),
 					true,
@@ -5257,7 +5257,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	hwnd, _, errCreate := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.6"))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.0"))),
 		gWSOverlappedWindow|gWSClipChildren,
 		40, 36, uintptr(initW), uintptr(initH),
 		0, 0, hInst, 0,
@@ -5296,17 +5296,17 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	if os.Getenv("BINOLS_PREVIEW_UPDATE_DLG") == "1" {
 		guiApp.abrirDialogoActualizacionDisponible(binols.AppUpdateInfo{
 			CurrentVersion:    binols.AppVersion,
-			LatestVersion:     "7.2.6",
-			TagName:           "v7.2.6",
-			ReleaseName:       "Binols 7.2.6",
+			LatestVersion:     "7.3.0",
+			TagName:           "v7.3.0",
+			ReleaseName:       "Binols 7.3.0",
 			PublishedAt:       "2026-12-28",
-			InstallerName:     "Binols-7.2.6-Windows-Setup.exe",
+			InstallerName:     "Binols-7.3.0-Windows-Setup.exe",
 			InstallerSize:     16859136,
 			HTMLURL:           binols.DefaultAppReleasesPageURL,
 			UpdateAvailable:   true,
 			NeuralUpdated:     true,
 			NeuralPackVersion: 4,
-			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.2.6\n" +
+			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.3.0\n" +
 				"- **HiDPI & Adjustable Text Size (90%–200%)**: Automatic Per-Monitor V2 DPI scaling plus live text/UI scale presets for compact 13.3\" laptops (Dell XPS, ThinkPad, Surface) without restarting.\n" +
 				"- **Daily Auto-Updater**: Automatic 24h update checks for Binols releases alongside the automatic Neural Engine v3 OTA compatibility pack.\n" +
 				"- **SHA-256 Verified Downloads**: Official installer downloads are verified against SHA256SUMS.txt before launch.\n\n" +

@@ -456,16 +456,20 @@ func ApplyCompatPackHot(pack *LoadedCompatPack, eng *NeuralEngine) {
 	SetDynamicMapTemplates(pack.MapTemplates)
 	if eng != nil && pack.Model != nil {
 		eng.mu.Lock()
-		// Exportar el adaptador LoRA personal previo antes de sustituir el modelo maestro,
-		// y reaplicarlo transparentemente si el esquema y rango son compatibles.
+		// Conservar el adaptador LoRA personal únicamente si tiene aprendizaje local aún NO
+		// compartido al Hub (o si es la misma versión base) y coincide en esquema y rango,
+		// evitando doble conteo cuando llega un pack OTA nuevo que ya absorbió el envío previo.
 		var prevDelta *neural.LoRADelta
 		if eng.Model != nil && eng.Model.LocalSamplesCount() > 0 {
-			prevDelta = eng.Model.ExportLoRADelta(64.0)
+			sameBase := pack.Manifest.PackVersion <= eng.Model.ModelVersion
+			if sameBase || eng.Model.HasUnsharedLoRA() {
+				prevDelta = eng.Model.ExportLoRADelta(64.0)
+			}
 		}
 		eng.Model = pack.Model
 		if prevDelta != nil &&
-			prevDelta.SchemaVersion == neural.FeatureSchemaVersion &&
-			(pack.ModelHeader.FeatureSchemaVersion == 0 || pack.ModelHeader.FeatureSchemaVersion == neural.FeatureSchemaVersion) {
+			prevDelta.SchemaVersion == eng.Model.SchemaVersion() &&
+			prevDelta.Rank == eng.Model.LoRARank {
 			_ = eng.Model.ApplyLoRADelta(prevDelta)
 		}
 		eng.mu.Unlock()

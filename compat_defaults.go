@@ -54,10 +54,15 @@ type HubEndpointManifest struct {
 //go:embed packs_src/default_v1.bpack
 var EmbeddedDefaultPackV1 []byte
 
-// EmbeddedDefaultPack contiene el paquete oficial vigente (v3) firmado con Ed25519 listo de fábrica,
-// con el modelo neuronal v3 multi-OEM (96-dim 2D espacial, 2xRes128, INT8 calibrado, replay seed) y 67 plantillas canónicas.
+// EmbeddedDefaultPackV3 conserva el paquete oficial v3 firmado con Ed25519 (intacto para retrocompatibilidad).
 //
 //go:embed packs_src/default_v3.bpack
+var EmbeddedDefaultPackV3 []byte
+
+// EmbeddedDefaultPack contiene el paquete oficial vigente (v6 / Motor Neuronal v4-Pro) firmado con Ed25519 listo de fábrica:
+// 440,488 parámetros (CNN 2D 8x8 + 80 rasgos crudo/físico separados + 3xSwiGLU(256) + FFA-LoRA, INT8 real, replay seed) y 96 plantillas canónicas.
+//
+//go:embed packs_src/default_v4.bpack
 var EmbeddedDefaultPack []byte
 
 // DefaultCompatUpdateConfig devuelve la configuración segura por defecto.

@@ -39,6 +39,16 @@ type WaveformMapMatch struct {
 	EsRuido         bool
 	HasSurface      bool
 	Surface         [32]float32 // Rasgos espaciales 2D (miniatura 4x4, gradientes dx/dy, cuantiles, saturación)
+	HasSurface8x8   bool
+	Surface8x8      [64]float32 // Miniatura espacial 2D 8x8 normalizada [0..1] para Motor v4-Pro (CNN 2D)
+	HasRawRange     bool
+	RawMin          float64
+	RawMax          float64
+	RawP10          float64
+	RawP90          float64
+	ROMOffset       float32 // Posición relativa [0..1] dentro de la ROM (addr / romBytes)
+	Factor          float64 // Factor físico opcional (desde COMPU_METHOD si existe)
+	Offset          float64 // Offset físico opcional (desde COMPU_METHOD si existe)
 }
 
 // AnalizarOndaSeleccion ejecuta el pipeline matemático de 5 etapas sobre [startAddr..endAddr].
@@ -258,6 +268,20 @@ func AnalizarOndaSeleccion(img *MemoryImage, startAddr, endAddr uint64, step int
 		hasAxes := len(out.EjeX) > 0 || len(out.EjeY) > 0
 		out.Surface = ComputeMapSurfaceStats(mat, out.Formato, hasAxes)
 		out.HasSurface = true
+		g8, rMin, rMax, rP10, rP90 := ComputeMapSurface8x8AndRawStats(mat)
+		out.Surface8x8 = g8
+		out.HasSurface8x8 = true
+		out.RawMin, out.RawMax, out.RawP10, out.RawP90 = rMin, rMax, rP10, rP90
+		out.HasRawRange = true
+		if tb := img.TotalBytes(); tb > 0 {
+			base := uint64(0)
+			if len(img.Segmentos) > 0 {
+				base = img.Segmentos[0].Inicio
+			}
+			if startAddr >= base {
+				out.ROMOffset = clamp01(float32(float64(startAddr-base) / float64(tb)))
+			}
+		}
 		if out.Unidad != "" && out.Unidad != "raw" {
 			out.Resumen = addFmtHint(fmt.Sprintf("Firma: %dx%d (%d%%) — %s [%s]", out.Filas, out.Cols, out.Confianza, out.TipoMapa, out.Unidad))
 		} else {
@@ -278,8 +302,23 @@ func AnalizarOndaSeleccion(img *MemoryImage, startAddr, endAddr uint64, step int
 			out.Confianza = conf
 			out.TipoMapa = "Curva / Limitador 1D"
 			out.Unidad = "raw"
-			out.Surface = ComputeMapSurfaceStats([][]float64{vals}, out.Formato, len(out.EjeX) > 0)
+			mat1D := [][]float64{vals}
+			out.Surface = ComputeMapSurfaceStats(mat1D, out.Formato, len(out.EjeX) > 0)
 			out.HasSurface = true
+			g8, rMin, rMax, rP10, rP90 := ComputeMapSurface8x8AndRawStats(mat1D)
+			out.Surface8x8 = g8
+			out.HasSurface8x8 = true
+			out.RawMin, out.RawMax, out.RawP10, out.RawP90 = rMin, rMax, rP10, rP90
+			out.HasRawRange = true
+			if tb := img.TotalBytes(); tb > 0 {
+				base := uint64(0)
+				if len(img.Segmentos) > 0 {
+					base = img.Segmentos[0].Inicio
+				}
+				if startAddr >= base {
+					out.ROMOffset = clamp01(float32(float64(startAddr-base) / float64(tb)))
+				}
+			}
 			out.Resumen = addFmtHint(fmt.Sprintf("Firma: 1x%d (%d%%) — %s", n, conf, out.TipoMapa))
 			return out
 		}

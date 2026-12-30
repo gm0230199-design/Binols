@@ -19,8 +19,15 @@ import (
 const (
 	// FeatureSchemaVersion identifica el contrato v3 del vector de 96 características (64 base + 32 espaciales 2D).
 	FeatureSchemaVersion uint16 = 2
+	// FeatureSchemaV4 identifica el contrato v4-Pro (80 tabulares limpios + rejilla espacial 2D 8x8 = 144 floats).
+	FeatureSchemaV4 uint16 = 3
 	// MinSupportedFeatureSchema versión mínima de esquema BNN1 aceptada en carga/migración retrocompatible.
 	MinSupportedFeatureSchema uint16 = 1
+	// MaxSupportedFeatureSchema versión máxima de esquema BNN1 soportada por LoadBNN.
+	MaxSupportedFeatureSchema uint16 = FeatureSchemaV4
+
+	// maxLocalLoRABNorm limita la norma L2 conjunta de las matrices B locales para prevenir explosión de norma.
+	maxLocalLoRABNorm = float32(12.0)
 
 	// NumECUClasses número de clases de familia ECU.
 	NumECUClasses = 12
@@ -128,14 +135,18 @@ type TrainStats struct {
 // LoRADelta almacena únicamente los pesos adaptados (deltas compactos) para
 // sincronización federada sin exponer datos del usuario.
 type LoRADelta struct {
-	SchemaVersion uint16               `json:"schema_version"`
-	BaseVersion   uint64               `json:"base_version"`
-	Rank          int                  `json:"rank"`
-	Alpha         float32              `json:"alpha"`
-	SampleCount   int                  `json:"sample_count"`
-	LoRAStep      int                  `json:"lora_step,omitempty"`
-	L2Norm        float32              `json:"l2_norm"`
-	Layers        map[string][]float32 `json:"layers"`
+	SchemaVersion  uint16               `json:"schema_version"`
+	BaseVersion    uint64               `json:"base_version"`
+	Rank           int                  `json:"rank"`
+	Alpha          float32              `json:"alpha"`
+	SampleCount    int                  `json:"sample_count"`
+	LoRAStep       int                  `json:"lora_step,omitempty"`
+	LastSharedStep int                  `json:"last_shared_step,omitempty"`
+	L2Norm         float32              `json:"l2_norm"`
+	Layers         map[string][]float32 `json:"layers"`
+	// Prototipos OOD locales opcionales (solo se rellenan al persistir/cargar adaptador local, omitempty en wire).
+	MapPrototypes  map[int][]float32 `json:"map_prototypes,omitempty"`
+	MapProtoCounts map[int]uint32    `json:"map_proto_counts,omitempty"`
 }
 
 // Model es el motor neuronal v3 multi-cabeza en Go puro con base congelable + LoRA local.
@@ -186,15 +197,21 @@ type Model struct {
 	LoRAFormat  *LoRAAdapter
 	LoRAAnomaly *LoRAAdapter
 
+	// Núcleo opcional de alta capacidad Motor v4-Pro (nil en modelos v1/v2/v3).
+	v4 *V4Core
+
 	// Estado de entrenamiento incremental y replay buffer acotado.
 	legacySingleBlock bool // true cuando el modelo proviene de un .bnn legado FeatureSchemaVersion=1 (1 bloque)
+	freezeLoRAA       bool // FFA-LoRA: congela proyecciones A durante aprendizaje local (cero término cruzado en FedAvg)
 	baseStep          int
-	loraStep     int
-	replay       []Sample
-	replayCap    int
-	replayCursor int
-	localSamples int
-	rng          *rand.Rand
+	loraStep          int
+	lastSharedStep    int
+	lastSharedSamples int
+	replay            []Sample
+	replayCap         int
+	replayCursor      int
+	localSamples      int
+	rng               *rand.Rand
 }
 
 // NewModel crea un motor neuronal v3 reproducible con la semilla dada.
@@ -239,8 +256,9 @@ func NewModel(seed int64) *Model {
 		LoRAFormat:  NewLoRAAdapter(HiddenDim, NumFormatClasses, rank, alpha, rng),
 		LoRAAnomaly: NewLoRAAdapter(HiddenDim, 1, rank, alpha, rng),
 
-		replayCap: defaultReplayCap,
-		rng:       rng,
+		freezeLoRAA: true,
+		replayCap:   defaultReplayCap,
+		rng:         rng,
 	}
 	return m
 }
@@ -275,6 +293,10 @@ func (m *Model) SnapshotBaseState() {
 }
 
 func (m *Model) snapshotBaseLocked() {
+	if m.v4 != nil {
+		m.v4.snapshotBaseLocked()
+		return
+	}
 	m.basePrototypes = m.MapPrototypes
 	m.baseProtoCounts = m.MapProtoCounts
 	m.baseReplay = selectCompactReplaySeed(m.replay, maxSerializedReplayPerClass)
@@ -317,6 +339,9 @@ func (m *Model) SeedReplay(seedSamples []Sample) {
 func (m *Model) ReplayCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if m.v4 != nil {
+		return len(m.v4.replay)
+	}
 	return len(m.replay)
 }
 
@@ -324,6 +349,9 @@ func (m *Model) ReplayCount() int {
 func (m *Model) LocalSamplesCount() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if m.v4 != nil {
+		return m.v4.localSamples
+	}
 	return m.localSamples
 }
 
@@ -537,6 +565,10 @@ func (m *Model) forwardLocked(raw [InputDim]float32, useLoRA bool) forwardCache 
 func (m *Model) Predict(raw [InputDim]float32) Prediction {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+
+	if m.v4 != nil {
+		return m.predictV4Locked(ProjectV3FeaturesToV4(raw))
+	}
 
 	c := m.forwardLocked(raw, true)
 	pECU := SoftmaxTemp(c.lECU[:], m.effTempECU())
@@ -782,6 +814,19 @@ func (m *Model) TrainBaseBatch(samples []Sample, lr, weightDecay float32) TrainS
 // LearnFeedback entrena ÚNICAMENTE los adaptadores LoRA locales con Replay Buffer estratificado
 // aleatorio, actualización de prototipos OOD y ancla L2 sobre B para evitar olvido catastrófico.
 func (m *Model) LearnFeedback(sample Sample, steps int, lr float32) TrainStats {
+	m.mu.RLock()
+	isV4 := m.v4 != nil
+	m.mu.RUnlock()
+	if isV4 {
+		return m.LearnFeedbackV4(SampleV4{
+			Features:     ProjectV3FeaturesToV4(sample.Features),
+			ECUClass:     sample.ECUClass,
+			MapClass:     sample.MapClass,
+			FormatClass:  sample.FormatClass,
+			AnomalyLabel: sample.AnomalyLabel,
+			Weight:       sample.Weight,
+		}, steps, lr)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -792,7 +837,7 @@ func (m *Model) LearnFeedback(sample Sample, steps int, lr float32) TrainStats {
 		steps = 3
 	}
 	if lr <= 0 {
-		lr = 0.014
+		lr = 0.008
 	}
 	if sample.Weight <= 0 {
 		sample.Weight = 1.0
@@ -836,7 +881,7 @@ func (m *Model) LearnFeedback(sample Sample, steps int, lr float32) TrainStats {
 	}
 
 	var lastStats TrainStats
-	const l2Anchor = float32(0.018)
+	const l2Anchor = float32(0.035)
 
 	for stepIdx := 0; stepIdx < steps; stepIdx++ {
 		lastStats = m.trainLoRABatchLocked(batch, lr, l2Anchor)
@@ -988,26 +1033,32 @@ func (m *Model) trainLoRABatchLocked(batch []Sample, lr, l2Anchor float32) Train
 
 	m.loraStep++
 	st := m.loraStep
-	// Solo anclar B hacia 0 (l2Anchor); A es proyección Kaiming base de rango bajo (decay suave 1e-4).
-	const aDecay = float32(1e-4)
-	AdamWStep(m.LoRAIn.A.Data, dInA, m.LoRAIn.mA, m.LoRAIn.vA, lr, aDecay, st)
+	// FFA-LoRA: con A congelada todos los nodos comparten exactamente la misma proyección A,
+	// eliminando términos cruzados B_avg*A_avg != avg(B_i*A_i) e impidiendo explosión de norma.
+	if !m.freezeLoRAA {
+		const aDecay = float32(1e-4)
+		AdamWStep(m.LoRAIn.A.Data, dInA, m.LoRAIn.mA, m.LoRAIn.vA, lr, aDecay, st)
+		AdamWStep(m.LoRARes1.A.Data, dR1A, m.LoRARes1.mA, m.LoRARes1.vA, lr, aDecay, st)
+		AdamWStep(m.LoRARes2.A.Data, dR2A, m.LoRARes2.mA, m.LoRARes2.vA, lr, aDecay, st)
+		AdamWStep(m.LoRARes3.A.Data, dR3A, m.LoRARes3.mA, m.LoRARes3.vA, lr, aDecay, st)
+		AdamWStep(m.LoRARes4.A.Data, dR4A, m.LoRARes4.mA, m.LoRARes4.vA, lr, aDecay, st)
+		AdamWStep(m.LoRAECU.A.Data, dEA, m.LoRAECU.mA, m.LoRAECU.vA, lr, aDecay, st)
+		AdamWStep(m.LoRAMap.A.Data, dMA, m.LoRAMap.mA, m.LoRAMap.vA, lr, aDecay, st)
+		AdamWStep(m.LoRAFormat.A.Data, dFA, m.LoRAFormat.mA, m.LoRAFormat.vA, lr, aDecay, st)
+		AdamWStep(m.LoRAAnomaly.A.Data, dAnA, m.LoRAAnomaly.mA, m.LoRAAnomaly.vA, lr, aDecay, st)
+	}
 	AdamWStep(m.LoRAIn.B.Data, dInB, m.LoRAIn.mB, m.LoRAIn.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRARes1.A.Data, dR1A, m.LoRARes1.mA, m.LoRARes1.vA, lr, aDecay, st)
 	AdamWStep(m.LoRARes1.B.Data, dR1B, m.LoRARes1.mB, m.LoRARes1.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRARes2.A.Data, dR2A, m.LoRARes2.mA, m.LoRARes2.vA, lr, aDecay, st)
 	AdamWStep(m.LoRARes2.B.Data, dR2B, m.LoRARes2.mB, m.LoRARes2.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRARes3.A.Data, dR3A, m.LoRARes3.mA, m.LoRARes3.vA, lr, aDecay, st)
 	AdamWStep(m.LoRARes3.B.Data, dR3B, m.LoRARes3.mB, m.LoRARes3.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRARes4.A.Data, dR4A, m.LoRARes4.mA, m.LoRARes4.vA, lr, aDecay, st)
 	AdamWStep(m.LoRARes4.B.Data, dR4B, m.LoRARes4.mB, m.LoRARes4.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRAECU.A.Data, dEA, m.LoRAECU.mA, m.LoRAECU.vA, lr, aDecay, st)
 	AdamWStep(m.LoRAECU.B.Data, dEB, m.LoRAECU.mB, m.LoRAECU.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRAMap.A.Data, dMA, m.LoRAMap.mA, m.LoRAMap.vA, lr, aDecay, st)
 	AdamWStep(m.LoRAMap.B.Data, dMB, m.LoRAMap.mB, m.LoRAMap.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRAFormat.A.Data, dFA, m.LoRAFormat.mA, m.LoRAFormat.vA, lr, aDecay, st)
 	AdamWStep(m.LoRAFormat.B.Data, dFB, m.LoRAFormat.mB, m.LoRAFormat.vB, lr, l2Anchor, st)
-	AdamWStep(m.LoRAAnomaly.A.Data, dAnA, m.LoRAAnomaly.mA, m.LoRAAnomaly.vA, lr, aDecay, st)
 	AdamWStep(m.LoRAAnomaly.B.Data, dAnB, m.LoRAAnomaly.mB, m.LoRAAnomaly.vB, lr, l2Anchor, st)
+
+	// Cota dura post-paso sobre ||B||_2 para evitar saturación en sesiones muy largas.
+	ClipSlices(maxLocalLoRABNorm, m.loraBSlicesLocked()...)
 
 	return TrainStats{
 		Loss:        totalLoss,
@@ -1021,6 +1072,10 @@ func (m *Model) trainLoRABatchLocked(batch []Sample, lr, l2Anchor float32) Train
 func (m *Model) ResetAdapter() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v4 != nil {
+		m.v4.resetAdapterLocked()
+		return
+	}
 	m.LoRAIn.Reset()
 	m.LoRARes1.Reset()
 	m.LoRARes2.Reset()
@@ -1032,6 +1087,8 @@ func (m *Model) ResetAdapter() {
 	m.LoRAAnomaly.Reset()
 	m.loraStep = 0
 	m.localSamples = 0
+	m.lastSharedStep = 0
+	m.lastSharedSamples = 0
 	m.MapPrototypes = m.basePrototypes
 	m.MapProtoCounts = m.baseProtoCounts
 	m.replay = append([]Sample(nil), m.baseReplay...)
@@ -1078,6 +1135,9 @@ func (m *Model) loraTargetMapLocked() map[string][]float32 {
 func (m *Model) ExpectedLoRALayerSizes() map[string]int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if m.v4 != nil {
+		return m.v4.expectedLoRALayerSizes()
+	}
 	t := m.loraTargetMapLocked()
 	out := make(map[string]int, len(t))
 	for k, v := range t {
@@ -1086,36 +1146,56 @@ func (m *Model) ExpectedLoRALayerSizes() map[string]int {
 	return out
 }
 
-// ExportLoRADelta empaqueta los pesos adaptados (recortados a maxL2Norm) listos
-// para intercambio federado o persistencia local sin exponer ningún dato crudo.
+// ExportLoRADelta empaqueta los pesos adaptados recortando únicamente las matrices B a maxL2Norm
+// (sin encoger ni deformar la proyección Kaiming A) para intercambio federado o persistencia local.
 func (m *Model) ExportLoRADelta(maxL2Norm float32) *LoRADelta {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
+	if m.v4 != nil {
+		return m.v4.exportLoRADeltaLocked(m.ModelVersion, maxL2Norm)
+	}
 	if maxL2Norm <= 0 {
 		maxL2Norm = 8.0
 	}
 	src := m.loraTargetMapLocked()
 	layers := make(map[string][]float32, len(src))
-	slices := make([][]float32, 0, len(CanonicalLoRALayerNames))
+	bSlices := make([][]float32, 0, len(CanonicalLoRABaseLayers))
 	for _, k := range CanonicalLoRALayerNames {
 		cp := cloneFloats(src[k])
 		layers[k] = cp
-		slices = append(slices, cp)
+		if len(k) >= 2 && k[len(k)-2:] == ".B" {
+			bSlices = append(bSlices, cp)
+		}
 	}
-	norm := ClipSlices(maxL2Norm, slices...)
+	norm := ClipSlices(maxL2Norm, bSlices...)
 	if norm > maxL2Norm {
 		norm = maxL2Norm
 	}
+	var protos map[int][]float32
+	var counts map[int]uint32
+	for cls := 0; cls < NumMapClasses; cls++ {
+		if m.MapProtoCounts[cls] > m.baseProtoCounts[cls] {
+			if protos == nil {
+				protos = make(map[int][]float32)
+				counts = make(map[int]uint32)
+			}
+			protos[cls] = cloneFloats(m.MapPrototypes[cls][:])
+			counts[cls] = m.MapProtoCounts[cls]
+		}
+	}
 	return &LoRADelta{
-		SchemaVersion: FeatureSchemaVersion,
-		BaseVersion:   m.ModelVersion,
-		Rank:          m.LoRARank,
-		Alpha:         m.LoRAIn.Alpha,
-		SampleCount:   m.localSamples,
-		LoRAStep:      m.loraStep,
-		L2Norm:        norm,
-		Layers:        layers,
+		SchemaVersion:  FeatureSchemaVersion,
+		BaseVersion:    m.ModelVersion,
+		Rank:           m.LoRARank,
+		Alpha:          m.LoRAIn.Alpha,
+		SampleCount:    m.localSamples,
+		LoRAStep:       m.loraStep,
+		LastSharedStep: m.lastSharedStep,
+		L2Norm:         norm,
+		Layers:         layers,
+		MapPrototypes:  protos,
+		MapProtoCounts: counts,
 	}
 }
 
@@ -1124,11 +1204,14 @@ func (m *Model) ApplyLoRADelta(d *LoRADelta) error {
 	if d == nil {
 		return fmt.Errorf("neural: delta nulo")
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.v4 != nil {
+		return m.v4.applyLoRADeltaLocked(d)
+	}
 	if d.SchemaVersion != FeatureSchemaVersion {
 		return fmt.Errorf("neural: schema incompatible (%d != %d)", d.SchemaVersion, FeatureSchemaVersion)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if d.Rank != m.LoRARank {
 		return fmt.Errorf("neural: rango LoRA incompatible (%d != %d)", d.Rank, m.LoRARank)
 	}
@@ -1151,6 +1234,31 @@ func (m *Model) ApplyLoRADelta(d *LoRADelta) error {
 	if d.LoRAStep > 0 {
 		m.loraStep = d.LoRAStep
 	}
+	if d.LastSharedStep > 0 {
+		m.lastSharedStep = d.LastSharedStep
+		if d.LastSharedStep >= m.loraStep {
+			m.lastSharedSamples = m.localSamples
+		}
+	}
+	for cls, vec := range d.MapPrototypes {
+		if cls >= 0 && cls < NumMapClasses && len(vec) == HiddenDim {
+			valid := true
+			for _, v := range vec {
+				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				copy(m.MapPrototypes[cls][:], vec)
+				if cnt := d.MapProtoCounts[cls]; cnt > m.MapProtoCounts[cls] {
+					m.MapProtoCounts[cls] = cnt
+				} else if m.MapProtoCounts[cls] == 0 {
+					m.MapProtoCounts[cls] = 1
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -1159,6 +1267,10 @@ func (m *Model) ApplyLoRADelta(d *LoRADelta) error {
 func (m *Model) MergeLoRAIntoBase() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v4 != nil {
+		m.v4.mergeLoRAIntoBaseLocked(&m.ModelVersion)
+		return
+	}
 	mergeLayer(m.InProj, m.LoRAIn)
 	mergeLayer(m.Res1, m.LoRARes1)
 	mergeLayer(m.Res2, m.LoRARes2)

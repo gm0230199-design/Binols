@@ -31,6 +31,8 @@ type inboxConsolidateReport struct {
 	ValidContribs  int      `json:"valid_contribs"`
 	RejectedFiles  int      `json:"rejected_files"`
 	DeltasApplied  int      `json:"deltas_applied"`
+	RejectedCosine int      `json:"rejected_cosine,omitempty"`
+	MasterFP32Used bool     `json:"master_fp32_used,omitempty"`
 	AddedECU       int      `json:"added_ecu"`
 	AddedChecksums int      `json:"added_checksums"`
 	AddedTemplates int      `json:"added_templates"`
@@ -43,11 +45,15 @@ func runConsolidateInbox(args []string) error {
 	basePackPath := fs.String("base-pack", "", "ruta al latest.bpack vigente")
 	inboxDir := fs.String("inbox-dir", "", "directorio con archivos .json descargados de Cloudflare KV")
 	outPath := fs.String("out", "latest.bpack", "ruta de salida del nuevo .bpack firmado")
+	masterFP32Path := fs.String("master-fp32", "", "opcional: checkpoint maestro FP32 (.bnn) para evitar pérdida generacional INT8")
 	reportPath := fs.String("report", "", "opcional: ruta JSON de resumen de consolidación")
 	keyPath := fs.String("key", "", "ruta a clave privada Ed25519 (.hex); si vacío usa env BINOLS_SIGNING_PRIVATE_HEX")
 	qMin := fs.Int("quorum-min", 2, "quórum mínimo de nodos distintos para aceptar reglas o deltas")
 	powBits := fs.Int("pow-bits", binols.DefaultHubPoWDifficulty, "dificultad mínima PoW en bits")
 	validDays := fs.Int("valid-days", 180, "días de validez del pack firmado (anti-freeze)")
+	mergeScale := fs.Float64("merge-scale", 0.35, "factor de amortiguación (0..1] al fusionar ΔW federado en el modelo maestro")
+	minCosine := fs.Float64("min-cosine", 0.10, "umbral mínimo de similitud coseno contra la mediana (defensa Bizantina)")
+	baseWindow := fs.Uint64("base-window", 1, "ventana de versiones base aceptadas [V-window..V] para deltas rezagados")
 	_ = fs.Parse(args)
 
 	if strings.TrimSpace(*basePackPath) == "" || strings.TrimSpace(*inboxDir) == "" {
@@ -84,6 +90,24 @@ func runConsolidateInbox(args []string) error {
 	rep := inboxConsolidateReport{
 		BaseVersion: basePack.Manifest.PackVersion,
 		NewVersion:  basePack.Manifest.PackVersion,
+	}
+
+	// Si existe un checkpoint maestro FP32 compatible, usarlo como base sin pérdida de cuantización INT8.
+	masterModel := basePack.Model
+	if mp := strings.TrimSpace(*masterFP32Path); mp != "" {
+		if mBytes, rErr := os.ReadFile(mp); rErr == nil && len(mBytes) > 0 {
+			if loadedFP32, _, lErr := neural.LoadBNN(mBytes, neural.LoadOptions{}); lErr == nil &&
+				loadedFP32 != nil && loadedFP32.SchemaVersion() == basePack.Model.SchemaVersion() {
+				loadedFP32.ModelVersion = basePack.Manifest.PackVersion
+				masterModel = loadedFP32
+				rep.MasterFP32Used = true
+			}
+		}
+	}
+
+	minBaseVer := uint64(1)
+	if basePack.Manifest.PackVersion > *baseWindow {
+		minBaseVer = basePack.Manifest.PackVersion - *baseWindow
 	}
 
 	// 2. Leer y verificar criptográficamente todas las contribuciones en inbox-dir
@@ -133,7 +157,10 @@ func runConsolidateInbox(args []string) error {
 		rep.ValidContribs++
 		rep.ConsumedFiles = append(rep.ConsumedFiles, e.Name())
 
-		if w.Delta != nil && w.BaseVersion == basePack.Manifest.PackVersion && !deltaNodes[w.NodeID] {
+		if w.Delta != nil &&
+			w.BaseVersion >= minBaseVer && w.BaseVersion <= basePack.Manifest.PackVersion &&
+			w.Delta.SchemaVersion == masterModel.SchemaVersion() &&
+			!deltaNodes[w.NodeID] {
 			deltaNodes[w.NodeID] = true
 			deltas = append(deltas, w.Delta)
 		}
@@ -175,16 +202,20 @@ func runConsolidateInbox(args []string) error {
 		quorum = 1
 	}
 
-	// 3. Evaluar consolidación de deltas LoRA con Trimmed Mean + Golden Gatekeeper (INT8 real)
-	modelOut := basePack.Model
+	// 3. Evaluar consolidación de deltas en espacio efectivo ΔW (cero término cruzado) + Trimmed Mean + Golden Gatekeeper (INT8 real)
+	modelOut := masterModel
+	stepScale := float32(*mergeScale)
+	if stepScale <= 0 || stepScale > 1.0 {
+		stepScale = 0.35
+	}
 	if len(deltas) >= quorum {
-		agg, _, aggErr := hub.AggregateLoRADeltasWithModel(deltas, basePack.Manifest.PackVersion, 0.2, 0.0, basePack.Model)
-		if aggErr == nil && agg != nil {
-			rawBase, sErr := neural.SaveBNN(basePack.Model, neural.SaveOptions{QuantMode: neural.QuantFP32})
+		aggDW, aggRep, aggErr := hub.AggregateEffectiveDeltaW(deltas, minBaseVer, basePack.Manifest.PackVersion, 0.20, *minCosine, masterModel)
+		rep.RejectedCosine = aggRep.RejectedCosine
+		if aggErr == nil && aggDW != nil {
+			rawBase, sErr := neural.SaveBNN(masterModel, neural.SaveOptions{QuantMode: neural.QuantFP32})
 			if sErr == nil {
 				if cand, _, lErr := neural.LoadBNN(rawBase, neural.LoadOptions{}); lErr == nil {
-					if applyErr := cand.ApplyLoRADelta(agg); applyErr == nil {
-						cand.MergeLoRAIntoBase()
+					if mergeErr := cand.MergeEffectiveDeltaW(aggDW, stepScale); mergeErr == nil {
 						evalModel := cand
 						if rawInt8, qErr := neural.SaveBNN(cand, neural.SaveOptions{QuantMode: neural.QuantInt8}); qErr == nil {
 							if qClone, _, qlErr := neural.LoadBNN(rawInt8, neural.LoadOptions{}); qlErr == nil {
@@ -196,8 +227,10 @@ func runConsolidateInbox(args []string) error {
 						candMetrics := hub.EvaluateGolden(evalModel, golden)
 						if gkErr := hub.PassesGatekeeper(baseMetrics, candMetrics); gkErr == nil {
 							modelOut = cand
-							rep.DeltasApplied = len(deltas)
-							rep.GatekeeperNote = fmt.Sprintf("PASS (base=%.1f%% -> cand=%.1f%%)", baseMetrics.MapAccuracy*100, candMetrics.MapAccuracy*100)
+							rep.DeltasApplied = aggRep.AcceptedCount
+							rep.GatekeeperNote = fmt.Sprintf("PASS (base=%.1f%% blind=%.1f%% -> cand=%.1f%% blind=%.1f%% scale=%.2f)",
+								baseMetrics.MapAccuracy*100, baseMetrics.BlindMapAccuracy*100,
+								candMetrics.MapAccuracy*100, candMetrics.BlindMapAccuracy*100, stepScale)
 						} else {
 							rep.GatekeeperNote = "REJECTED: " + gkErr.Error()
 						}
@@ -272,6 +305,15 @@ func runConsolidateInbox(args []string) error {
 		}
 		if err := os.WriteFile(*outPath, zipBytes, 0o644); err != nil {
 			return fmt.Errorf("consolidate-inbox: escribir %s: %w", *outPath, err)
+		}
+		// Persistir checkpoint maestro FP32 actualizado si --master-fp32 fue especificado
+		if mp := strings.TrimSpace(*masterFP32Path); mp != "" {
+			if fp32Bytes, fErr := neural.SaveBNN(modelOut, neural.SaveOptions{
+				QuantMode: neural.QuantFP32,
+				SignKey:   priv,
+			}); fErr == nil {
+				_ = os.WriteFile(mp, fp32Bytes, 0o644)
+			}
 		}
 		rep.Published = true
 		rep.NewVersion = newVer

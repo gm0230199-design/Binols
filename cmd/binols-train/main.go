@@ -32,17 +32,19 @@ import (
 )
 
 type corpusRecord struct {
-	GroupKey    string         // clave de archivo .bin/.xdf/.xml/.a2l para Group-Split sin fuga entre mapas hermanos
-	Sample      neural.Sample
-	BlindSample *neural.Sample // Vista 100% ciega (solo bytes reales del .bin, cero ejes sintetizados desde XDF)
-	HasRealBin  bool
-	Rows        int
-	Cols        int
-	Format      binols.ValueFormat
-	BigEndian   bool
-	Unit        string
-	AxisXType   string
-	AxisYType   string
+	GroupKey      string           // clave de archivo .bin/.xdf/.xml/.a2l/.dam/.kp/.ols para Group-Split sin fuga
+	Sample        neural.Sample
+	BlindSample   *neural.Sample   // Vista 100% ciega v3 (solo bytes reales del .bin, cero ejes sintetizados)
+	SampleV4      neural.SampleV4  // Vista rica v4-Pro (80 tabulares limpios + rejilla 8x8)
+	BlindSampleV4 *neural.SampleV4 // Vista 100% ciega v4-Pro (0 unidades físicas, solo crudo + 8x8)
+	HasRealBin    bool
+	Rows          int
+	Cols          int
+	Format        binols.ValueFormat
+	BigEndian     bool
+	Unit          string
+	AxisXType     string
+	AxisYType     string
 }
 
 type templateKey struct {
@@ -63,27 +65,36 @@ type templateAgg struct {
 }
 
 func main() {
-	corpusDir := flag.String("corpus", "", "directorio raíz del corpus abierto (.xdf/.xml/.a2l/.bin)")
-	outModel := flag.String("out-model", "model_v3.bnn", "ruta de salida del modelo entrenado (.bnn)")
+	corpusDir := flag.String("corpus", "", "directorio raíz del corpus abierto (.xdf/.xml/.a2l/.dam/.kp/.ols/.bin)")
+	arch := flag.String("arch", "v3", "arquitectura del motor neuronal: v3 (~84k) o v4 (~440k v4-Pro CNN 8x8 + 3xSwiGLU)")
+	outModel := flag.String("out-model", "model_v3.bnn", "ruta de salida del modelo maestro FP32 (.bnn)")
+	outInt8 := flag.String("out-int8", "", "opcional: ruta de salida del modelo cuantizado INT8 (.bnn) listo para .bpack")
 	outTemplates := flag.String("out-templates", "", "opcional: ruta JSON de []MapTemplateRule agregadas (solo nombres canónicos)")
 	modelVer := flag.Uint64("version", 3, "versión del modelo entrenado")
 	epochs := flag.Int("epochs", 40, "épocas de entrenamiento AdamW")
 	maxPerBucket := flag.Int("max-bucket", 240, "límite máximo de muestras por par (ECUClass, MapClass) para balanceo")
+	dropout := flag.Float64("dropout", 0.12, "tasa de Dropout durante entrenamiento v4-Pro (0..0.4)")
+	labelSmooth := flag.Float64("label-smooth", 0.05, "Label Smoothing en entrenamiento v4-Pro (0..0.2)")
 	flag.Parse()
 
 	if strings.TrimSpace(*corpusDir) == "" {
-		fmt.Fprintln(os.Stderr, "uso: binols-train -corpus <dir> -out-model <model.bnn> [-out-templates <tpl.json>]")
+		fmt.Fprintln(os.Stderr, "uso: binols-train -corpus <dir> [-arch v3|v4] -out-model <model.bnn> [-out-int8 <model_int8.bnn>] [-out-templates <tpl.json>]")
 		os.Exit(2)
 	}
 
-	fmt.Printf("=== Binols Neural Trainer v%d (Zero-Trust Pure-Go) ===\n", *modelVer)
+	if strings.EqualFold(strings.TrimSpace(*arch), "v4") || strings.EqualFold(strings.TrimSpace(*arch), "v4-pro") {
+		runTrainV4(*corpusDir, *outModel, *outInt8, *outTemplates, *modelVer, *epochs, *maxPerBucket, float32(*dropout), float32(*labelSmooth))
+		return
+	}
+
+	fmt.Printf("=== Binols Neural Trainer v%d (Zero-Trust Pure-Go, arch=v3) ===\n", *modelVer)
 	recs, stats, err := extractCorpus(*corpusDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error extrayendo corpus: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("Archivos procesados: xdf=%d xml=%d a2l=%d bins_emparejados=%d | muestras crudas=%d (con_bin_real=%d)\n",
-		stats.xdfFiles, stats.xmlFiles, stats.a2lFiles, stats.pairedBins, len(recs), stats.realBinSamples)
+	fmt.Printf("Archivos procesados: xdf=%d xml=%d a2l=%d dam=%d kp=%d ols=%d bins_emparejados=%d | muestras crudas=%d (con_bin_real=%d)\n",
+		stats.xdfFiles, stats.xmlFiles, stats.a2lFiles, stats.damFiles, stats.kpFiles, stats.olsFiles, stats.pairedBins, len(recs), stats.realBinSamples)
 
 	if len(recs) < 50 {
 		fmt.Fprintf(os.Stderr, "corpus insuficiente (%d muestras)\n", len(recs))
@@ -252,6 +263,13 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("\nModelo v%d guardado -> %s (%d bytes FP32)\n", *modelVer, *outModel, len(bnnBytes))
+	if strings.TrimSpace(*outInt8) != "" {
+		if err := os.WriteFile(*outInt8, int8Probe, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "error escribiendo %s: %v\n", *outInt8, err)
+			os.Exit(1)
+		}
+		fmt.Printf("Modelo v%d INT8 guardado -> %s (%d bytes INT8)\n", *modelVer, *outInt8, len(int8Probe))
+	}
 
 	if strings.TrimSpace(*outTemplates) != "" {
 		tpls := buildCanonicalTemplates(recs, 64)
@@ -272,6 +290,9 @@ type extractStats struct {
 	xdfFiles       int
 	xmlFiles       int
 	a2lFiles       int
+	damFiles       int
+	kpFiles        int
+	olsFiles       int
 	pairedBins     int
 	realBinSamples int
 }
@@ -309,7 +330,7 @@ func extractCorpus(root string) ([]corpusRecord, extractStats, error) {
 			if repo != "" {
 				binsByRepo[repo] = append(binsByRepo[repo], path)
 			}
-		case ".xdf", ".xml", ".a2l":
+		case ".xdf", ".xml", ".a2l", ".dam", ".kp", ".ols", ".olsx":
 			defFiles = append(defFiles, path)
 			if ext == ".xml" {
 				ln := strings.ToLower(d.Name())
@@ -487,6 +508,59 @@ func extractCorpus(root string) ([]corpusRecord, extractStats, error) {
 				}
 			}
 			out = append(out, added...)
+		case ".dam":
+			ecu, err := binols.LeerDAM(p)
+			if err != nil || ecu == nil || len(ecu.Caracteristicas) == 0 {
+				continue
+			}
+			stats.damFiles++
+			added := charsToCorpusRecords(groupKey, ecu.Caracteristicas, pairedImg, folderPerfil, folderECUClass)
+			for _, r := range added {
+				if r.HasRealBin {
+					stats.realBinSamples++
+				}
+			}
+			out = append(out, added...)
+		case ".kp":
+			rawKP, err := os.ReadFile(p)
+			if err != nil || len(rawKP) == 0 {
+				continue
+			}
+			ecu, ok := binols.ParsearEcuDesdeKpBinario(rawKP, filepath.Base(p))
+			if !ok || ecu == nil || len(ecu.Caracteristicas) == 0 {
+				continue
+			}
+			stats.kpFiles++
+			added := charsToCorpusRecords(groupKey, ecu.Caracteristicas, pairedImg, folderPerfil, folderECUClass)
+			for _, r := range added {
+				if r.HasRealBin {
+					stats.realBinSamples++
+				}
+			}
+			out = append(out, added...)
+		case ".ols", ".olsx":
+			proj, err := binols.LeerProyectoOLSArchivo(p, "")
+			if err != nil || proj == nil || proj.Ecu == nil || len(proj.Ecu.Caracteristicas) == 0 {
+				continue
+			}
+			stats.olsFiles++
+			olsImg := pairedImg
+			olsPerf := folderPerfil
+			if olsImg == nil && len(proj.Versiones) > 0 && len(proj.Versiones[0].Data) >= 4096 {
+				v0 := proj.Versiones[0]
+				olsImg = binols.DesdeBin(v0.Data, v0.BaseAddr)
+				if det := binols.DetectarPerfilECU(v0.Data); det.Confianza > olsPerf.Confianza {
+					olsPerf = det
+				}
+				stats.pairedBins++
+			}
+			added := charsToCorpusRecords(groupKey, proj.Ecu.Caracteristicas, olsImg, olsPerf, folderECUClass)
+			for _, r := range added {
+				if r.HasRealBin {
+					stats.realBinSamples++
+				}
+			}
+			out = append(out, added...)
 		}
 	}
 	return out, stats, nil
@@ -537,6 +611,9 @@ func charsToCorpusRecords(groupKey string, chars []binols.Characteristic, img *b
 		realAxesX := append([]float64(nil), c.AxisX...)
 		realAxesY := append([]float64(nil), c.AxisY...)
 		var realSurface [32]float32
+		var realSurface8 [64]float32
+		var rawMin, rawMax, rawP10, rawP90 float64
+		var romOff float32
 		var auto *binols.ResultadoAutoDeteccion
 
 		if len(raw) > 0 && c.Address != nil && *c.Address >= base {
@@ -558,6 +635,10 @@ func charsToCorpusRecords(groupKey string, chars []binols.Characteristic, img *b
 					tmpC.Lower = &lo
 					tmpC.Upper = &hi
 					realSurface = binols.ComputeMapSurfaceStats(mat, c.Format, len(realAxesX) > 0 || len(realAxesY) > 0)
+					realSurface8, rawMin, rawMax, rawP10, rawP90 = binols.ComputeMapSurface8x8AndRawStats(mat)
+					if len(raw) > 0 {
+						romOff = float32(float64(dataOff) / float64(len(raw)))
+					}
 					auto = &binols.ResultadoAutoDeteccion{Transpuesto: binols.DebeTransponer(mat)}
 					hasRealBin = true
 				}
@@ -572,6 +653,7 @@ func charsToCorpusRecords(groupKey string, chars []binols.Characteristic, img *b
 			tmpC.AxisY = synthAxisValues(tmpC.AxisYName, r)
 		}
 		surf := realSurface
+		surf8 := realSurface8
 		if !hasRealBin {
 			lo, hi := 0.0, 1000.0
 			if tmpC.Lower != nil {
@@ -580,32 +662,45 @@ func charsToCorpusRecords(groupKey string, chars []binols.Characteristic, img *b
 			if tmpC.Upper != nil && *tmpC.Upper > lo {
 				hi = *tmpC.Upper
 			}
-			surf = binols.SynthesizeArchetypeSurface(mapCls, r, col, lo, hi, tmpC.Format, len(tmpC.AxisX) > 0 || len(tmpC.AxisY) > 0)
+			surf8, surf = binols.SynthesizeArchetypeSurface8x8(mapCls, r, col, lo, hi, tmpC.Format, len(tmpC.AxisX) > 0 || len(tmpC.AxisY) > 0)
+			rawMin, rawMax = lo, hi
+			rawP10 = lo + 0.10*(hi-lo)
+			rawP90 = lo + 0.90*(hi-lo)
 		}
 
 		wm := binols.WaveformMapMatch{
-			Valido:     true,
-			Filas:      r,
-			Cols:       col,
-			Confianza:  80,
-			TipoMapa:   "",
-			Unidad:     tmpC.Unit,
-			Formato:    tmpC.Format,
-			BigEndian:  bigEnd,
-			Entropia:   ent,
-			Laplaciano: lap,
-			EjeX:       tmpC.AxisX,
-			EjeY:       tmpC.AxisY,
-			EjeXNombre: tmpC.AxisXName,
-			EjeYNombre: tmpC.AxisYName,
-			EsCurva1D:  r == 1,
-			HasSurface: true,
-			Surface:    surf,
+			Valido:        true,
+			Filas:         r,
+			Cols:          col,
+			Confianza:     80,
+			TipoMapa:      "",
+			Unidad:        tmpC.Unit,
+			Formato:       tmpC.Format,
+			BigEndian:     bigEnd,
+			Entropia:      ent,
+			Laplaciano:    lap,
+			EjeX:          tmpC.AxisX,
+			EjeY:          tmpC.AxisY,
+			EjeXNombre:    tmpC.AxisXName,
+			EjeYNombre:    tmpC.AxisYName,
+			EsCurva1D:     r == 1,
+			HasSurface:    true,
+			Surface:       surf,
+			HasSurface8x8: true,
+			Surface8x8:    surf8,
+			HasRawRange:   true,
+			RawMin:        rawMin,
+			RawMax:        rawMax,
+			RawP10:        rawP10,
+			RawP90:        rawP90,
+			ROMOffset:     romOff,
 		}
 		feats := binols.ExtractMapFeatures(wm, &tmpC, perfil, auto, romBytes)
+		featsV4 := binols.ExtractMapFeaturesV4(wm, &tmpC, perfil, auto, romBytes)
 
 		w := float32(1.0)
 		var blindSample *neural.Sample
+		var blindSampleV4 *neural.SampleV4
 		if hasRealBin {
 			w = 2.0
 			// Vista 100% ciega (CERO ejes sintetizados desde XDF, CERO unidad, CERO nombres de eje)
@@ -632,6 +727,16 @@ func charsToCorpusRecords(groupKey string, chars []binols.Characteristic, img *b
 				Weight:       1.9,
 			}
 			blindSample = &bs
+			blindFeatsV4 := binols.ExtractMapFeaturesV4(blindWM, &blindC, perfil, auto, romBytes)
+			bs4 := neural.SampleV4{
+				Features:     blindFeatsV4,
+				ECUClass:     ecuCls,
+				MapClass:     mapCls,
+				FormatClass:  fmtCls,
+				AnomalyLabel: 0.0,
+				Weight:       1.9,
+			}
+			blindSampleV4 = &bs4
 		}
 		recGroup := groupKey
 		if hasRealBin && c.Address != nil {
@@ -650,14 +755,23 @@ func charsToCorpusRecords(groupKey string, chars []binols.Characteristic, img *b
 				Weight:       w,
 			},
 			BlindSample: blindSample,
-			HasRealBin:  hasRealBin,
-			Rows:        r,
-			Cols:        col,
-			Format:      tmpC.Format,
-			BigEndian:   bigEnd,
-			Unit:        tmpC.Unit,
-			AxisXType:   tmpC.AxisXName,
-			AxisYType:   tmpC.AxisYName,
+			SampleV4: neural.SampleV4{
+				Features:     featsV4,
+				ECUClass:     ecuCls,
+				MapClass:     mapCls,
+				FormatClass:  fmtCls,
+				AnomalyLabel: 0.0,
+				Weight:       w,
+			},
+			BlindSampleV4: blindSampleV4,
+			HasRealBin:    hasRealBin,
+			Rows:          r,
+			Cols:          col,
+			Format:        tmpC.Format,
+			BigEndian:     bigEnd,
+			Unit:          tmpC.Unit,
+			AxisXType:     tmpC.AxisXName,
+			AxisYType:     tmpC.AxisYName,
 		})
 	}
 	return out
