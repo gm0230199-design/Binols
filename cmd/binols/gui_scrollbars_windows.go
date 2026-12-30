@@ -97,6 +97,10 @@ func (g *guiAppState) abrirEdicionCeldaInline2D(r, c int) bool {
 }
 
 func (g *guiAppState) abrirEdicionCeldaInline2DModo(r, c int, preserveMulti bool) bool {
+	return g.abrirEdicionCeldaInline2DConPrefijo(r, c, preserveMulti, "")
+}
+
+func (g *guiAppState) abrirEdicionCeldaInline2DConPrefijo(r, c int, preserveMulti bool, prefijo string) bool {
 	if g == nil || g.edtCellInline == 0 || g.ecu == nil || g.img == nil {
 		return false
 	}
@@ -142,6 +146,9 @@ func (g *guiAppState) abrirEdicionCeldaInline2DModo(r, c int, preserveMulti bool
 	}
 
 	valTxt := strings.TrimSpace(getCtrlText(g.edtValor))
+	if prefijo != "" {
+		valTxt = prefijo
+	}
 	setCtrlText(g.edtCellInline, valTxt)
 	g.inlineEditKind = 0
 	g.inlineEditIdx = 0
@@ -150,6 +157,102 @@ func (g *guiAppState) abrirEdicionCeldaInline2DModo(r, c int, preserveMulti bool
 	g.inlineCellActive = true
 
 	g.posicionarEditorInline(box, g.fontUI, uiPx32(14))
+	if prefijo != "" {
+		n := len([]rune(prefijo))
+		fnSendMessageW.Call(uintptr(g.edtCellInline), gEMSetSel, uintptr(n), uintptr(n))
+	}
+	return true
+}
+
+// abrirEdicionCeldaInlineHex abre el editor inline directamente sobre la celda activa del Hexdump
+// conservando toda la selección de filas y columnas (bloque 2D o rango lineal) sin usar el recuadro superior.
+func (g *guiAppState) abrirEdicionCeldaInlineHex(prefijo string) bool {
+	if g == nil || g.img == nil || !g.hexEnsureSelection() {
+		return false
+	}
+	return g.abrirEdicionCeldaInlineHexEn(g.hexSelEnd, prefijo)
+}
+
+func (g *guiAppState) abrirEdicionCeldaInlineHexEn(targetAddr uint64, prefijo string) bool {
+	if g == nil || g.edtCellInline == 0 || g.img == nil || g.tabActiva != 3 || g.triViewActive {
+		return false
+	}
+	if !g.hexEnsureSelection() {
+		return false
+	}
+	step := g.hexStep()
+	targetAddr = g.hexAlignAddr(targetAddr, step)
+	if !g.hexAddrReadable(targetAddr, step) {
+		targetAddr = g.hexSelEnd
+	}
+	perRow := g.hexColsPerRow(step)
+	rowBytes := uint64(perRow * step)
+	if rowBytes == 0 {
+		return false
+	}
+	origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+	visRows := g.hexViewRows
+	if visRows < 1 {
+		visRows = 16
+	}
+	top := g.hexTopAddr()
+	visEnd := top + uint64(visRows)*rowBytes
+	if targetAddr < top && targetAddr >= origin {
+		g.hexScrollOff = ((targetAddr - origin) / rowBytes) * rowBytes
+		top = g.hexTopAddr()
+		g.hexViewAddr = top
+	} else if targetAddr >= visEnd && targetAddr >= origin {
+		rowIdx := (targetAddr - origin) / rowBytes
+		if rowIdx >= uint64(visRows) {
+			g.hexScrollOff = (rowIdx - uint64(visRows) + 1) * rowBytes
+			top = g.hexTopAddr()
+			g.hexViewAddr = top
+		}
+	}
+	if targetAddr < top {
+		return false
+	}
+	rel := targetAddr - top
+	visRow := int(rel / rowBytes)
+	visCol := int((rel % rowBytes) / uint64(step))
+	if visRow < 0 || visRow >= visRows || visCol < 0 || visCol >= perRow {
+		return false
+	}
+
+	rowH := g.hexEffectiveRowH()
+	cellW := g.hexCellWidth(step)
+	cx := g.hexCellX(visCol, step)
+	cy := uiHexTopY() + int32(visRow)*rowH
+	box := gRect{
+		Left:   cx - 1,
+		Top:    cy + 1,
+		Right:  cx + cellW - 1,
+		Bottom: cy + rowH - 1,
+	}
+	if box.Right-box.Left < uiPx32(48) {
+		box.Right = box.Left + uiPx32(48)
+	}
+	if box.Bottom-box.Top < uiPx32(20) {
+		box.Bottom = box.Top + uiPx32(20)
+	}
+
+	valTxt := prefijo
+	if valTxt == "" {
+		if v, okV := g.hexReadCell(targetAddr, step); okV {
+			valTxt = g.hexFormatValue(v, step)
+		}
+	}
+	g.hexNibbleHas = false
+	setCtrlText(g.edtCellInline, valTxt)
+	g.inlineEditKind = 3
+	g.inlineEditIdx = 0
+	g.inlineCellActive = true
+
+	g.posicionarEditorInline(box, g.fontMono, uiPx32(13))
+	if prefijo != "" {
+		n := len([]rune(prefijo))
+		fnSendMessageW.Call(uintptr(g.edtCellInline), gEMSetSel, uintptr(n), uintptr(n))
+	}
 	return true
 }
 
@@ -373,6 +476,10 @@ func (g *guiAppState) confirmarEdicionCeldaInline() {
 	if kind == 1 || kind == 2 {
 		if txt != "" {
 			g.aplicarValorEjeInline(kind == 2, axIdx, txt)
+		}
+	} else if kind == 3 {
+		if txt != "" {
+			g.hexAplicarValorEditado(txt)
 		}
 	} else {
 		// Conservar selección múltiple activa (rango rectangular o máscara) cuando se pulsa Enter

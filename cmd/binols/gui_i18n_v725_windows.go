@@ -9,7 +9,19 @@ package main
 
 func init() {
 	baseEn := map[string]string{
+		"ctx_hex_open_2d":      "Open map in 2D Table",
+		"ctx_hex_open_pin":     "Open map in floating window (Pin)",
+		"ctx_hex_sel_block":    "Selection mode: Block (rows×cols)",
+		"ctx_hex_sel_linear":   "Selection mode: Linear (stream)",
 		"ctx_pill_props":       "Props (F2)",
+		"ecu_generic":          "Generic ECU",
+		"hex_pill_block":       "Block",
+		"hex_pill_linear":      "Linear",
+		"st_hex_block_sel":     "Hexdump block %dx%d (%d cells) — type value, +/-, Shift+/-, Alt+Wheel or Enter",
+		"st_hex_cell_direct":   "Hexdump cell 0x%06X — type value, +/-, Alt+Wheel, double-click or Enter",
+		"st_hex_delta_ok":      "Hexdump %s: %+d applied (%d cells)",
+		"st_hex_sel_mode_blk":  "Hexdump selection: Block (rows × columns)",
+		"st_hex_sel_mode_lin":  "Hexdump selection: Linear (continuous)",
 		"dlg_exp_a2l":          "Export definitions to A2L (.a2l)",
 		"dlg_exp_csv":          "Export map table to CSV",
 		"dlg_exp_xdf":          "Export Map Pack (.xdf)",
@@ -53,7 +65,19 @@ func init() {
 
 	overrides := map[string]map[string]string{
 		"es": {
+			"ctx_hex_open_2d":      "Abrir mapa en Tabla 2D",
+			"ctx_hex_open_pin":     "Abrir mapa en ventana flotante (Pin)",
+			"ctx_hex_sel_block":    "Modo selección: Bloque (filas×cols)",
+			"ctx_hex_sel_linear":   "Modo selección: Lineal (continuo)",
 			"ctx_pill_props":       "Props (F2)",
+			"ecu_generic":          "ECU Genérica",
+			"hex_pill_block":       "Bloque",
+			"hex_pill_linear":      "Lineal",
+			"st_hex_block_sel":     "Hexdump bloque %dx%d (%d celdas) — teclea valor, +/-, Shift+/-, Alt+Rueda o Enter",
+			"st_hex_cell_direct":   "Hexdump celda 0x%06X — teclea valor, +/-, Alt+Rueda, doble clic o Enter",
+			"st_hex_delta_ok":      "Hexdump %s: ajuste %+d aplicado (%d celdas)",
+			"st_hex_sel_mode_blk":  "Selección Hexdump: Bloque (filas × columnas)",
+			"st_hex_sel_mode_lin":  "Selección Hexdump: Lineal (continuo)",
 			"dlg_exp_a2l":          "Exportar definiciones a A2L (.a2l)",
 			"dlg_exp_csv":          "Exportar tabla de mapas a CSV",
 			"dlg_exp_xdf":          "Exportar Map Pack (.xdf)",
@@ -95,7 +119,12 @@ func init() {
 			"st_sim_proj_imported": "Mapas y metadatos importados desde proyecto similar: %s",
 		},
 		"it": {
+			"ctx_hex_open_2d":      "Apri mappa in Tabella 2D",
+			"ctx_hex_open_pin":     "Apri mappa in finestra mobile (Pin)",
 			"ctx_pill_props":       "Props (F2)",
+			"ecu_generic":          "ECU Generica",
+			"hex_pill_block":       "Blocco",
+			"hex_pill_linear":      "Lineare",
 			"dlg_open_bin":         "Apri immagine binaria ECU, OLS/OLSX o ZIP",
 			"dlg_open_def":         "Apri definizione ECU (A2L, DAMOS .dam, XDF, OLS, KP, CSV, ZIP)",
 			"dlg_save_bin_as":      "Salva binario con nome...",

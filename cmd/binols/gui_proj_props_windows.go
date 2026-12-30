@@ -204,7 +204,11 @@ func (g *guiAppState) abrirDialogoPropiedadesProyecto() {
 		meta = g.proyecto.Metadata
 	}
 	if strings.TrimSpace(meta.EcuType) == "" && g.perfilECU.Familia != "" {
-		meta.EcuType = g.perfilECU.Resumen()
+		res := g.perfilECU.Resumen()
+		if res == "ECU Genérica" {
+			res = tr("ecu_generic", "Generic ECU")
+		}
+		meta.EcuType = res
 	}
 	if strings.TrimSpace(meta.SWNumber) == "" && g.perfilECU.SoftwareID != "" {
 		meta.SWNumber = g.perfilECU.SoftwareID

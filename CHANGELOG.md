@@ -2,6 +2,20 @@
 
 All notable changes to **Binols** are documented in this file.
 
+## [7.2.6] — 2026-12-29
+
+### Added
+- **2D Block Selection (`rows × columns`) & Direct Inline Editing in Hexdump and 2D Table**:
+  - Hexdump defaults to **2D rectangular block selection (`Block` / `Linear` pill)** so you can select multi-row × multi-column strips (or click the address gutter for full rows) and edit directly in place by typing values/expressions (`+50`, `-20`, `+10%`, `*1.05`, `/2`, `=1500`), `+`/`-`, `Shift+/-`, `Alt+Wheel`, `Enter`, or `Del`/`Orig` without jumping to the top cell box.
+  - Proper 8/16/32-bit LoHi/HiLo, Signed/Unsigned, and Float cell arithmetic with atomic `Ctrl+Z` / `Ctrl+Y` and `Tab` / `Shift+Tab` inline navigation.
+  - Single-clicking a map cell or `▸ MapName` tag in Hexdump selects it inside Hexdump without leaving the view; double-clicking the tag or using the right-click menu (`Open map in 2D Table` / `Pin`) opens it in 2D Table or a floating window.
+  - Direct numeric/operator typing on 2D Table preserves active multi-cell blocks without switching focus to the top input box.
+
+### Fixed
+- **Mica Window Transparency / Background Text Bleed-Through (`Map Selection` & Views)**: Fixed `Settings → Blur: Mica` lowering window opacity (`WS_EX_LAYERED`) and letting underlying windows bleed through `Map Selection`, `2D Bin`, `2D Table`, and `Hexdump`. `Mica` and `Off` now keep `100%` solid window opacity (no `WS_EX_LAYERED` bleed-through); choosing manual opacity `<100%` cleanly switches to `Acrylic`.
+- **`Map Selection` HiDPI Scaling, MRU Chips & Context Menu**: Unified `uiListHdrH()`, scrollbar, and column widths across painting and left/right-click hit-testing at `125%–200%` Text Zoom; potential map MRU chips now include the hex address (`Stat@D63C0`) so similar maps stay distinguishable; removed duplicate `(F2 / K)` text next to the `F2` shortcut in the right-click menu.
+- **Dialog Layout & i18n Polish (`12/12` audited windows = `0 clips / 0 overlaps / 0 overflows`)**: Fixed `±Tolerance:` and `Endian: LoHi (Little Endian)` clipping in `Value Search (Ctrl+F)` using live `GetTextExtentPoint32W` measurement; fixed `Save Perspective` / `Load Perspective` button widths and restored the top map header bar in `Detached View (Pin)`; localized `"Generic ECU"` in `Project Properties`.
+
 ## [7.2.5] — 2026-12-29
 
 ### Added

@@ -478,6 +478,9 @@ func applyLoadedUIConfig(cfg uiConfig) {
 	} else {
 		activeUIConfig.OpacityPct = 100
 	}
+	if activeUIConfig.BackdropMode == "mica" {
+		activeUIConfig.OpacityPct = 100
+	}
 	activeUIConfig.TextScalePct = normalizeTextScalePct(cfg.TextScalePct)
 	activeUIConfig.AutoDetectMapsOnOpen = cfg.AutoDetectMapsOnOpen
 	if cfg.ShowProjPropsOnImportSet {
@@ -586,10 +589,14 @@ type winCompAttrData struct {
 	SizeOfData uint32
 }
 
-// opacidadEfectivaPct devuelve 100% si estamos en la pestaña Vista 3D (siempre sólida),
-// o el porcentaje configurado por el usuario en el resto de pestañas.
+// opacidadEfectivaPct devuelve 100% en Vista 3D (siempre sólida) y en modo Mica
+// (en Windows 11 Mica nativo no debe combinarse con WS_EX_LAYERED alpha < 255 porque
+// produce sangrado del texto de ventanas traseras sobre la lista de mapas y gráficas).
 func (g *guiAppState) opacidadEfectivaPct() int {
 	if g != nil && g.tabActiva == 2 {
+		return 100
+	}
+	if activeUIConfig.BackdropMode == "mica" {
 		return 100
 	}
 	op := activeUIConfig.OpacityPct

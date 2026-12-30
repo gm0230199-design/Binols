@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -246,8 +247,26 @@ func (fv *floatViewWindowState) relayout() {
 
 	btnW := uiPx32(96)
 	pinW := uiPx32(118)
-	perW := uiPx32(150)
+	perW := uiPx32(170)
 	closeW := uiPx32(90)
+	if fv.parent != nil {
+		for _, bh := range []syscall.Handle{fv.btn2D, fv.btnChart, fv.btn3D, fv.btnHex} {
+			if tw := fv.parent.medirTextoUI(getCtrlText(bh)) + uiPx32(20); tw > btnW {
+				btnW = tw
+			}
+		}
+		if tw := fv.parent.medirTextoUI(getCtrlText(fv.btnPin)) + uiPx32(20); tw > pinW {
+			pinW = tw
+		}
+		for _, bh := range []syscall.Handle{fv.btnSavePer, fv.btnLoadPer} {
+			if tw := fv.parent.medirTextoUI(getCtrlText(bh)) + uiPx32(22); tw > perW {
+				perW = tw
+			}
+		}
+		if tw := fv.parent.medirTextoUI(getCtrlText(fv.btnClose)) + uiPx32(20); tw > closeW {
+			closeW = tw
+		}
+	}
 	totalW := 4*btnW + pinW + 2*perW + closeW + 7*gap
 	if totalW > innerW && innerW > 0 {
 		sc := float64(innerW-7*gap) / float64(4*btnW+pinW+2*perW+closeW)
@@ -386,10 +405,33 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					vHandle := syscall.Handle(vdc)
 					fillSolidRect(vHandle, 0, 0, vw, vh, th.Bg.r, th.Bg.g, th.Bg.b)
 					mapIdx := fv.activeMapIndex()
+					paintFloatMapHdr := func(d *mapGridData) {
+						fillSolidRect(vHandle, 0, 0, vw, 30, th.Panel.r, th.Panel.g, th.Panel.b)
+						drawLine(vHandle, 0, 30, vw, 30, 1, th.Border.r, th.Border.g, th.Border.b)
+						hx := int32(10)
+						hdr := fmt.Sprintf("%s | %s | %s (%dx%d)", d.nombre, g.formatDispAddr(d.dir), d.tipo, d.filas, d.cols)
+						if g.ecu != nil && mapIdx >= 0 && mapIdx < len(g.ecu.Caracteristicas) {
+							mc := g.ecu.Caracteristicas[mapIdx]
+							ci := binols.ClasificarMapa(mc)
+							pillTxt := fmt.Sprintf("%s  %s", ci.Tag, ci.Nombre)
+							pillW := medirAnchoTextoPx(vHandle, g.fontMono, pillTxt) + uiPx32(18)
+							if pillW > uiPx32(260) {
+								pillW = uiPx32(260)
+							}
+							drawEdgeGlowPill(vHandle, hx, 4, hx+pillW, 26, 6, rgbColor{ci.BdR, ci.BdG, ci.BdB})
+							drawTextAt(vHandle, g.fontMono, pillTxt, hx+5, 4, hx+pillW-5, 26, ci.FgR, ci.FgG, ci.FgB, gDTCenter|gDTVCenter|gDTSingleLine|0x00008000)
+							hx += pillW + 10
+							if desc := strings.TrimSpace(mc.Descripcion); desc != "" && !strings.EqualFold(desc, mc.Nombre) {
+								hdr = fmt.Sprintf("%s — %s | %s | %s (%dx%d)", mc.Nombre, desc, g.formatDispAddr(d.dir), d.tipo, d.filas, d.cols)
+							}
+						}
+						drawTextAt(vHandle, g.fontMono, hdr, hx, 0, vw-10, 30, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+					}
 					switch fv.viewMode {
 					case 0:
 						d := g.cargarDatosMapaPorIndice(mapIdx)
 						if d.filas > 0 && d.cols > 0 {
+							paintFloatMapHdr(&d)
 							g.pintarHeatmap2D(vHandle, vw, vh, &d)
 						} else {
 							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
@@ -397,6 +439,7 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					case 1:
 						d := g.cargarDatosMapaPorIndice(mapIdx)
 						if d.filas > 0 && d.cols > 0 {
+							paintFloatMapHdr(&d)
 							g.pintarGrafica2D(vHandle, vw, vh, &d)
 						} else {
 							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
@@ -404,6 +447,7 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					case 2:
 						d := g.cargarDatosMapaPorIndice(mapIdx)
 						if d.filas > 0 && d.cols > 0 {
+							paintFloatMapHdr(&d)
 							g.pintarSuperficie3D(vHandle, vw, vh, &d)
 						} else {
 							drawTextAt(vHandle, g.fontUI, tr("no_items", "No items loaded"), 16, 16, vw-16, vh-16, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)

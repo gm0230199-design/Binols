@@ -1126,7 +1126,7 @@ func (g *guiAppState) abrirDialogoBusquedaValores() {
 	activeValueSearchDlg = dlg
 
 	style := uint32(gWSOverlappedWindow | gWSVisible | gWSClipChildren)
-	baseCW, baseCH := uiClampClientToScreen(uiPx32(960), uiPx32(540))
+	baseCW, baseCH := uiClampClientToScreen(uiPx32(990), uiPx32(540))
 	dlgW, dlgH := ajustarTamanoVentanaCliente(baseCW, baseCH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
@@ -1584,21 +1584,37 @@ func (dlg *valueSearchDialogState) relayout() {
 	footBtnH := uiPx32(30)
 	innerW := cw - 2*pad
 
-	// Fila 1 proporcional (4 pares Label+Edit escalados a Text Zoom)
+	// Fila 1 proporcional con ancho real medido vía GetTextExtentPoint32W por etiqueta (0 CLIP en 36 idiomas y 125%–200% Zoom)
 	pairW := (innerW - 3*gap) / 4
-	lValW := pairW * 42 / 100
 	y1 := uiPx32(14)
 	y1L := y1 + (edtH-lblH)/2
+	hdcMeas, _, _ := fnMenuGetDC.Call(uintptr(dlg.hwnd))
+	measureLblW := func(h syscall.Handle, fallback int32) int32 {
+		if dlg.parent == nil || h == 0 {
+			return fallback
+		}
+		txt := getCtrlText(h)
+		tw := dlg.parent.medirTextoUI(txt)
+		if hdcMeas != 0 && dlg.parent.fontUI != 0 {
+			if exact := medirAnchoTextoPx(syscall.Handle(hdcMeas), dlg.parent.fontUI, txt); exact > tw {
+				tw = exact
+			}
+		}
+		return tw + uiPx32(26)
+	}
 	placePair := func(lbl, edt syscall.Handle, idx int32) {
 		x := pad + idx*(pairW+gap)
 		w := pairW
 		if idx == 3 {
 			w = cw - pad - x
 		}
-		lw := lValW
+		lw := pairW * 48 / 100
+		if need := measureLblW(lbl, lw); need > lw {
+			lw = need
+		}
 		ew := w - lw - uiPx32(4)
-		if ew < uiPx32(50) {
-			ew = uiPx32(50)
+		if ew < uiPx32(56) {
+			ew = uiPx32(56)
 			lw = w - ew - uiPx32(4)
 		}
 		fnMoveWindow.Call(uintptr(lbl), uintptr(x), uintptr(y1L), uintptr(lw), uintptr(lblH), 1)
@@ -1609,12 +1625,38 @@ func (dlg *valueSearchDialogState) relayout() {
 	placePair(dlg.lblFac, dlg.edtFac, 2)
 	placePair(dlg.lblOff, dlg.edtOff, 3)
 
+	// Fila 2 de 4 botones repartidos según el ancho real del texto (0 CLIP en Endian: LoHi (Little Endian))
 	y2 := y1 + edtH + uiPx32(10)
-	btnW := (innerW - 3*gap) / 4
-	fnMoveWindow.Call(uintptr(dlg.btnMode), uintptr(pad), uintptr(y2), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(dlg.btnFmt), uintptr(pad+btnW+gap), uintptr(y2), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(dlg.btnEnd), uintptr(pad+2*(btnW+gap)), uintptr(y2), uintptr(btnW), uintptr(btnH), 1)
-	fnMoveWindow.Call(uintptr(dlg.btnSearch), uintptr(pad+3*(btnW+gap)), uintptr(y2), uintptr(cw-pad-(pad+3*(btnW+gap))), uintptr(btnH), 1)
+	row2Btns := [4]syscall.Handle{dlg.btnMode, dlg.btnFmt, dlg.btnEnd, dlg.btnSearch}
+	var bNeed [4]int32
+	sumNeed := int32(0)
+	for i, bh := range row2Btns {
+		need := uiPx32(140)
+		if tw := measureLblW(bh, 0) + uiPx32(14); tw > need {
+			need = tw
+		}
+		bNeed[i] = need
+		sumNeed += need
+	}
+	if hdcMeas != 0 {
+		fnMenuReleaseDC.Call(uintptr(dlg.hwnd), hdcMeas)
+	}
+	availRow2 := innerW - 3*gap
+	bx := pad
+	for i, bh := range row2Btns {
+		bw := bNeed[i]
+		if sumNeed > 0 {
+			bw = availRow2 * bNeed[i] / sumNeed
+			if bw < bNeed[i] && sumNeed <= availRow2 {
+				bw = bNeed[i]
+			}
+		}
+		if i == 3 {
+			bw = cw - pad - bx
+		}
+		fnMoveWindow.Call(uintptr(bh), uintptr(bx), uintptr(y2), uintptr(bw), uintptr(btnH), 1)
+		bx += bw + gap
+	}
 
 	footY := ch - footBtnH - uiPx32(12)
 	jmpW := uiPx32(224)

@@ -1,6 +1,6 @@
 //go:build windows
 
-// Main Win32 native GUI controller for Binols 7.2.5:
+// Main Win32 native GUI controller for Binols 7.2.6:
 // manages window lifecycle, layout, native menus, keyboard shortcuts,
 // saturation-clamped cell editing, atomic file saving with .bak backups,
 // unsaved-changes close confirmation, and asynchronous checksum scanning.
@@ -588,7 +588,7 @@ type guiAppState struct {
 	// Edición directa inline en celda / ejes de Tabla 2D (doble clic izquierdo)
 	edtCellInline    syscall.Handle
 	inlineCellActive bool
-	inlineEditKind   int // 0=celda Z, 1=eje X (cabecera col), 2=eje Y (cabecera fila)
+	inlineEditKind   int // 0=celda Z 2D, 1=eje X (cabecera col), 2=eje Y (cabecera fila), 3=celda/bloque Hexdump
 	inlineEditIdx    int // índice del eje X/Y en el modelo (sin transponer)
 	inlineCellRow    int
 	inlineCellCol    int
@@ -799,6 +799,9 @@ type guiAppState struct {
 	hexPillFind         gRect
 	hexPillBin2D        gRect
 	hexPillMaps         gRect
+	hexPillSelMode      gRect
+	hexSelLinear        bool
+	hexContextMapIdx    int
 	hexHideMapHighlight bool
 	hexSearchHlValid    bool
 	hexSearchHlStart    uint64
@@ -1113,7 +1116,7 @@ func (g *guiAppState) crearMenuNativo() syscall.Handle {
 
 	hAyu, _, _ := fnCreatePopupMenu.Call()
 	fnAppendMenuW.Call(hAyu, gMFString, idMenuAyuda, uintptr(unsafe.Pointer(utf16Ptr("&Guia rapida"))))
-	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.5"))))
+	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.2.6"))))
 
 	fnAppendMenuW.Call(hBar, gMFPopup, hProy, uintptr(unsafe.Pointer(utf16Ptr("&Proyecto"))))
 	fnAppendMenuW.Call(hBar, gMFPopup, hEdit, uintptr(unsafe.Pointer(utf16Ptr("&Editar"))))
@@ -1677,7 +1680,7 @@ func (g *guiAppState) modoVistaTexto() string {
 }
 
 func (g *guiAppState) actualizarTituloYEstado(msg string) {
-	partes := []string{"Binols 7.2.5"}
+	partes := []string{"Binols 7.2.6"}
 	if g.a2lPath != "" {
 		partes = append(partes, filepath.Base(g.a2lPath))
 	}
@@ -2167,7 +2170,7 @@ func (g *guiAppState) cargarDesdeZIP(rutaZip string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(rutaZip)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.5 — ZIP", "ZIP", msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.6 — ZIP", "ZIP", msg)
 			if !ok {
 				g.actualizarTituloYEstado("ZIP")
 				return
@@ -2236,7 +2239,7 @@ func (g *guiAppState) cargarProyectoOLS(ruta string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(ruta)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.5 — "+extUpper, extUpper, msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.2.6 — "+extUpper, extUpper, msg)
 			if !ok {
 				g.actualizarTituloYEstado(extUpper)
 				return
@@ -2460,7 +2463,7 @@ func (g *guiAppState) origByteAt(rel int) (byte, bool) {
 
 func (g *guiAppState) mostrarResumenProyecto() {
 	var sb strings.Builder
-	sb.WriteString("=== PROYECTO BINOLS 7.2.5 ===\n")
+	sb.WriteString("=== PROYECTO BINOLS 7.2.6 ===\n")
 	if g.ecu == nil {
 		sb.WriteString("Ningún archivo A2L cargado.\nPulsa 'Abrir A2L' y 'Abrir Bin' en la barra superior para trabajar con tu ECU.\n")
 	} else {
@@ -2778,6 +2781,10 @@ func (g *guiAppState) textoIndicadorSeleccion() string {
 		}
 		if g.hexNibbleHas {
 			return fmt.Sprintf("Sel: 0x%06X  [%X_]", g.hexSelEnd, g.hexNibbleHi)
+		}
+		rCnt, cCnt := g.hexSelBlockDims()
+		if !g.hexSelLinear && rCnt > 1 && cCnt >= 1 {
+			return fmt.Sprintf("Sel: %dx%d (%d)", rCnt, cCnt, cnt)
 		}
 		if cnt > 1 {
 			return fmt.Sprintf("Sel: 0x%06X..0x%06X (%d)", lo, hi, cnt)
@@ -4666,6 +4673,23 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuHexLegend:
 			guiApp.hexToggleLegend()
 			return 0
+		case idMenuHexToggleSelMode:
+			guiApp.hexToggleSelMode()
+			return 0
+		case idMenuHexOpenMap2D:
+			if guiApp.hexContextMapIdx >= 0 {
+				idx := guiApp.hexContextMapIdx
+				guiApp.hexContextMapIdx = -1
+				guiApp.abrirMapaDesdeHexdump(idx)
+			}
+			return 0
+		case idMenuHexOpenMapPin:
+			if guiApp.hexContextMapIdx >= 0 {
+				idx := guiApp.hexContextMapIdx
+				guiApp.hexContextMapIdx = -1
+				guiApp.abrirVistaFlotanteMapa(0, idx, nil)
+			}
+			return 0
 		case idMenuSelRow:
 			guiApp.seleccionarRapido2D("row")
 			return 0
@@ -4970,8 +4994,8 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuAcercaDe:
 			mostrarDialogoOscuro(
 				hwnd,
-				tr("about_title", "Acerca de Binols 7.2.5"),
-				"Binols 7.2.5 — Native ECU Map Editor",
+				tr("about_title", "Acerca de Binols 7.2.6"),
+				"Binols 7.2.6 — Native ECU Map Editor",
 				tr("about_body", "Editor nativo de mapas ECU para Windows x64 (Win32 oscuro, 36 idiomas, licencia PolyForm-NC 1.0 — pucho)."),
 				false,
 				false,
@@ -4986,7 +5010,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			}
 			res := mostrarDialogoOscuro(
 				hwnd,
-				tr("unsaved_title", "Binols 7.2.5 — Cambios sin guardar"),
+				tr("unsaved_title", "Binols 7.2.6 — Cambios sin guardar"),
 				tr("unsaved_heading", "Hay cambios sin guardar"),
 				fmt.Sprintf(tr("unsaved_body", "El archivo '%s' tiene modificaciones pendientes.\n¿Deseas guardar los cambios antes de salir?"), bn),
 				true,
@@ -5010,7 +5034,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			if hasDirtyTab, dirtyName := guiApp.hayOtrasPestanasSucias(); hasDirtyTab && !guiApp.dirty {
 				res := mostrarDialogoOscuro(
 					hwnd,
-					tr("unsaved_title", "Binols 7.2.5 — Cambios sin guardar"),
+					tr("unsaved_title", "Binols 7.2.6 — Cambios sin guardar"),
 					tr("unsaved_heading", "Hay cambios sin guardar"),
 					fmt.Sprintf(tr("ws_exit_dirty_tabs", "La pestaña '%s' tiene cambios sin guardar.\n¿Salir igualmente descartando cambios?"), dirtyName),
 					true,
@@ -5233,7 +5257,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	hwnd, _, errCreate := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.5"))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.6"))),
 		gWSOverlappedWindow|gWSClipChildren,
 		40, 36, uintptr(initW), uintptr(initH),
 		0, 0, hInst, 0,
@@ -5272,17 +5296,17 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	if os.Getenv("BINOLS_PREVIEW_UPDATE_DLG") == "1" {
 		guiApp.abrirDialogoActualizacionDisponible(binols.AppUpdateInfo{
 			CurrentVersion:    binols.AppVersion,
-			LatestVersion:     "7.2.5",
-			TagName:           "v7.2.5",
-			ReleaseName:       "Binols 7.2.5",
+			LatestVersion:     "7.2.6",
+			TagName:           "v7.2.6",
+			ReleaseName:       "Binols 7.2.6",
 			PublishedAt:       "2026-12-28",
-			InstallerName:     "Binols-7.2.5-Windows-Setup.exe",
+			InstallerName:     "Binols-7.2.6-Windows-Setup.exe",
 			InstallerSize:     16859136,
 			HTMLURL:           binols.DefaultAppReleasesPageURL,
 			UpdateAvailable:   true,
 			NeuralUpdated:     true,
 			NeuralPackVersion: 4,
-			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.2.5\n" +
+			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.2.6\n" +
 				"- **HiDPI & Adjustable Text Size (90%–200%)**: Automatic Per-Monitor V2 DPI scaling plus live text/UI scale presets for compact 13.3\" laptops (Dell XPS, ThinkPad, Surface) without restarting.\n" +
 				"- **Daily Auto-Updater**: Automatic 24h update checks for Binols releases alongside the automatic Neural Engine v3 OTA compatibility pack.\n" +
 				"- **SHA-256 Verified Downloads**: Official installer downloads are verified against SHA256SUMS.txt before launch.\n\n" +
@@ -5333,6 +5357,18 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 				}
 				if m.wParam == gVKReturn {
 					guiApp.confirmarEdicionCeldaInline()
+					continue
+				}
+				if m.wParam == 0x09 && guiApp.inlineEditKind == 3 { // Tab / Shift+Tab avanza en Hexdump
+					shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
+					guiApp.confirmarEdicionCeldaInline()
+					st := int64(guiApp.hexStep())
+					if shiftDown {
+						st = -st
+					}
+					if guiApp.hexMoverSeleccion(st, false) {
+						guiApp.abrirEdicionCeldaInlineHex("")
+					}
 					continue
 				}
 				if m.wParam == 0x09 && guiApp.inlineEditKind == 0 { // Tab / Shift+Tab avanza a celda siguiente/anterior
@@ -6040,17 +6076,19 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 					}
 					handled = true
 				} else if guiApp.tabActiva == 3 && !guiApp.triViewActive && guiApp.img != nil && fh != guiApp.edtFiltro && fh != guiApp.lvCaracts {
-					guiApp.hexSincronizarValorSeleccionado()
-					if guiApp.edtValor != 0 {
-						fnSetFocus.Call(uintptr(guiApp.edtValor))
-						fnSendMessageW.Call(uintptr(guiApp.edtValor), gEMSetSel, 0, ^uintptr(0))
+					if !guiApp.abrirEdicionCeldaInlineHex("") {
+						guiApp.hexSincronizarValorSeleccionado()
+						if guiApp.edtValor != 0 {
+							fnSetFocus.Call(uintptr(guiApp.edtValor))
+							fnSendMessageW.Call(uintptr(guiApp.edtValor), gEMSetSel, 0, ^uintptr(0))
+						}
 					}
 					handled = true
 				}
 			} else if guiApp.tabActiva == 3 && !guiApp.triViewActive && guiApp.img != nil {
 				foc, _, _ := fnGetFocus.Call()
 				fh := syscall.Handle(foc)
-				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && fh != guiApp.lvCaracts {
+				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && fh != guiApp.lvCaracts && !isWin32EditControl(fh) {
 					shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 					step := int64(guiApp.hexStep())
 					rowB := int64(guiApp.hexRowBytes(int(step)))
@@ -6064,15 +6102,29 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 					case gVKDown:
 						handled = guiApp.hexMoverSeleccion(rowB, shiftDown)
 					default:
-						if nib, okNib := vkToHexNibble(m.wParam); okNib && !guiApp.viewDec {
-							handled = guiApp.hexTeclearNibble(nib)
+						if nib, okNib := vkToHexNibble(m.wParam); okNib && !shiftDown {
+							// 8-bit Hex celda única conserva tecleo rápido nibble a nibble;
+							// bloque multi-celda (filas×cols), 16/32-bit o modo Decimal abre edición directa inline sobre la selección.
+							if !guiApp.viewDec && guiApp.hexStep() == 1 && !guiApp.hexHasMultiSel() {
+								handled = guiApp.hexTeclearNibble(nib)
+							} else if guiApp.viewDec {
+								if nib <= 9 {
+									handled = guiApp.abrirEdicionCeldaInlineHex(fmt.Sprintf("%d", nib))
+								}
+							} else {
+								handled = guiApp.abrirEdicionCeldaInlineHex(fmt.Sprintf("%X", nib))
+							}
+						} else if (m.wParam == 0x6A || (shiftDown && m.wParam == '8')) && !ctrlDown { // '*'
+							handled = guiApp.abrirEdicionCeldaInlineHex("*")
+						} else if (m.wParam == 0x6F || m.wParam == 0xBF) && !shiftDown && !ctrlDown { // '/'
+							handled = guiApp.abrirEdicionCeldaInlineHex("/")
 						}
 					}
 				}
 			} else if (guiApp.tabActiva == 0 || (guiApp.triViewActive && guiApp.tabActiva <= 3)) && guiApp.gridTotalR > 0 && guiApp.gridTotalC > 0 {
 				foc, _, _ := fnGetFocus.Call()
 				fh := syscall.Handle(foc)
-				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && fh != guiApp.lvCaracts {
+				if fh != guiApp.edtFiltro && fh != guiApp.edtValor && fh != guiApp.lvCaracts && !isWin32EditControl(fh) {
 					shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 					moved := false
 					switch m.wParam {
@@ -6095,6 +6147,19 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 						if guiApp.selCol+1 < guiApp.gridTotalC {
 							guiApp.selCol++
 							moved = true
+						}
+					default:
+						// Tecleo numérico directo sobre la rejilla 2D (preservando bloques de filas×columnas sin ir al recuadro superior)
+						if !shiftDown && !ctrlDown {
+							if m.wParam >= '0' && m.wParam <= '9' {
+								handled = guiApp.abrirEdicionCeldaInline2DConPrefijo(guiApp.selRow, guiApp.selCol, true, string(rune(m.wParam)))
+							} else if m.wParam >= 0x60 && m.wParam <= 0x69 {
+								handled = guiApp.abrirEdicionCeldaInline2DConPrefijo(guiApp.selRow, guiApp.selCol, true, string(rune('0'+(m.wParam-0x60))))
+							} else if m.wParam == 0x6A {
+								handled = guiApp.abrirEdicionCeldaInline2DConPrefijo(guiApp.selRow, guiApp.selCol, true, "*")
+							} else if m.wParam == 0x6F || m.wParam == 0xBF {
+								handled = guiApp.abrirEdicionCeldaInline2DConPrefijo(guiApp.selRow, guiApp.selCol, true, "/")
+							}
 						}
 					}
 					if moved {

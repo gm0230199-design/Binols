@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador sin dependencias para Binols 7.2.5 en macOS Apple Silicon (arm64, CGO_ENABLED=0).
+# Instalador sin dependencias para Binols 7.2.6 en macOS Apple Silicon (arm64, CGO_ENABLED=0).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,5 +30,5 @@ exec "$INSTALL_DIR/binols" ui "\$@"
 EOF
 chmod +x "$INSTALL_DIR/Binols.command"
 
-echo "Binols 7.2.5 instalado en $INSTALL_DIR"
+echo "Binols 7.2.6 instalado en $INSTALL_DIR"
 echo "Abre $INSTALL_DIR/Binols.command o ejecuta 'binols --help'."

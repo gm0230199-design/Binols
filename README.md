@@ -1,4 +1,4 @@
-# Binols 7.2.5 — Native ECU Calibration & Map Editor
+# Binols 7.2.6 — Native ECU Calibration & Map Editor
 
 **Co-Developer:** `pucho`  
 **License:** [PolyForm Noncommercial 1.0.0](LICENSE) *(Noncommercial only — commercial use and resale prohibited)*  
@@ -14,10 +14,10 @@ Choose the package for your operating system (all builds are self-contained `CGO
 
 | Download (Direct Link) | Platform | Type & Notes |
 |---|---|---|
-| [**`Binols-7.2.5-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.5-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
-| [**`binols-7.2.5-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
-| [**`binols-7.2.5-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
-| [**`binols-7.2.5-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
+| [**`Binols-7.2.6-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.6-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v3 pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
+| [**`binols-7.2.6-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
+| [**`binols-7.2.6-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
+| [**`binols-7.2.6-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All platforms** | Cryptographic SHA-256 verification checksums for every release asset. |
 
 *All releases and source archives (`zip` / `tar.gz`) are also listed on the [Releases page](https://github.com/gm0230199-design/Binols/releases).*
@@ -37,7 +37,7 @@ Choose the package for your operating system (all builds are self-contained `CGO
   * Synchronized **Tri-View** (2D Table + 3D/2D + Hexdump), **Mapas Paralelos** (`Ctrl+Alt+P`), `Row Bar` sparkline, `SliderEdit` (`Ctrl+Alt+S`), `Bulk Edit`, and WinOLS math expressions (`+10%`, `0%..+10%`, `=2200`).
   * **2D Bin HD AA**: 32-bit BGRA anti-aliased waveform, panoramic horizontal minimap + zoom slider, shaded 3D preview, and 5-stage mathematical analyzer + `E` Snap-to-Map.
   * **3D Surface Engine Pro**: SDF anti-aliased Z-buffer renderer, 60 Hz inertia, picking + `Shift+Drag` Z-editing, 3D Ghost Diff, interactive **X/Y Slice Planes**, optional OpenGL (`opengl32.dll`), and workshop background (`B`).
-  * **Hexdump Pro**: Leading-zero unsigned decimal alignment (`00515` via `000` pill), adjustable row density (`Rows` pill), `C-`/`C+` column pills (`M`/`W`), `Ctrl+F` Hex byte-sequence / ASCII / numeric value search, 8-category vertical minimap, relative origin (`Ctrl+J`), pointer jump (`J`/`Alt+←`), cell bargraph (`B`), and persistent bookmarks (`Ctrl+F5`).
+  * **Hexdump Pro**: 2D rectangular block selection (`rows × cols` via `Block`/`Linear` pill) with direct inline value/expression editing (`+50`, `+10%`, `*1.05`, `Alt+Wheel`, `Enter`), leading-zero unsigned decimal alignment (`00515` via `000` pill), adjustable row density (`Rows` pill), `C-`/`C+` column pills (`M`/`W`), `Ctrl+F` Hex byte-sequence / ASCII / numeric value search, 8-category vertical minimap, relative origin (`Ctrl+J`), pointer jump (`J`/`Alt+←`), cell bargraph (`B`), and persistent bookmarks (`Ctrl+F5`).
   * **Clean Binary Workflow**: Optional Auto-Detect Potential Maps (OFF by default on `.bin` open, toggleable in `ECU` menu) and 1-click **Import file as version to compare** directly from `Ver ▾` / `Cmp ▾` / `Project`.
 
 ### Offline Automotive Suite, Neural v3, AI & Lua 5.4 (100% Local & Zero-Trust)

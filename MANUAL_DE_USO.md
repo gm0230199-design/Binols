@@ -1,6 +1,6 @@
-# Manual de Usuario — Binols 7.2.5
+# Manual de Usuario — Binols 7.2.6
 
-> **Binols 7.2.5** es un editor nativo de mapas ECU para Windows x64 (Windows 10 / Windows 11), escrito en Go puro, sin dependencias externas, 100 % offline y con interfaz oscura Win32 en **36 idiomas** (los 24 oficiales de la Unión Europea + 10 idiomas asiáticos + `RU` y `AR`).
+> **Binols 7.2.6** es un editor nativo de mapas ECU para Windows x64 (Windows 10 / Windows 11), escrito en Go puro, sin dependencias externas, 100 % offline y con interfaz oscura Win32 en **36 idiomas** (los 24 oficiales de la Unión Europea + 10 idiomas asiáticos + `RU` y `AR`).
 
 ---
 
@@ -10,13 +10,13 @@ Todos los paquetes son **100 % autocontenidos (`CGO_ENABLED=0`, cero dependencia
 
 | Paquete (descarga directa) | Sistema | Cómo usarlo |
 |---|---|---|
-| [**`Binols-7.2.5-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.5-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v3 y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
-| [**`binols-7.2.5-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
-| [**`binols-7.2.5-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
-| [**`binols-7.2.5-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
+| [**`Binols-7.2.6-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.6-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v3 y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
+| [**`binols-7.2.6-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
+| [**`binols-7.2.6-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
+| [**`binols-7.2.6-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **Todos** | Sumas criptográficas SHA-256 para comprobar la integridad de cualquier descarga. |
 
-- **Nota sobre Windows Defender / SmartScreen:** como **Binols** es un proyecto gratuito sin certificado comercial EV de pago, Windows 11 puede mostrar una advertencia al ejecutar el instalador `.exe`. Si lo prefieres, puedes usar directamente el paquete portátil **`binols-7.2.5-win64.zip`** y verificar su huella criptográfica contra `SHA256SUMS.txt`.
+- **Nota sobre Windows Defender / SmartScreen:** como **Binols** es un proyecto gratuito sin certificado comercial EV de pago, Windows 11 puede mostrar una advertencia al ejecutar el instalador `.exe`. Si lo prefieres, puedes usar directamente el paquete portátil **`binols-7.2.6-win64.zip`** y verificar su huella criptográfica contra `SHA256SUMS.txt`.
 - **Modo consola (CLI):** ejecuta `binols.exe --help` o `binols.exe --help-474` (`./binols` en Linux/macOS) para automatización, scripting y los **111 subcomandos** WinOLS de consola.
 
 ---
@@ -118,7 +118,7 @@ La ventana principal de **Binols** se divide en 5 zonas:
 - **Varios**: detectar mapas potenciales, catálogo **Plugins ECU / Checksum (90)...**, evaluar plugin Checksum `.json`, Verificar, limpiar filtro y **`⚙ Themes / Appearance...`**.
 - **Ventana**: acceso directo con indicador activo a las 8 pestañas (`Tabla 2D`, `Gráfica 2D`, `Vista 3D`, `Hexdump`, `Proyecto`, `Verificar`, `Checksums`, `QuickFix`), **Desacoplar ventana flotante** con **auto-guardado/restauración de perspectiva** y botón **`Pin` (Fijar mapa)** para mantener **2 o más mapas distintos visibles en paralelo**.
 - **Idioma**: cambio en vivo sin reiniciar entre **36 idiomas** (menú desplegable multi-columna): los **24 idiomas oficiales de la UE** (`ES`, `EN`, `DE`, `FR`, `PT`, `IT`, `NL`, `PL`, `RO`, `CS`, `EL`, `HU`, `SV`, `BG`, `DA`, `FI`, `SK`, `HR`, `LT`, `SL`, `LV`, `ET`, `GA`, `MT`), **10 idiomas asiáticos** (`ZH`, `ZH-TW`, `JA`, `KO`, `VI`, `TH`, `ID`, `MS`, `HI`, `TL`) más `RU` y `AR`; la preferencia se guarda automáticamente.
-- **`?`**: **Manual completo de uso** (visor oscuro interactivo que se abre automáticamente en el idioma de la interfaz — inglés por defecto fuera de `ES` — con botón **`EN / ES`**, buscador interno y accesos rápidos), **Guía rápida**, **Buscar actualizaciones...** (Binols + Motor Neuronal v3) y **Acerca de Binols 7.2.5**.
+- **`?`**: **Manual completo de uso** (visor oscuro interactivo que se abre automáticamente en el idioma de la interfaz — inglés por defecto fuera de `ES` — con botón **`EN / ES`**, buscador interno y accesos rápidos), **Guía rápida**, **Buscar actualizaciones...** (Binols + Motor Neuronal v3) y **Acerca de Binols 7.2.6**.
 
 ---
 
@@ -155,7 +155,8 @@ Todas las modificaciones realizadas en cualquiera de las 4 vistas actualizan el 
 - **Diff 3D**: si hay cambios o un segundo binario cargado, muestra la malla original como referencia fantasma y responde al botón **`Ver Orig` (`O`)**.
 
 ### 4. Hexdump
-- **Contorno limpio de mapas y apertura en 1 clic en Hexdump**: todos los mapas definidos (A2L/DAM/KP/XDF/CSV/My Maps) se dibujan con contorno exterior limpio de 1 px, fondo sutil y etiqueta clicable (`▸ Nombre (FxC)`) a la derecha (activable con **`Mapas`**). Haz clic en la etiqueta o doble clic sobre los bytes del mapa para abrirlo en Tabla 2D. Pulsa **`Onda 2D`** para saltar a la onda continua del binario.
+- **Contorno limpio de mapas y selección en bloques 2D (`filas × columnas`)**: todos los mapas definidos (A2L/DAM/KP/XDF/CSV/My Maps) se dibujan con contorno exterior limpio de 1 px, fondo sutil y etiqueta (`▸ Nombre (FxC)`) a la derecha (activable con **`Mapas`**). El clic simple selecciona la celda o el mapa dentro del propio Hexdump sin abandonarlo; haz **doble clic** en la etiqueta `▸ Nombre` o usa el menú contextual (**`Abrir mapa en Tabla 2D`** / **`Pin`**) para abrirlo en 2D. Pulsa **`Onda 2D`** para saltar a la onda continua del binario.
+- **Selección en bloque 2D (`Bloque` / `Lineal`) y edición inline directa**: arrastra sobre varias filas y columnas (o haz clic en la columna de direcciones izquierda para seleccionar filas completas) y edita directamente sin ir al recuadro superior: teclea un valor o expresión (`+50`, `-20`, `+10%`, `*1.05`, `/2`, `=1500`), pulsa **`+`/`-`**, **`Shift + +/-`**, **`Alt+Rueda`**, **`Enter`** o **`Del`/`Orig`** (con `Ctrl+Z`/`Ctrl+Y` atómico y respeto estricto de 8/16/32-bit LoHi/HiLo/Float).
 - **Navegar y seleccionar**: clic, arrastre multi-celda, rueda del ratón, **Flechas / `Shift+Flechas`** o clic/arrastre en el **minimapa vertical de 8 categorías** (Mapas definidos, Mapa activo, Potenciales, Diferencias, Ejes, Marcadores, Código/Datos, Vacío `00/FF`).
 - **Ceros a la izquierda (`000`), densidad de filas (`Rows`) y columnas (`C-`/`C+`)**:
   - En modo decimal sin signo (`255`), la píldora **`000`** (activada por defecto) alinea todos los valores con ceros a la izquierda (`%03d` en 8-bit, `%05d` en 16-bit ej. `00515`, `%010d` en 32-bit); los valores negativos firmados (`+/-`) conservan su signo limpio (`-135`).
@@ -336,6 +337,6 @@ Todos los formatos han sido auditados en importación, exportación, Diff y reso
 
 - Dentro de **Binols**, pulsa el botón **`?`** en la barra superior para abrir:
   - **`Manual completo de uso`**: visor oscuro interactivo con buscador interno, scroll fluido y botones de salto directo a **HiDPI / Texto**, **Formatos (`.kp`/`.xdf`/`.ols`/`.a2l`/`.frf`)**, **Diff & Offsets**, **Hexdump & `Ctrl+F`** y **Auto-Update & Motor Neuronal**.
-  - **`Guía rápida`**, **`Buscar actualizaciones...`** y **`Acerca de Binols 7.2.5`**.
+  - **`Guía rápida`**, **`Buscar actualizaciones...`** y **`Acerca de Binols 7.2.6`**.
 - **Widget de inicio y apoyo al desarrollo (Ko-fi):** al abrir Binols, el widget de licencia/bienvenida incluye el botón **`Support on Ko-fi`** (el contador se pausa automáticamente al pasar el ratón por encima) que abre la página oficial de donaciones: **[https://ko-fi.com/vsg402036](https://ko-fi.com/vsg402036)** — *Please support the continued development of the Binols project — every little bit helps keep the effort going.*
 - **Licencia**: **PolyForm Noncommercial 1.0.0** (`Copyright (c) 2026 pucho`) — código abierto visible y gratuito para uso personal o educativo; **prohibida su venta o uso comercial** sin permiso escrito. Consulta [LICENSE](LICENSE).

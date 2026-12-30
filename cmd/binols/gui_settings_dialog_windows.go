@@ -597,13 +597,18 @@ func settingsDialogWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 			return 0
 		case id >= idSetBlurBase && int(id-idSetBlurBase) < len(settingsBlurVals):
 			activeUIConfig.BackdropMode = settingsBlurVals[id-idSetBlurBase]
-			if activeUIConfig.BackdropMode != "off" && activeUIConfig.OpacityPct >= 100 {
-				activeUIConfig.OpacityPct = 88
+			if activeUIConfig.BackdropMode == "off" || activeUIConfig.BackdropMode == "mica" {
+				activeUIConfig.OpacityPct = 100
+			} else if activeUIConfig.OpacityPct >= 100 {
+				activeUIConfig.OpacityPct = 94
 			}
 			st.refrescarEnVivo(false)
 			return 0
 		case id >= idSetOpacBase && int(id-idSetOpacBase) < len(settingsOpacVals):
 			activeUIConfig.OpacityPct = settingsOpacVals[id-idSetOpacBase]
+			if activeUIConfig.OpacityPct < 100 && activeUIConfig.BackdropMode == "mica" {
+				activeUIConfig.BackdropMode = "acrylic"
+			}
 			st.refrescarEnVivo(false)
 			return 0
 		case id == idSetBtnReset:

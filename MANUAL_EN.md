@@ -1,6 +1,6 @@
-# User Manual — Binols 7.2.5
+# User Manual — Binols 7.2.6
 
-> **Binols 7.2.5** is a native ECU map editor for Windows x64 (Windows 10 / Windows 11), written in pure Go (`CGO_ENABLED=0`), with zero external dependencies, 100% offline operation, and a dark Win32 interface in **36 languages**.
+> **Binols 7.2.6** is a native ECU map editor for Windows x64 (Windows 10 / Windows 11), written in pure Go (`CGO_ENABLED=0`), with zero external dependencies, 100% offline operation, and a dark Win32 interface in **36 languages**.
 
 ---
 
@@ -10,13 +10,13 @@ All packages are **100% self-contained (`CGO_ENABLED=0`, zero runtime dependenci
 
 | Package | OS | Usage |
 |---|---|---|
-| [**`Binols-7.2.5-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.5-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | All-in-one installer embedding `binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`, fonts, Neural Engine v3, and manuals. Installs into `%LOCALAPPDATA%\binols` with no administrator rights required. |
-| [**`binols-7.2.5-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-win64.zip) | **Windows 10 / 11 (x64)** | Portable mode: extract anywhere and run `binols-gui.exe` (or `binols.exe ui`). |
-| [**`binols-7.2.5-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-linux-amd64.zip) | **Linux (x86_64)** | Extract and run `bash install-linux.sh` or `./binols ui`. |
-| [**`binols-7.2.5-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.5-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Extract and run `bash install-macos.sh`. |
+| [**`Binols-7.2.6-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.2.6-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | All-in-one installer embedding `binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`, fonts, Neural Engine v3, and manuals. Installs into `%LOCALAPPDATA%\binols` with no administrator rights required. |
+| [**`binols-7.2.6-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-win64.zip) | **Windows 10 / 11 (x64)** | Portable mode: extract anywhere and run `binols-gui.exe` (or `binols.exe ui`). |
+| [**`binols-7.2.6-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-linux-amd64.zip) | **Linux (x86_64)** | Extract and run `bash install-linux.sh` or `./binols ui`. |
+| [**`binols-7.2.6-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.2.6-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Extract and run `bash install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All** | SHA-256 cryptographic checksums to verify every package. |
 
-- **Windows Defender / SmartScreen note:** Because **Binols** is free/non-commercial software without a paid commercial EV Authenticode certificate, Windows 11 may display a SmartScreen warning on the `.exe` installer. You can always use the portable **`binols-7.2.5-win64.zip`** archive and verify its integrity against `SHA256SUMS.txt`.
+- **Windows Defender / SmartScreen note:** Because **Binols** is free/non-commercial software without a paid commercial EV Authenticode certificate, Windows 11 may display a SmartScreen warning on the `.exe` installer. You can always use the portable **`binols-7.2.6-win64.zip`** archive and verify its integrity against `SHA256SUMS.txt`.
 - **CLI mode:** Run `binols.exe --help` or `binols.exe --help-474` for scripting and all **111 WinOLS-style CLI subcommands**.
 
 ---
@@ -68,8 +68,9 @@ All packages are **100% self-contained (`CGO_ENABLED=0`, zero runtime dependenci
 - **Synchronized 2D ↔ 3D Selection & Editing**: selections made in 2D Table remain highlighted on the 3D mesh in amber. Click to pick a vertex, **`Ctrl+Drag`** to box-select an area on the 3D surface (`Ctrl+Click` extends a range), press **`Enter`** to apply values/expressions to the whole selection, or use **`Shift+Drag` vertically**, `+`/`-`, `Shift+5`, and `F11` with atomic `Ctrl+Z`.
 - **Navigation & Context Menu**: Left-drag rotates (`Yaw`/`Pitch`), Right-drag pans, **short Right-click** opens the 3D context menu (`F2` Properties, `View Orig`, Axis Swap, Smooth, Restore), Wheel zooms, Double-click resets camera; keys `1`–`4` cameras, `W` wireframe, `Z` vertical scale, `B` workshop background.
 
-### 4. Hexdump Pro Controls & `Ctrl+F` Search
-- **Clean Map Outline & Click-to-Open in Hexdump**: defined maps (A2L/DAM/KP/XDF/CSV/My Maps) are drawn with a clean uniform 1px outer outline, subtle background tint, and clickable name tags (`▸ MapName (RxC)`) right in Hexdump (toggleable via **`Maps`**). Click any map tag or double-click any byte inside a map to open it directly in 2D Table. Click **`2D Wave`** to jump to the continuous 2D waveform at the current offset.
+### 4. Hexdump Pro Controls, 2D Block Selection & `Ctrl+F` Search
+- **Clean Map Outline & In-Place Selection in Hexdump**: defined maps (A2L/DAM/KP/XDF/CSV/My Maps) are drawn with a clean uniform 1px outer outline, subtle background tint, and name tags (`▸ MapName (RxC)`) right in Hexdump (toggleable via **`Maps`**). Single-clicking a cell or map tag keeps you in Hexdump for direct editing; **double-click** the tag or use the right-click menu (**`Open map in 2D Table`** / **`Pin`**) to open it in 2D. Click **`2D Wave`** to jump to the continuous 2D waveform at the current offset.
+- **2D Block Selection (`Block` / `Linear` pill) & Direct Inline Editing**: drag across multiple rows × columns (or click the left address column to select full rows) and edit directly in place without focusing the top input box — type values or expressions (`+50`, `-20`, `+10%`, `*1.05`, `/2`, `=1500`), `+`/`-`, `Shift+/-`, `Alt+Wheel`, `Enter`, or `Del`/`Orig` with atomic `Ctrl+Z` / `Ctrl+Y` and full 8/16/32-bit LoHi/HiLo/Float precision.
 - **Leading Zeros (`000` pill, ON by default)**: pads 8-bit (`%03d`), 16-bit (`%05d`, e.g. `00515`), and 32-bit (`%010d`) decimal cells for clean alignment; signed negatives (`+/-`) keep a clean minus sign (`-135`).
 - **Row Density (`Rows` pill) & Columns (`C-`/`C+` or `M`/`W`)**, plus `Ctrl+Left`/`Right` byte-phase alignment, `Ctrl+J` relative origin, `J` pointer jump (`Alt+Left` back), `B` bargraph, and `O` 8-category minimap legend.
 - **Search in Hexdump (`Ctrl+F` or `Find` pill)**: explicit mode toggle for **`Decimal (8/16/32-bit)`** (single value OR space-separated sequence such as `515 1284 3340` respecting LoHi/HiLo, Signed/Float, and `±Tol`), **`Hex Bytes`** (`FA 00 70 6E`), and **`ASCII`** (`BOSCH`). Clicking a match jumps to Hexdump and highlights the **full matched byte/character span** in both Hex and ASCII columns.

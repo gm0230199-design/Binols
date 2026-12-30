@@ -78,4 +78,14 @@ func TestThemesCatalog18UniqueAndLiveSwitch(t *testing.T) {
 	if app3D.opacidadEfectivaPct() != 100 || app3D.backdropEfectivo() != "off" {
 		t.Fatalf("Vista 3D debe ser siempre 100%%/off, obtenido %d%%/%s", app3D.opacidadEfectivaPct(), app3D.backdropEfectivo())
 	}
+
+	// En modo Mica, la ventana principal debe permanecer 100% opaca (sin WS_EX_LAYERED fantasma que sangre ventanas traseras)
+	applyLoadedUIConfig(uiConfig{
+		ThemeID:      "rose_pine",
+		BackdropMode: "mica",
+		OpacityPct:   94,
+	})
+	if app2D.opacidadEfectivaPct() != 100 || app2D.backdropEfectivo() != "mica" {
+		t.Fatalf("Mica debe devolver 100%%/mica sin bleed-through, obtenido %d%%/%s", app2D.opacidadEfectivaPct(), app2D.backdropEfectivo())
+	}
 }

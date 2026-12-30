@@ -196,10 +196,25 @@ func TestV725_T11a_T12_FileDialogsEnglishAndItalianProjProps(t *testing.T) {
 	}
 
 	activeLang = "it"
-	for _, k := range []string{"pp_tab_veh", "pp_tab_crm", "pp_tab_notes", "pp_cust_name", "pp_btn_save", "pp_on_import_on"} {
+	for _, k := range []string{"pp_tab_veh", "pp_tab_crm", "pp_tab_notes", "pp_cust_name", "pp_btn_save", "pp_on_import_on", "ecu_generic"} {
 		v := tr(k, "")
 		if v == "" || v == i18nTable["en"][k] {
 			t.Fatalf("clave italiana '%s' no traducida (sigue en inglés): %q", k, v)
 		}
+	}
+}
+
+func TestV725_RecentChipDistinguishesPotentialMaps(t *testing.T) {
+	a1 := uint64(0x0D63C0)
+	a2 := uint64(0x0255E0)
+	c1 := binols.Characteristic{Nombre: "Statistical 16 (16x16) @ 0xD63C0", Address: &a1, EsPotencial: true}
+	c2 := binols.Characteristic{Nombre: "Statistical 16 (16x16) @ 0x255E0", Address: &a2, EsPotencial: true}
+	l1 := formatRecentChipLabel(&c1, a1, true)
+	l2 := formatRecentChipLabel(&c2, a2, true)
+	if l1 == l2 {
+		t.Fatalf("los chips MRU de mapas potenciales deben distinguirse por dirección, ambos dieron %q", l1)
+	}
+	if !strings.Contains(l1, "D63C0") || !strings.Contains(l2, "255E0") {
+		t.Fatalf("chips MRU inesperados: %q vs %q", l1, l2)
 	}
 }

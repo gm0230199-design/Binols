@@ -35,6 +35,28 @@ const (
 	idMenuListMapProp        = 1722
 )
 
+func uiListHdrH() int32 {
+	return uiPx32(listHdrH)
+}
+
+// formatRecentChipLabel construye una etiqueta compacta y distinguible para los chips MRU
+// (evita que varios mapas potenciales como "Statistical 16 (16x16) @ 0xD63C0" se vean idénticos).
+func formatRecentChipLabel(c *binols.Characteristic, dispAddr uint64, hasAddr bool) string {
+	if c == nil {
+		return ""
+	}
+	nm := strings.TrimSpace(c.Nombre)
+	rnm := []rune(nm)
+	if len(rnm) <= 11 {
+		return nm
+	}
+	if hasAddr && (c.EsPotencial || strings.Contains(nm, "@ 0x") || strings.Contains(nm, "@0x")) {
+		pref := strings.TrimSpace(string(rnm[:4]))
+		return fmt.Sprintf("%s@%X", pref, dispAddr)
+	}
+	return string(rnm[:10]) + "…"
+}
+
 type listDisplayRow struct {
 	isFolder   bool
 	folderName string
@@ -291,7 +313,7 @@ func (g *guiAppState) ensureListVisible(idx int) {
 	}
 	var rc gRect
 	fnGetClientRect.Call(uintptr(g.lvCaracts), uintptr(unsafe.Pointer(&rc)))
-	topOff := listHdrH + g.listRecentStripHeightPx()
+	topOff := uiListHdrH() + g.listRecentStripHeightPx()
 	rowH := g.listRowHeightPx()
 	visRows := int((rc.Bottom - rc.Top - topOff) / rowH)
 	if visRows < 1 {
@@ -377,11 +399,13 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 			if ci < 0 || ci >= len(g.ecu.Caracteristicas) {
 				continue
 			}
-			nm := g.ecu.Caracteristicas[ci].Nombre
-			rnm := []rune(nm)
-			if len(rnm) > 11 {
-				nm = string(rnm[:10]) + "…"
+			ch := &g.ecu.Caracteristicas[ci]
+			var da uint64
+			hasA := ch.Address != nil
+			if hasA {
+				da = g.dispAddr(*ch.Address)
 			}
+			nm := formatRecentChipLabel(ch, da, hasA)
 			cw := g.medirTextoUI(nm) + 14
 			if cw < 42 {
 				cw = 42
@@ -404,7 +428,7 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 	}
 
 	hdrY := recH
-	topOff := hdrY + listHdrH
+	topOff := hdrY + uiListHdrH()
 	rowH := g.listRowHeightPx()
 	uiF := g.listUIFont()
 	monoF := g.listMonoFont()
@@ -601,7 +625,7 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 	case gWMMouseMove:
 		if guiApp != nil && len(guiApp.filtradas) > 0 {
 			y := int32(int16((lParam >> 16) & 0xFFFF))
-			topOff := listHdrH + guiApp.listRecentStripHeightPx()
+			topOff := uiListHdrH() + guiApp.listRecentStripHeightPx()
 			rowH := guiApp.listRowHeightPx()
 			totalRows := len(guiApp.listDisplayRows)
 			if totalRows == 0 {
@@ -708,8 +732,8 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			fnGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&rc)))
 			w := rc.Right - rc.Left
 			h := rc.Bottom - rc.Top
-			sbW := int32(11)
-			topOff := recH + listHdrH
+			sbW := uiPx32(11)
+			topOff := recH + uiListHdrH()
 			rowH := guiApp.listRowHeightPx()
 			visRows := int((h - topOff) / rowH)
 			if visRows < 1 {
@@ -749,10 +773,10 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			}
 			if y >= recH && y < topOff {
 				// Clic en cabecera de columna -> ordenar por Dirección (1), Nombre (2) o Size (3)
-				cTipoW, cDirW, cSizeW := int32(46), int32(82), int32(58)
+				cTipoW, cDirW, cSizeW := uiPx32(48), uiPx32(86), uiPx32(66)
 				cNomW := w - cTipoW - cDirW - cSizeW - sbW - 4
-				if cNomW < 76 {
-					cNomW = 76
+				if cNomW < uiPx32(76) {
+					cNomW = uiPx32(76)
 				}
 				x1 := int32(2) + cTipoW
 				x2 := x1 + cDirW
@@ -801,7 +825,7 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 		if guiApp != nil {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
-			topOff := guiApp.listRecentStripHeightPx() + listHdrH
+			topOff := guiApp.listRecentStripHeightPx() + uiListHdrH()
 			rowH := guiApp.listRowHeightPx()
 			hitCharIdx := -1
 			if y >= topOff {
@@ -818,8 +842,9 @@ func guiListWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uin
 			guiApp.listContextCharIdx = hitCharIdx
 			var items []darkMenuItem
 			if hitCharIdx >= 0 && guiApp.ecu != nil && hitCharIdx < len(guiApp.ecu.Caracteristicas) {
+				propLbl := strings.ReplaceAll(tr("map_props", "Propiedades del mapa..."), " (F2 / K)", "")
 				items = append(items,
-					darkMenuItem{id: idMenuListMapProp, label: tr("map_props", "Propiedades del mapa..."), shortcut: "F2"},
+					darkMenuItem{id: idMenuListMapProp, label: propLbl, shortcut: "F2"},
 					darkMenuItem{id: idMenuOpenMapPinned, label: tr("ctx_open_map_win", "Abrir en ventana separada (Pin multi-mapa)")},
 					darkMenuItem{id: idMenuListJumpHex, label: tr("ctx_jump_hex", "Saltar a dirección en Hexdump")},
 					darkMenuItem{id: idMenuListDupMap, label: tr("ctx_dup_map", "Duplicar mapa")},

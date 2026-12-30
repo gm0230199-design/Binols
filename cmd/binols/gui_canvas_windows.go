@@ -1768,7 +1768,7 @@ func (g *guiAppState) pintarMarcoEditorInline(hdc syscall.Handle) {
 	bx1, by1, bx2, by2 := g.inlineBoxRect.Left, g.inlineBoxRect.Top, g.inlineBoxRect.Right, g.inlineBoxRect.Bottom
 	fillSolidRect(hdc, bx1, by1, bx2, by2, edBg.r, edBg.g, edBg.b)
 	bd := th.Accent
-	if g.inlineEditKind == 1 {
+	if g.inlineEditKind == 1 || g.inlineEditKind == 3 {
 		bd = rgbColor{0x38, 0xBD, 0xF8}
 	} else if g.inlineEditKind == 2 {
 		bd = rgbColor{0x34, 0xD3, 0x99}
@@ -2511,6 +2511,10 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 						return 0
 					}
+					if ptInGRect(x, y, guiApp.hexPillSelMode) {
+						guiApp.hexToggleSelMode()
+						return 0
+					}
 				}
 			}
 			if guiApp.tabActiva == 4 && guiApp.ecu == nil && guiApp.img == nil && guiApp.dash.infoTitulo == "" {
@@ -2670,10 +2674,23 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					fnSetCapture.Call(uintptr(hwnd))
 				}
 			} else if guiApp.tabActiva == 3 && guiApp.img != nil {
-				// T3: Clic en etiqueta de mapa en Hexdump abre ese mapa directamente
+				// Clic simple en etiqueta ▸ NombreMapa selecciona ese mapa dentro del propio Hexdump sin abandonarlo;
+				// doble clic en la etiqueta (o menú contextual) lo abre en Tabla 2D / Pin.
 				for _, mh := range guiApp.hexMapHitSpans {
 					if ptInGRect(x, y, mh.rect) {
-						guiApp.abrirMapaDesdeHexdump(mh.charIdx)
+						fnSetFocus.Call(uintptr(hwnd))
+						st := uint64(guiApp.hexStep())
+						endA := mh.start
+						if mh.end >= mh.start+st {
+							endA = mh.end - st
+						}
+						guiApp.hexSelStart = guiApp.hexAlignAddr(mh.start, int(st))
+						guiApp.hexSelEnd = guiApp.hexAlignAddr(endA, int(st))
+						guiApp.hexSelValid = true
+						guiApp.hexNibbleHas = false
+						guiApp.hexSincronizarValorSeleccionado()
+						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+						guiApp.actualizarTituloYEstado(fmt.Sprintf("Hexdump: %s (0x%06X..0x%06X)", mh.name, mh.start, endA))
 						return 0
 					}
 				}
@@ -2687,6 +2704,41 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					fnSetCapture.Call(uintptr(hwnd))
 					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 					return 0
+				}
+				// Clic sobre la columna de dirección (izquierda) selecciona la fila completa ("hilera")
+				if x < uiHexStartX() && y >= uiHexTopY() && guiApp.hexViewRows > 0 {
+					rowH := guiApp.hexViewRowH
+					if rowH <= 0 {
+						rowH = guiApp.hexEffectiveRowH()
+					}
+					row := int((y - uiHexTopY()) / rowH)
+					if row >= 0 && row < guiApp.hexViewRows {
+						step := guiApp.hexStep()
+						perRow := guiApp.hexColsPerRow(step)
+						rowBytes := uint64(perRow * step)
+						rowStart := guiApp.hexViewAddr + uint64(row)*rowBytes
+						rowEnd := rowStart + uint64((perRow-1)*step)
+						for rowEnd > rowStart && !guiApp.hexAddrReadable(rowEnd, step) {
+							rowEnd -= uint64(step)
+						}
+						if guiApp.hexAddrReadable(rowStart, step) {
+							fnSetFocus.Call(uintptr(hwnd))
+							shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
+							if shiftDown && guiApp.hexSelValid {
+								guiApp.hexSelEnd = rowEnd
+							} else {
+								guiApp.hexSelStart = rowStart
+								guiApp.hexSelEnd = rowEnd
+								guiApp.hexSelValid = true
+							}
+							guiApp.hexDragging = true
+							guiApp.hexNibbleHas = false
+							fnSetCapture.Call(uintptr(hwnd))
+							guiApp.hexSincronizarValorSeleccionado()
+							fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+							return 0
+						}
+					}
 				}
 				if addr, ok := guiApp.hexHitTest(x, y, false); ok {
 					fnSetFocus.Call(uintptr(hwnd))
@@ -2735,6 +2787,20 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		if guiApp != nil && (guiApp.tabActiva == 0 || guiApp.tabActiva == 1 || guiApp.tabActiva == 3) {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
+			if guiApp.tabActiva == 3 {
+				guiApp.hexContextMapIdx = -1
+				for _, mh := range guiApp.hexMapHitSpans {
+					if ptInGRect(x, y, mh.rect) {
+						guiApp.hexContextMapIdx = mh.charIdx
+						break
+					}
+				}
+				if guiApp.hexContextMapIdx < 0 {
+					if addr, ok := guiApp.hexHitTest(x, y, false); ok {
+						guiApp.hexContextMapIdx = guiApp.buscarMapaEnDireccionHex(addr)
+					}
+				}
+			}
 			guiApp.mostrarMenuContextualCanvas(hwnd, x, y)
 			return 0
 		}
@@ -2928,6 +2994,31 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		if guiApp != nil && guiApp.hexDragging && guiApp.tabActiva == 3 {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
+			if x < uiHexStartX() && guiApp.hexViewRows > 0 {
+				rowH := guiApp.hexViewRowH
+				if rowH <= 0 {
+					rowH = guiApp.hexEffectiveRowH()
+				}
+				row := int((y - uiHexTopY()) / rowH)
+				if row < 0 {
+					row = 0
+				} else if row >= guiApp.hexViewRows {
+					row = guiApp.hexViewRows - 1
+				}
+				step := guiApp.hexStep()
+				perRow := guiApp.hexColsPerRow(step)
+				rowBytes := uint64(perRow * step)
+				rowEnd := guiApp.hexViewAddr + uint64(row)*rowBytes + uint64((perRow-1)*step)
+				for rowEnd > guiApp.hexViewAddr+uint64(row)*rowBytes && !guiApp.hexAddrReadable(rowEnd, step) {
+					rowEnd -= uint64(step)
+				}
+				if guiApp.hexAddrReadable(rowEnd, step) && rowEnd != guiApp.hexSelEnd {
+					guiApp.hexSelEnd = rowEnd
+					guiApp.hexSincronizarValorSeleccionado()
+					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				}
+				return 0
+			}
 			if addr, ok := guiApp.hexHitTest(x, y, true); ok && addr != guiApp.hexSelEnd {
 				guiApp.hexSelEnd = addr
 				guiApp.hexSincronizarValorSeleccionado()
@@ -3106,11 +3197,12 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		if guiApp != nil && guiApp.hexDragging {
 			guiApp.hexDragging = false
 			fnReleaseCapture.Call()
-			if lo, hi, cnt, _, ok := guiApp.hexSelRange(); ok {
+			if lo, _, cnt, _, ok := guiApp.hexSelRange(); ok {
 				if cnt > 1 {
-					guiApp.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_sel_range", "Hexdump selección: 0x%06X..0x%06X (%d celdas) — edita en 'Valor celda' y pulsa Aplicar/Enter"), lo, hi, cnt))
+					rCnt, cCnt := guiApp.hexSelBlockDims()
+					guiApp.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_block_sel", "Hexdump block %dx%d (%d cells) — type value, +/-, Shift+/-, Alt+Wheel or Enter"), rCnt, cCnt, cnt))
 				} else {
-					guiApp.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_sel_cell", "Hexdump celda: 0x%06X — doble clic o 'Valor celda' para editar"), lo))
+					guiApp.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_cell_direct", "Hexdump cell 0x%06X — type value, +/-, Alt+Wheel, double-click or Enter"), lo))
 				}
 			}
 			return 0
@@ -3256,20 +3348,24 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		if guiApp != nil && guiApp.tabActiva == 3 && guiApp.img != nil {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
-			if addr, ok := guiApp.hexHitTest(x, y, false); ok {
-				// T3: Doble clic sobre un mapa definido en Hexdump abre el mapa directamente
-				if !guiApp.hexHideMapHighlight {
-					if mpIdx := guiApp.buscarMapaEnDireccionHex(addr); mpIdx >= 0 {
-						guiApp.abrirMapaDesdeHexdump(mpIdx)
-						return 0
-					}
+			// Doble clic explícito en la píldora lateral ▸ NombreMapa abre el mapa en Tabla 2D
+			for _, mh := range guiApp.hexMapHitSpans {
+				if ptInGRect(x, y, mh.rect) {
+					guiApp.abrirMapaDesdeHexdump(mh.charIdx)
+					return 0
 				}
-				guiApp.hexSelStart = addr
-				guiApp.hexSelEnd = addr
-				guiApp.hexSelValid = true
+			}
+			if addr, ok := guiApp.hexHitTest(x, y, false); ok {
+				// Permanecer en Hexdump y abrir edición directa inline sobre la celda/bloque seleccionado
+				// (nunca saltar a Tabla 2D al hacer clic/doble clic sobre la rejilla del binario).
+				if !(guiApp.hexSelValid && guiApp.hexAddrInSelection(addr) && guiApp.hexHasMultiSel()) {
+					guiApp.hexSelStart = addr
+					guiApp.hexSelEnd = addr
+					guiApp.hexSelValid = true
+				}
 				guiApp.hexSincronizarValorSeleccionado()
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
-				if guiApp.edtValor != 0 {
+				if !guiApp.abrirEdicionCeldaInlineHexEn(addr, "") && guiApp.edtValor != 0 {
 					fnSetFocus.Call(uintptr(guiApp.edtValor))
 					fnSendMessageW.Call(uintptr(guiApp.edtValor), gEMSetSel, 0, ^uintptr(0))
 				}
@@ -3303,7 +3399,26 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		}
 		if guiApp != nil && guiApp.tabActiva == 0 {
 			ctrlDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKControl); return r }()) < 0
+			altDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(0x12); return r }()) < 0
+			shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 			delta := int16((wParam >> 16) & 0xFFFF)
+			if altDown && !ctrlDown && guiApp.img != nil {
+				guiApp.cancelarEdicionCeldaInline()
+				if shiftDown {
+					if delta > 0 {
+						guiApp.aplicarAjustePct(1.0)
+					} else {
+						guiApp.aplicarAjustePct(-1.0)
+					}
+				} else {
+					if delta > 0 {
+						guiApp.aplicarDeltaEntero(1)
+					} else {
+						guiApp.aplicarDeltaEntero(-1)
+					}
+				}
+				return 0
+			}
 			if ctrlDown {
 				guiApp.cancelarEdicionCeldaInline()
 				if delta > 0 {
@@ -3427,7 +3542,27 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			return 0
 		}
 		if guiApp != nil && guiApp.tabActiva == 3 && guiApp.img != nil {
+			ctrlDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKControl); return r }()) < 0
+			altDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(0x12); return r }()) < 0
+			shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 			delta := int16((wParam >> 16) & 0xFFFF)
+			if altDown && !ctrlDown {
+				guiApp.cancelarEdicionCeldaInline()
+				if shiftDown {
+					if delta > 0 {
+						guiApp.aplicarAjustePct(1.0)
+					} else {
+						guiApp.aplicarAjustePct(-1.0)
+					}
+				} else {
+					if delta > 0 {
+						guiApp.aplicarDeltaEntero(1)
+					} else {
+						guiApp.aplicarDeltaEntero(-1)
+					}
+				}
+				return 0
+			}
 			stepScroll := uint64(4 * guiApp.hexRowBytes(guiApp.hexStep()))
 			if delta < 0 {
 				guiApp.hexScrollOff += stepScroll
@@ -3506,9 +3641,15 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 		colInfo = fmt.Sprintf("Cols:%d +%dB", perRow, g.hexPhaseOff)
 	}
 	var hdr string
+	rSelCnt, cSelCnt := g.hexSelBlockDims()
 	if hasSel && selCount > 1 {
-		hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | Sel %s..%s (%d)",
-			filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, g.formatDispAddr(selLo), g.formatDispAddr(selHi), selCount)
+		if !g.hexSelLinear && rSelCnt > 1 {
+			hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | Sel %dx%d (%d)",
+				filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, rSelCnt, cSelCnt, selCount)
+		} else {
+			hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | Sel %s..%s (%d)",
+				filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, g.formatDispAddr(selLo), g.formatDispAddr(selHi), selCount)
+		}
 	} else {
 		hdr = fmt.Sprintf("HEXDUMP | %s @ %s | %s | %s | %s",
 			filepath.Base(g.binPath), g.formatDispAddr(addr), g.modoVistaTexto(), colInfo, selInfo)
@@ -3524,6 +3665,7 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 	g.hexPillFind = gRect{}
 	g.hexPillBin2D = gRect{}
 	g.hexPillMaps = gRect{}
+	g.hexPillSelMode = gRect{}
 	hdrRight := w - 10
 	if w >= 480 {
 		px := w - 10
@@ -3560,6 +3702,11 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 		g.hexPillColsInc = drawHexPill("C+", false, th.Accent)
 		g.hexPillColsDec = drawHexPill("C-", false, th.Accent)
 		g.hexPillFind = drawHexPill(tr("hex_pill_find", "Buscar"), false, th.Accent)
+		selModeTxt := tr("hex_pill_block", "Block")
+		if g.hexSelLinear {
+			selModeTxt = tr("hex_pill_linear", "Linear")
+		}
+		g.hexPillSelMode = drawHexPill(selModeTxt, !g.hexSelLinear, rgbColor{0x38, 0xBD, 0xF8})
 		g.hexPillMaps = drawHexPill(tr("hex_pill_maps", "Mapas"), !g.hexHideMapHighlight, rgbColor{0x22, 0xC5, 0x5E})
 		g.hexPillBin2D = drawHexPill(tr("hex_pill_bin2d", "Onda 2D"), false, rgbColor{0x38, 0xBD, 0xF8})
 		hdrRight = px - 6
@@ -3705,7 +3852,7 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 					}
 				}
 			}
-			inSel := hasSel && abs >= selLo && abs <= selHi
+			inSel := hasSel && g.hexAddrInSelection(abs)
 			isCursor := hasSel && abs == g.hexSelEnd
 			inSearchHl := g.hexSearchHlValid && abs+uint64(step) > g.hexSearchHlStart && abs <= g.hexSearchHlEnd
 
@@ -3934,6 +4081,11 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 
 	// Scrollbar vertical oscura interactiva para recorrer todo el binario de 0x000000 a EOF
 	g.dibujarScrollbarVerticalCanvas(hdc, w-15, 33, w-3, h-3, int64(g.hexScrollOff/uint64(rowBytes)), visHexRows, totalRows)
+
+	// Marco del editor inline sobre Hexdump (cuando se edita directamente en la rejilla sin ir al recuadro superior)
+	if !g.triViewActive {
+		g.pintarMarcoEditorInline(hdc)
+	}
 }
 
 // pintarHexdumpMinimapaVertical dibuja la barra vertical de visión general del binario completo

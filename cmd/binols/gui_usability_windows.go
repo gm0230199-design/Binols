@@ -106,16 +106,34 @@ func (g *guiAppState) copiarSeleccionGUI() {
 		g.actualizarTituloYEstado(tr("st_open_bin_first", "Abre un binario primero (Ctrl+B)."))
 		return
 	}
-	// Hexdump: copiar rango de bytes seleccionados en formato hex
+	// Hexdump: copiar bloque 2D (filas×columnas) o rango lineal de bytes hex
 	if g.tabActiva == 3 {
-		if !g.hexSelValid {
-			g.hexEnsureSelection()
+		addrs, step, ok := g.hexSelectedAddrs()
+		if !ok || len(addrs) == 0 {
+			return
+		}
+		rCnt, cCnt := g.hexSelBlockDims()
+		if !g.hexSelLinear && rCnt > 1 && cCnt >= 1 && len(addrs) == rCnt*cCnt {
+			var lines []string
+			for r := 0; r < rCnt; r++ {
+				rowToks := make([]string, 0, cCnt)
+				for c := 0; c < cCnt; c++ {
+					if v, okV := g.hexReadCell(addrs[r*cCnt+c], step); okV {
+						rowToks = append(rowToks, g.hexFormatValue(v, step))
+					}
+				}
+				lines = append(lines, strings.Join(rowToks, "\t"))
+			}
+			if clipboardSetText(g.hwnd, strings.Join(lines, "\r\n")) {
+				g.actualizarTituloYEstado(fmt.Sprintf("Hexdump %dx%d (%d): Ctrl+C", rCnt, cCnt, len(addrs)))
+			}
+			return
 		}
 		lo, hi := g.hexSelStart, g.hexSelEnd
 		if hi < lo {
 			lo, hi = hi, lo
 		}
-		cnt := int(hi-lo) + 1
+		cnt := int(hi-lo) + step
 		if cnt > 4096 {
 			cnt = 4096
 		}
@@ -128,7 +146,7 @@ func (g *guiAppState) copiarSeleccionGUI() {
 			parts[i] = fmt.Sprintf("%02X", b)
 		}
 		if clipboardSetText(g.hwnd, strings.Join(parts, " ")) {
-			g.actualizarTituloYEstado(fmt.Sprintf("Copiados %d byte(s) hex (0x%06X..0x%06X)", len(raw), lo, lo+uint64(len(raw)-1)))
+			g.actualizarTituloYEstado(fmt.Sprintf("Hexdump 0x%06X..0x%06X (%d B): Ctrl+C", lo, lo+uint64(len(raw)-1), len(raw)))
 		}
 		return
 	}
@@ -213,10 +231,52 @@ func (g *guiAppState) pegarDesdePortapapelesGUI() {
 		g.actualizarTituloYEstado(tr("st_clip_empty", "Portapapeles vacío o sin texto numérico/hex."))
 		return
 	}
-	// Hexdump: pegar secuencia de bytes hex en hexSelStart
+	// Hexdump: pegar bloque 2D (filas×columnas) o secuencia de bytes hex en la selección activa
 	if g.tabActiva == 3 {
-		if !g.hexSelValid {
-			g.hexEnsureSelection()
+		if !g.hexEnsureSelection() {
+			return
+		}
+		normTxt := strings.ReplaceAll(strings.TrimSpace(txt), "\r\n", "\n")
+		if strings.Contains(normTxt, "\n") {
+			rawLines := strings.Split(normTxt, "\n")
+			r0, c0, _, _, rowBytes, st, okB := g.hexSelBlockCoords()
+			if okB {
+				origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+				var patches []editPatch
+				for dr, ln := range rawLines {
+					ln = strings.TrimSpace(ln)
+					if ln == "" {
+						continue
+					}
+					toks := strings.Fields(strings.ReplaceAll(strings.ReplaceAll(ln, ",", " "), ";", " "))
+					for dc, tk := range toks {
+						v, err := g.hexParseSingleToken(tk, st)
+						if err != nil {
+							continue
+						}
+						addr := origin + (r0+uint64(dr))*rowBytes + (c0+uint64(dc))*uint64(st)
+						if !g.hexAddrReadable(addr, st) {
+							continue
+						}
+						antes, errR := g.img.Read(addr, st)
+						if errR != nil || len(antes) < st {
+							continue
+						}
+						desp := g.hexEncodeCell(v, st)
+						if errW := g.img.Write(addr, desp); errW == nil {
+							patches = append(patches, editPatch{addr: addr, antes: append([]byte(nil), antes...), despues: desp})
+						}
+					}
+				}
+				if len(patches) > 0 {
+					g.registrarEdicionPatches(patches, fmt.Sprintf("Paste Hex 2D (%d)", len(patches)))
+					g.dirty = true
+					g.sincronizarValorCeldaSeleccionada()
+					fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+					g.actualizarTituloYEstado(fmt.Sprintf("Hexdump Ctrl+V: %d cell(s)", len(patches)))
+					return
+				}
+			}
 		}
 		start := g.hexSelStart
 		if g.hexSelEnd < start {
@@ -230,7 +290,7 @@ func (g *guiAppState) pegarDesdePortapapelesGUI() {
 				for i := 0; i < len(tk); i += 2 {
 					v, err := strconv.ParseUint(tk[i:i+2], 16, 8)
 					if err != nil {
-						g.actualizarTituloYEstado(fmt.Sprintf("Byte hex inválido en portapapeles: '%s'", tk))
+						g.actualizarTituloYEstado(fmt.Sprintf("Hexdump Ctrl+V invalid hex: '%s'", tk))
 						return
 					}
 					bs = append(bs, byte(v))
@@ -238,7 +298,7 @@ func (g *guiAppState) pegarDesdePortapapelesGUI() {
 			} else {
 				v, err := strconv.ParseUint(tk, 16, 8)
 				if err != nil {
-					g.actualizarTituloYEstado(fmt.Sprintf("Byte hex inválido en portapapeles: '%s'", tk))
+					g.actualizarTituloYEstado(fmt.Sprintf("Hexdump Ctrl+V invalid hex: '%s'", tk))
 					return
 				}
 				bs = append(bs, byte(v))
@@ -256,17 +316,17 @@ func (g *guiAppState) pegarDesdePortapapelesGUI() {
 			bs = bs[:len(antes)]
 		}
 		if err := g.img.Write(start, bs); err != nil {
-			g.actualizarTituloYEstado(fmt.Sprintf("Error pegando en Hexdump: %v", err))
+			g.actualizarTituloYEstado(fmt.Sprintf("Hexdump Ctrl+V error: %v", err))
 			return
 		}
 		g.registrarEdicionPatches([]editPatch{{addr: start, antes: antes, despues: append([]byte(nil), bs...)}},
-			fmt.Sprintf("Pegar Hex 0x%06X (%d B)", start, len(bs)))
+			fmt.Sprintf("Paste Hex 0x%06X (%d B)", start, len(bs)))
 		g.dirty = true
 		g.hexSelStart = start
 		g.hexSelEnd = start + uint64(len(bs)-1)
 		g.sincronizarValorCeldaSeleccionada()
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
-		g.actualizarTituloYEstado(fmt.Sprintf("Pegados %d byte(s) en Hexdump @ 0x%06X", len(bs), start))
+		g.actualizarTituloYEstado(fmt.Sprintf("Hexdump Ctrl+V: %d B @ 0x%06X", len(bs), start))
 		return
 	}
 
@@ -404,40 +464,7 @@ func (g *guiAppState) aplicarDeltaEntero(delta int64) {
 		return
 	}
 	if g.tabActiva == 3 {
-		if !g.hexSelValid {
-			g.hexEnsureSelection()
-		}
-		lo, hi := g.hexSelStart, g.hexSelEnd
-		if hi < lo {
-			lo, hi = hi, lo
-		}
-		cnt := int(hi-lo) + 1
-		if cnt > 4096 {
-			cnt = 4096
-		}
-		antes, err := g.img.Read(lo, cnt)
-		if err != nil || len(antes) == 0 {
-			return
-		}
-		despues := make([]byte, len(antes))
-		for i, b := range antes {
-			nv := int64(b) + delta
-			if nv < 0 {
-				nv = 0
-			} else if nv > 255 {
-				nv = 255
-			}
-			despues[i] = byte(nv)
-		}
-		if err := g.img.Write(lo, despues); err != nil {
-			return
-		}
-		g.registrarEdicionPatches([]editPatch{{addr: lo, antes: antes, despues: despues}},
-			fmt.Sprintf("Hex %+d (%d B)", delta, len(despues)))
-		g.dirty = true
-		g.sincronizarValorCeldaSeleccionada()
-		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
-		g.actualizarTituloYEstado(fmt.Sprintf("Hexdump 0x%06X: ajuste %+d aplicado (%d byte(s))", lo, delta, len(despues)))
+		g.hexAplicarDelta(delta)
 		return
 	}
 
@@ -531,12 +558,22 @@ func (g *guiAppState) construirMenuContextualCanvas() []darkMenuItem {
 		add(idMenuProcessor, tr("proc_menu", "Processor / Display Offset (A9)..."), "")
 		add(idMenuVerDiff, tr("ver_diff", "Ver diferencias (Original vs Modificado)"), "Ctrl+D")
 	} else if g.tabActiva == 3 {
+		if g.hexContextMapIdx >= 0 && g.ecu != nil && g.hexContextMapIdx < len(g.ecu.Caracteristicas) {
+			add(idMenuHexOpenMap2D, tr("ctx_hex_open_2d", "Open map in 2D Table"), "")
+			add(idMenuHexOpenMapPin, tr("ctx_hex_open_pin", "Open map in floating window (Pin)"), "")
+			sep()
+		}
 		add(idMenuCopiar, tr("m_copy", "Copiar"), "Ctrl+C")
 		add(idMenuPegar, tr("m_paste", "Pegar"), "Ctrl+V")
 		add(idMenuCopiarDir, tr("m_copy_addr", "Copiar dirección"), "")
 		add(idMenuGotoAddr, tr("m_goto_addr", "Ir a dirección..."), "Ctrl+G")
 		add(idMenuBookmarks, tr("m_bookmarks", "Marcadores / Comentarios..."), "Ctrl+F5")
 		sep()
+		if g.hexSelLinear {
+			add(idMenuHexToggleSelMode, tr("ctx_hex_sel_block", "Selection mode: Block (rows×cols)"), "")
+		} else {
+			add(idMenuHexToggleSelMode, tr("ctx_hex_sel_linear", "Selection mode: Linear (stream)"), "")
+		}
 		add(idMenuHexRelOrig, tr("m_hex_rel_orig", "Hexdump: Origen relativo"), "Ctrl+J")
 		add(idMenuHexJumpPtr, tr("m_hex_jump_ptr", "Hexdump: Saltar puntero"), "J")
 		add(idMenuHexCellBars, tr("m_hex_bars", "Hexdump: Bargraph por celda"), "B")
@@ -546,6 +583,7 @@ func (g *guiAppState) construirMenuContextualCanvas() []darkMenuItem {
 		add(idMenuDeltaMenos, tr("m_dec1", "Decrementar (-1)"), "-")
 		add(idMenuMasPct, "+1%", "Shift++")
 		add(idMenuMenosPct, "-1%", "Shift+-")
+		add(idMenuCustomPct, tr("m_custom_pct", "Cambio porcentual personalizado..."), "%")
 		add(idMenuRestaurar, tr("restore_orig", "Restaurar original (Orig)"), "Del")
 		sep()
 		add(idMenuMapProp, tr("map_props", "Propiedades del mapa..."), "K")

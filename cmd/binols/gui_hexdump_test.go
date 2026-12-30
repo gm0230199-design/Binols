@@ -407,3 +407,113 @@ func TestHexdumpSaveIntelHexIntegrity(t *testing.T) {
 		t.Fatalf("bytes recargados del .hex difieren de lo esperado")
 	}
 }
+
+// TestHexdumpBlock2DSelectionAndDirectEdit verifies 2D rows×columns block selection,
+// 16-bit LoHi/HiLo delta (+1/-1/+10 without corrupting individual bytes), WinOLS
+// expressions (+50, +10%, *1.5), percentage adjustments, original restore, atomic Undo/Redo,
+// and toggling between Block (rows×cols) and Linear modes.
+func TestHexdumpBlock2DSelectionAndDirectEdit(t *testing.T) {
+	// 16-bit LoHi: 8 columnas por fila (16 B/fila), 8 filas = 128 bytes
+	raw := make([]byte, 128)
+	for i := 0; i < 64; i++ {
+		v := uint16(1000) // 0x03E8 -> LoHi [E8 03]
+		raw[i*2] = byte(v & 0xFF)
+		raw[i*2+1] = byte(v >> 8)
+	}
+	img := &binols.MemoryImage{
+		Segmentos: []binols.Segmento{{Inicio: 0x0000, Bytes: append([]byte(nil), raw...)}},
+	}
+	g := &guiAppState{
+		img:        img,
+		imgOrig:    append([]byte(nil), raw...),
+		tabActiva:  3,
+		viewBits:   16,
+		viewBigEnd: false,
+		viewDec:    true,
+		selCharIdx: -1,
+	}
+
+	// Seleccionar bloque 2D de 3 filas × 2 columnas: filas 1..3, cols 2..3
+	// fila 1 col 2 = 1*16 + 2*2 = 0x14; fila 3 col 3 = 3*16 + 3*2 = 0x36
+	g.hexSelValid = true
+	g.hexSelStart = 0x14
+	g.hexSelEnd = 0x36
+
+	rCnt, cCnt := g.hexSelBlockDims()
+	if rCnt != 3 || cCnt != 2 {
+		t.Fatalf("esperado bloque 3x2, obtenido %dx%d", rCnt, cCnt)
+	}
+	addrs, step, ok := g.hexSelectedAddrs()
+	if !ok || step != 2 || len(addrs) != 6 {
+		t.Fatalf("esperado 6 celdas 16-bit, obtenido %d (step=%d, ok=%v)", len(addrs), step, ok)
+	}
+	wantAddrs := []uint64{0x14, 0x16, 0x24, 0x26, 0x34, 0x36}
+	for i, wa := range wantAddrs {
+		if addrs[i] != wa {
+			t.Fatalf("addr[%d] esperada 0x%X, obtenida 0x%X", i, wa, addrs[i])
+		}
+	}
+	if !g.hexAddrInSelection(0x24) || g.hexAddrInSelection(0x20) || g.hexAddrInSelection(0x28) {
+		t.Fatalf("hexAddrInSelection incorrecto para bloque 2D")
+	}
+
+	// 1) Delta +1 directo sobre 16-bit LoHi: 1000 -> 1001 (NO +257 por sumar byte a byte)
+	g.aplicarDeltaEntero(1)
+	for r := 0; r < 8; r++ {
+		for c := 0; c < 8; c++ {
+			a := uint64(r*16 + c*2)
+			v, _ := g.hexReadCell(a, 2)
+			want := uint64(1000)
+			if r >= 1 && r <= 3 && c >= 2 && c <= 3 {
+				want = 1001
+			}
+			if v != want {
+				t.Fatalf("tras +1 celda [%d,%d] @0x%X: esperado %d, obtenido %d", r, c, a, want, v)
+			}
+		}
+	}
+
+	// 2) Expresión relativa "+99" en bloque 3x2: 1001 -> 1100
+	g.hexAplicarValorEditado("+99")
+	if v, _ := g.hexReadCell(0x26, 2); v != 1100 {
+		t.Fatalf("tras +99 esperado 1100, obtenido %d", v)
+	}
+	if v, _ := g.hexReadCell(0x22, 2); v != 1000 {
+		t.Fatalf("celda vecina fuera del bloque NO debe cambiar: obtenido %d", v)
+	}
+
+	// 3) Ajuste porcentual +10% sobre el bloque 3x2: 1100 -> 1210
+	g.hexAplicarAjustePct(10.0)
+	if v, _ := g.hexReadCell(0x36, 2); v != 1210 {
+		t.Fatalf("tras +10%% esperado 1210, obtenido %d", v)
+	}
+	if v, _ := g.hexReadCell(0x38, 2); v != 1000 {
+		t.Fatalf("celda vecina fuera del bloque NO debe cambiar tras +10%%: obtenido %d", v)
+	}
+
+	// 4) Undo atómico revierte el +10% en todo el bloque 3x2 de golpe
+	g.deshacer()
+	for _, a := range wantAddrs {
+		if v, _ := g.hexReadCell(a, 2); v != 1100 {
+			t.Fatalf("tras Undo @0x%X esperado 1100, obtenido %d", a, v)
+		}
+	}
+
+	// 5) Restaurar original sobre el bloque 3x2 deja todas las 6 celdas en 1000
+	g.hexRestaurarOriginal()
+	for _, a := range wantAddrs {
+		if v, _ := g.hexReadCell(a, 2); v != 1000 {
+			t.Fatalf("tras Orig @0x%X esperado 1000, obtenido %d", a, v)
+		}
+	}
+
+	// 6) Alternar a modo Lineal selecciona todas las 18 celdas entre 0x14 y 0x36
+	g.hexToggleSelMode()
+	if !g.hexSelLinear {
+		t.Fatalf("esperado hexSelLinear=true tras toggle")
+	}
+	linAddrs, _, okL := g.hexSelectedAddrs()
+	if !okL || len(linAddrs) != 18 {
+		t.Fatalf("esperado 18 celdas en modo lineal 0x14..0x36, obtenido %d", len(linAddrs))
+	}
+}

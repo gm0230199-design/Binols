@@ -19,11 +19,14 @@ const (
 	gVKShift  = 0x10
 	gEMSetSel = 0x00B1
 
-	idMenuHexRelOrig  = 1148
-	idMenuHexJumpPtr  = 1149
-	idMenuHexJumpBack = 1150
-	idMenuHexCellBars = 1151
-	idMenuHexLegend   = 1152
+	idMenuHexRelOrig       = 1148
+	idMenuHexJumpPtr       = 1149
+	idMenuHexJumpBack      = 1150
+	idMenuHexCellBars      = 1151
+	idMenuHexLegend        = 1152
+	idMenuHexToggleSelMode = 1153
+	idMenuHexOpenMap2D     = 1154
+	idMenuHexOpenMapPin    = 1155
 
 	hexLayoutTopY   int32 = 38
 	hexLayoutRowH   int32 = 22
@@ -338,8 +341,150 @@ func (g *guiAppState) hexEnsureSelection() bool {
 	return false
 }
 
+// hexToggleSelMode alterna entre selección rectangular 2D (filas × columnas) y selección lineal continua.
+func (g *guiAppState) hexToggleSelMode() {
+	g.hexSelLinear = !g.hexSelLinear
+	g.actualizarIndicadorSeleccion()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	if g.hexSelLinear {
+		g.actualizarTituloYEstado(tr("st_hex_sel_mode_lin", "Hexdump selection: Linear (continuous)"))
+	} else {
+		g.actualizarTituloYEstado(tr("st_hex_sel_mode_blk", "Hexdump selection: Block (rows × columns)"))
+	}
+}
+
+// hexSelBlockCoords devuelve las coordenadas normalizadas [r0..r1, c0..c1] de la selección 2D en Hexdump.
+func (g *guiAppState) hexSelBlockCoords() (r0, c0, r1, c1 uint64, rowBytes uint64, step int, ok bool) {
+	if !g.hexEnsureSelection() {
+		return 0, 0, 0, 0, 0, 1, false
+	}
+	step = g.hexStep()
+	perRow := g.hexColsPerRow(step)
+	rowBytes = uint64(perRow * step)
+	if rowBytes == 0 {
+		return 0, 0, 0, 0, 0, step, false
+	}
+	origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+	if g.hexSelStart < origin || g.hexSelEnd < origin {
+		return 0, 0, 0, 0, rowBytes, step, false
+	}
+	relS := g.hexSelStart - origin
+	relE := g.hexSelEnd - origin
+	r0 = relS / rowBytes
+	c0 = (relS % rowBytes) / uint64(step)
+	r1 = relE / rowBytes
+	c1 = (relE % rowBytes) / uint64(step)
+	if r1 < r0 {
+		r0, r1 = r1, r0
+	}
+	if c1 < c0 {
+		c0, c1 = c1, c0
+	}
+	return r0, c0, r1, c1, rowBytes, step, true
+}
+
+// hexSelBlockDims devuelve (filas, columnas) de la selección activa en Hexdump.
+func (g *guiAppState) hexSelBlockDims() (rows, cols int) {
+	if !g.hexEnsureSelection() {
+		return 0, 0
+	}
+	if !g.hexSelLinear {
+		if r0, c0, r1, c1, _, _, ok := g.hexSelBlockCoords(); ok {
+			return int(r1-r0) + 1, int(c1-c0) + 1
+		}
+	}
+	lo, hi := g.hexSelStart, g.hexSelEnd
+	if hi < lo {
+		lo, hi = hi, lo
+	}
+	step := g.hexStep()
+	return 1, int((hi-lo)/uint64(step)) + 1
+}
+
+// hexAddrInSelection comprueba en O(1) si la celda en addr pertenece a la selección activa (Bloque 2D o Lineal).
+func (g *guiAppState) hexAddrInSelection(addr uint64) bool {
+	if !g.hexSelValid || g.img == nil {
+		return false
+	}
+	if !g.hexSelLinear {
+		if r0, c0, r1, c1, rowBytes, step, ok := g.hexSelBlockCoords(); ok {
+			origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+			if addr < origin {
+				return false
+			}
+			rel := addr - origin
+			if rel%uint64(step) != 0 {
+				return false
+			}
+			r := rel / rowBytes
+			c := (rel % rowBytes) / uint64(step)
+			return r >= r0 && r <= r1 && c >= c0 && c <= c1
+		}
+	}
+	lo, hi := g.hexSelStart, g.hexSelEnd
+	if hi < lo {
+		lo, hi = hi, lo
+	}
+	return addr >= lo && addr <= hi
+}
+
+// hexSelectedAddrs devuelve la lista ordenada de direcciones de celda seleccionadas en Hexdump
+// (bloque rectangular 2D filas×columnas por defecto, o rango lineal si hexSelLinear=true).
+func (g *guiAppState) hexSelectedAddrs() ([]uint64, int, bool) {
+	if !g.hexEnsureSelection() {
+		return nil, 1, false
+	}
+	const maxCells = 16384
+	step := g.hexStep()
+	if !g.hexSelLinear {
+		if r0, c0, r1, c1, rowBytes, st, ok := g.hexSelBlockCoords(); ok {
+			origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+			est := int((r1 - r0 + 1) * (c1 - c0 + 1))
+			if est > maxCells {
+				est = maxCells
+			}
+			addrs := make([]uint64, 0, est)
+			for r := r0; r <= r1 && len(addrs) < maxCells; r++ {
+				rowBase := origin + r*rowBytes
+				for c := c0; c <= c1 && len(addrs) < maxCells; c++ {
+					a := rowBase + c*uint64(st)
+					if g.hexAddrReadable(a, st) {
+						addrs = append(addrs, a)
+					}
+				}
+			}
+			if len(addrs) > 0 {
+				return addrs, st, true
+			}
+		}
+	}
+	lo, hi := g.hexSelStart, g.hexSelEnd
+	if hi < lo {
+		lo, hi = hi, lo
+	}
+	cnt := int((hi-lo)/uint64(step)) + 1
+	if cnt > maxCells {
+		cnt = maxCells
+	}
+	addrs := make([]uint64, 0, cnt)
+	for i := 0; i < cnt; i++ {
+		a := lo + uint64(i*step)
+		if g.hexAddrReadable(a, step) {
+			addrs = append(addrs, a)
+		}
+	}
+	return addrs, step, len(addrs) > 0
+}
+
+func (g *guiAppState) hexHasMultiSel() bool {
+	_, _, cnt, _, ok := g.hexSelRange()
+	return ok && cnt > 1
+}
+
 // hexSelRange returns the normalized [lo..hi] cell range (inclusive of hi's cell start),
-// cell count, and step size in bytes.
+// cell count (respecting 2D rectangular block selection or linear mode), and step size in bytes.
 func (g *guiAppState) hexSelRange() (lo, hi uint64, count int, step int, ok bool) {
 	if !g.hexEnsureSelection() {
 		return 0, 0, 0, 1, false
@@ -348,6 +493,15 @@ func (g *guiAppState) hexSelRange() (lo, hi uint64, count int, step int, ok bool
 	lo, hi = g.hexSelStart, g.hexSelEnd
 	if hi < lo {
 		lo, hi = hi, lo
+	}
+	if !g.hexSelLinear {
+		if r0, c0, r1, c1, rowBytes, st, okB := g.hexSelBlockCoords(); okB {
+			origin := g.hexOriginAddr() + uint64(g.hexPhaseOff)
+			lo = origin + r0*rowBytes + c0*uint64(st)
+			hi = origin + r1*rowBytes + c1*uint64(st)
+			count = int((r1 - r0 + 1) * (c1 - c0 + 1))
+			return lo, hi, count, st, true
+		}
 	}
 	count = int((hi-lo)/uint64(step)) + 1
 	return lo, hi, count, step, true
@@ -606,19 +760,280 @@ func (g *guiAppState) hexSincronizarValorSeleccionado() {
 	g.actualizarIndicadorSeleccion()
 }
 
-// hexAplicarValorEditado applies one value (filling the active cell or entire horizontal sweep)
-// or a space-separated sequence of values (writing horizontally starting at lo) in Hexdump mode.
-func (g *guiAppState) hexAplicarValorEditado(rawStr string) {
-	lo, hi, count, step, ok := g.hexSelRange()
+func (g *guiAppState) hexReadCellFloat(addr uint64, step int) (float64, bool) {
+	raw, ok := g.hexReadCell(addr, step)
 	if !ok {
+		return 0, false
+	}
+	if g.viewFloat && step == 4 {
+		return float64(math.Float32frombits(uint32(raw))), true
+	}
+	if g.viewSigned {
+		switch step {
+		case 1:
+			return float64(int8(raw)), true
+		case 2:
+			return float64(int16(raw)), true
+		case 4:
+			return float64(int32(raw)), true
+		}
+	}
+	return float64(raw), true
+}
+
+func (g *guiAppState) hexEncodeFloatCell(val float64, step int) []byte {
+	if g.viewFloat && step == 4 {
+		return g.hexEncodeCell(uint64(math.Float32bits(float32(val))), 4)
+	}
+	if g.viewSigned {
+		r := math.Round(val)
+		switch step {
+		case 1:
+			if r < -128 {
+				r = -128
+			} else if r > 127 {
+				r = 127
+			}
+			return g.hexEncodeCell(uint64(byte(int8(r))), 1)
+		case 2:
+			if r < -32768 {
+				r = -32768
+			} else if r > 32767 {
+				r = 32767
+			}
+			return g.hexEncodeCell(uint64(uint16(int16(r))), 2)
+		case 4:
+			if r < -2147483648 {
+				r = -2147483648
+			} else if r > 2147483647 {
+				r = 2147483647
+			}
+			return g.hexEncodeCell(uint64(uint32(int32(r))), 4)
+		}
+	}
+	r := math.Round(val)
+	if r < 0 {
+		r = 0
+	}
+	maxV := float64(g.hexMaxVal(step))
+	if r > maxV {
+		r = maxV
+	}
+	return g.hexEncodeCell(uint64(r), step)
+}
+
+func (g *guiAppState) hexIsRelativeExpr(tok string) bool {
+	t := strings.TrimSpace(tok)
+	if t == "" {
+		return false
+	}
+	if strings.HasSuffix(t, "%") || strings.HasPrefix(t, "+") || strings.HasPrefix(t, "*") ||
+		strings.HasPrefix(t, "/") || strings.HasPrefix(t, "=") || strings.HasPrefix(t, "-=") {
+		return true
+	}
+	if strings.HasPrefix(t, "-") && !g.viewSigned {
+		return true
+	}
+	return false
+}
+
+func (g *guiAppState) hexEvalExprOnCell(expr string, cur float64, step int) (float64, bool) {
+	s := strings.TrimSpace(expr)
+	if s == "" {
+		return 0, false
+	}
+	parseOperand := func(t string) (float64, bool) {
+		t = strings.TrimSpace(strings.ReplaceAll(t, ",", "."))
+		if t == "" {
+			return 0, false
+		}
+		if strings.HasPrefix(t, "0x") || strings.HasPrefix(t, "0X") || strings.HasPrefix(t, "-0x") || strings.HasPrefix(t, "+0x") {
+			iv, err := strconv.ParseInt(t, 0, 64)
+			return float64(iv), err == nil
+		}
+		if !g.viewDec && !strings.Contains(t, ".") {
+			if uv, err := strconv.ParseUint(t, 16, 64); err == nil {
+				return float64(uv), true
+			}
+		}
+		fv, err := strconv.ParseFloat(t, 64)
+		if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) {
+			return 0, false
+		}
+		return fv, true
+	}
+	if strings.HasPrefix(s, "=") {
+		if v, err := g.hexParseSingleToken(s[1:], step); err == nil {
+			if g.viewFloat && step == 4 {
+				return float64(math.Float32frombits(uint32(v))), true
+			}
+			if g.viewSigned {
+				switch step {
+				case 1:
+					return float64(int8(v)), true
+				case 2:
+					return float64(int16(v)), true
+				case 4:
+					return float64(int32(v)), true
+				}
+			}
+			return float64(v), true
+		}
+		return parseOperand(s[1:])
+	}
+	if strings.HasSuffix(s, "%") {
+		body := strings.TrimSpace(strings.TrimSuffix(s, "%"))
+		body = strings.TrimPrefix(body, "+=")
+		neg := false
+		if strings.HasPrefix(body, "-=") {
+			body = strings.TrimSpace(strings.TrimPrefix(body, "-="))
+			neg = true
+		}
+		fv, err := strconv.ParseFloat(strings.ReplaceAll(body, ",", "."), 64)
+		if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) {
+			return 0, false
+		}
+		if neg {
+			fv = -fv
+		}
+		return cur * (1.0 + fv/100.0), true
+	}
+	if strings.HasPrefix(s, "+=") {
+		d, ok := parseOperand(s[2:])
+		return cur + d, ok
+	}
+	if strings.HasPrefix(s, "-=") {
+		d, ok := parseOperand(s[2:])
+		return cur - d, ok
+	}
+	if strings.HasPrefix(s, "+") {
+		d, ok := parseOperand(s[1:])
+		return cur + d, ok
+	}
+	if strings.HasPrefix(s, "-") && !g.viewSigned {
+		d, ok := parseOperand(s[1:])
+		return cur - d, ok
+	}
+	if strings.HasPrefix(s, "*") {
+		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(s[1:]), ",", "."), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return cur * f, true
+	}
+	if strings.HasPrefix(s, "/") {
+		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(s[1:]), ",", "."), 64)
+		if err != nil || f == 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return cur / f, true
+	}
+	return 0, false
+}
+
+// hexAplicarDelta suma/resta delta a cada celda seleccionada en Hexdump respetando 8/16/32-bit,
+// LoHi/HiLo, Signed/Unsigned, Float y selección en bloque 2D (filas × columnas).
+func (g *guiAppState) hexAplicarDelta(delta int64) {
+	if delta == 0 {
+		return
+	}
+	addrs, step, ok := g.hexSelectedAddrs()
+	if !ok || len(addrs) == 0 {
 		g.actualizarTituloYEstado(tr("st_no_bin", "No hay binario cargado para guardar."))
 		return
 	}
-	toks := strings.Fields(strings.TrimSpace(rawStr))
+	patches := make([]editPatch, 0, len(addrs))
+	for _, addr := range addrs {
+		cur, okR := g.hexReadCellFloat(addr, step)
+		if !okR {
+			continue
+		}
+		antes, err := g.img.Read(addr, step)
+		if err != nil || len(antes) < step {
+			continue
+		}
+		despues := g.hexEncodeFloatCell(cur+float64(delta), step)
+		if err := g.img.Write(addr, despues); err != nil {
+			continue
+		}
+		patches = append(patches, editPatch{addr: addr, antes: append([]byte(nil), antes...), despues: append([]byte(nil), despues...)})
+	}
+	if len(patches) == 0 {
+		return
+	}
+	rCnt, cCnt := g.hexSelBlockDims()
+	tag := fmt.Sprintf("0x%06X", addrs[0])
+	if rCnt > 1 || cCnt > 1 {
+		tag = fmt.Sprintf("%dx%d", rCnt, cCnt)
+	}
+	g.lastEditOp = lastEditAction{Kind: "delta", Delta: delta}
+	g.registrarEdicionPatches(patches, fmt.Sprintf("Hex %s %+d (%d)", tag, delta, len(patches)))
+	g.dirty = true
+	g.hexSincronizarValorSeleccionado()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_delta_ok", "Hexdump %s: %+d applied (%d cells)"), tag, delta, len(patches)))
+}
+
+// hexAplicarValorEditado applies a single value or WinOLS math expression (+50, -20, +5%, *1.05, /2, =1500)
+// to every cell in the selected 2D block (rows×cols) or linear range, OR writes a space-separated sequence.
+func (g *guiAppState) hexAplicarValorEditado(rawStr string) {
+	addrs, step, ok := g.hexSelectedAddrs()
+	if !ok || len(addrs) == 0 {
+		g.actualizarTituloYEstado(tr("st_no_bin", "No hay binario cargado para guardar."))
+		return
+	}
+	trimmed := strings.TrimSpace(rawStr)
+	toks := strings.Fields(trimmed)
 	if len(toks) == 0 {
 		g.actualizarTituloYEstado("Introduce un valor hexadecimal o decimal.")
 		return
 	}
+
+	// Caso 1: Expresión matemática relativa estilo WinOLS sobre todas las celdas del bloque (+50, -10, +5%, *1.05, /2, =1200)
+	if len(toks) == 1 && g.hexIsRelativeExpr(toks[0]) {
+		patches := make([]editPatch, 0, len(addrs))
+		for _, addr := range addrs {
+			cur, okR := g.hexReadCellFloat(addr, step)
+			if !okR {
+				continue
+			}
+			target, okE := g.hexEvalExprOnCell(toks[0], cur, step)
+			if !okE {
+				g.actualizarTituloYEstado(fmt.Sprintf(tr("st_invalid_expr", "Invalid value or expression: '%s'"), trimmed))
+				return
+			}
+			antes, err := g.img.Read(addr, step)
+			if err != nil || len(antes) < step {
+				continue
+			}
+			despues := g.hexEncodeFloatCell(target, step)
+			if err := g.img.Write(addr, despues); err != nil {
+				g.actualizarTituloYEstado(fmt.Sprintf("Error escribiendo Hexdump: %v", err))
+				return
+			}
+			patches = append(patches, editPatch{addr: addr, antes: append([]byte(nil), antes...), despues: append([]byte(nil), despues...)})
+		}
+		if len(patches) == 0 {
+			return
+		}
+		rCnt, cCnt := g.hexSelBlockDims()
+		desc := fmt.Sprintf("Hex 0x%06X %s", addrs[0], trimmed)
+		if len(patches) > 1 {
+			desc = fmt.Sprintf("Hex %dx%d (%d) %s", rCnt, cCnt, len(patches), trimmed)
+		}
+		g.lastEditOp = lastEditAction{Kind: "expr", Expr: trimmed}
+		g.registrarEdicionPatches(patches, desc)
+		g.dirty = true
+		g.hexSincronizarValorSeleccionado()
+		if g.canvas != 0 {
+			fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+		}
+		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_sweep", "Hexdump 0x%06X..0x%06X (%d celdas editadas en barrido)"), addrs[0], addrs[len(addrs)-1], len(patches)))
+		return
+	}
+
 	vals := make([]uint64, len(toks))
 	for i, tk := range toks {
 		v, err := g.hexParseSingleToken(tk, step)
@@ -629,19 +1044,40 @@ func (g *guiAppState) hexAplicarValorEditado(rawStr string) {
 		vals[i] = v
 	}
 
-	targetCount := count
-	if len(vals) > 1 && len(vals) > targetCount {
-		// Si el usuario escribe una secuencia (ej. "10 20 30 40"), barrer horizontalmente desde lo
-		targetCount = len(vals)
-	}
-	totalBytes := targetCount * step
-	antes, err := g.img.Read(lo, totalBytes)
-	if err != nil || len(antes) < totalBytes {
-		g.actualizarTituloYEstado(fmt.Sprintf("Hexdump: rango fuera del binario en 0x%06X", lo))
+	// Caso 2: Secuencia horizontal más larga que la selección única (ej. "11 22 33 44" desde 1 celda)
+	if len(vals) > 1 && len(addrs) == 1 {
+		lo := addrs[0]
+		targetCount := len(vals)
+		totalBytes := targetCount * step
+		antes, err := g.img.Read(lo, totalBytes)
+		if err != nil || len(antes) < totalBytes {
+			g.actualizarTituloYEstado(fmt.Sprintf("Hexdump: rango fuera del binario en 0x%06X", lo))
+			return
+		}
+		despues := make([]byte, totalBytes)
+		for i := 0; i < targetCount; i++ {
+			copy(despues[i*step:(i+1)*step], g.hexEncodeCell(vals[i], step))
+		}
+		if err := g.img.Write(lo, despues); err != nil {
+			g.actualizarTituloYEstado(fmt.Sprintf("Error escribiendo Hexdump: %v", err))
+			return
+		}
+		g.hexSelStart = lo
+		g.hexSelEnd = lo + uint64((targetCount-1)*step)
+		hi := g.hexSelEnd
+		g.registrarEdicion(lo, antes, despues, fmt.Sprintf("Hex 0x%06X..0x%06X (%d celdas)", lo, hi, targetCount))
+		g.dirty = true
+		g.hexSincronizarValorSeleccionado()
+		if g.canvas != 0 {
+			fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+		}
+		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_sweep", "Hexdump 0x%06X..0x%06X (%d celdas editadas en barrido)"), lo, hi, targetCount))
 		return
 	}
-	despues := make([]byte, totalBytes)
-	for i := 0; i < targetCount; i++ {
+
+	// Caso 3: Relleno constante o secuencia sobre todas las celdas del bloque rectangular (filas×columnas) o rango
+	patches := make([]editPatch, 0, len(addrs))
+	for i, addr := range addrs {
 		var v uint64
 		if len(vals) == 1 {
 			v = vals[0]
@@ -650,139 +1086,152 @@ func (g *guiAppState) hexAplicarValorEditado(rawStr string) {
 		} else {
 			v = vals[len(vals)-1]
 		}
-		copy(despues[i*step:(i+1)*step], g.hexEncodeCell(v, step))
+		antes, err := g.img.Read(addr, step)
+		if err != nil || len(antes) < step {
+			g.actualizarTituloYEstado(fmt.Sprintf("Hexdump: rango fuera del binario en 0x%06X", addr))
+			return
+		}
+		despues := g.hexEncodeCell(v, step)
+		if err := g.img.Write(addr, despues); err != nil {
+			g.actualizarTituloYEstado(fmt.Sprintf("Error escribiendo Hexdump: %v", err))
+			return
+		}
+		patches = append(patches, editPatch{addr: addr, antes: append([]byte(nil), antes...), despues: append([]byte(nil), despues...)})
 	}
-	if err := g.img.Write(lo, despues); err != nil {
-		g.actualizarTituloYEstado(fmt.Sprintf("Error escribiendo Hexdump: %v", err))
+	if len(patches) == 0 {
 		return
 	}
-	// Si se escribió una secuencia más larga que la selección previa, reflejar el barrido en la selección
-	if targetCount > count {
-		g.hexSelStart = lo
-		g.hexSelEnd = lo + uint64((targetCount-1)*step)
-		hi = g.hexSelEnd
-	}
+	lo, hi := addrs[0], addrs[len(addrs)-1]
 	var desc string
-	if targetCount == 1 {
+	if len(patches) == 1 {
 		desc = fmt.Sprintf("Hex 0x%06X=%s", lo, g.hexFormatValue(vals[0], step))
 	} else {
-		desc = fmt.Sprintf("Hex 0x%06X..0x%06X (%d celdas)", lo, hi, targetCount)
+		rCnt, cCnt := g.hexSelBlockDims()
+		desc = fmt.Sprintf("Hex %dx%d 0x%06X..0x%06X (%d celdas)", rCnt, cCnt, lo, hi, len(patches))
 	}
-	g.registrarEdicion(lo, antes, despues, desc)
+	g.lastEditOp = lastEditAction{Kind: "expr", Expr: trimmed}
+	g.registrarEdicionPatches(patches, desc)
 	g.dirty = true
 	g.hexSincronizarValorSeleccionado()
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
-	if targetCount == 1 {
+	if len(patches) == 1 {
 		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_edited", "Hexdump 0x%06X = %s en memoria (pulsa 'Guardar' para escribir a disco)"), lo, g.hexFormatValue(vals[0], step)))
 	} else {
-		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_sweep", "Hexdump 0x%06X..0x%06X (%d celdas editadas en barrido)"), lo, hi, targetCount))
+		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_sweep", "Hexdump 0x%06X..0x%06X (%d celdas editadas en barrido)"), lo, hi, len(patches)))
 	}
 }
 
-// hexAplicarAjustePct adjusts the selected Hexdump cell or horizontal range by pct%.
+// hexAplicarAjustePct adjusts the selected Hexdump cell, 2D block (rows×cols), or linear range by pct%.
 func (g *guiAppState) hexAplicarAjustePct(pct float64) {
-	lo, hi, count, step, ok := g.hexSelRange()
-	if !ok {
+	addrs, step, ok := g.hexSelectedAddrs()
+	if !ok || len(addrs) == 0 {
 		g.actualizarTituloYEstado(tr("st_no_bin", "No hay binario cargado para guardar."))
 		return
 	}
-	totalBytes := count * step
-	antes, err := g.img.Read(lo, totalBytes)
-	if err != nil || len(antes) < totalBytes {
-		return
-	}
-	maxV := g.hexMaxVal(step)
-	despues := make([]byte, totalBytes)
-	for i := 0; i < count; i++ {
-		addr := lo + uint64(i*step)
-		cur, okR := g.hexReadCell(addr, step)
+	patches := make([]editPatch, 0, len(addrs))
+	for _, addr := range addrs {
+		cur, okR := g.hexReadCellFloat(addr, step)
 		if !okR {
-			return
+			continue
 		}
-		nuevo := int64(math.Round(float64(cur) * (1.0 + pct/100.0)))
-		if nuevo == int64(cur) && pct != 0 {
+		antes, err := g.img.Read(addr, step)
+		if err != nil || len(antes) < step {
+			continue
+		}
+		target := cur * (1.0 + pct/100.0)
+		if !(g.viewFloat && step == 4) && math.Round(target) == math.Round(cur) && pct != 0 {
 			if pct > 0 {
-				nuevo++
+				target = cur + 1
 			} else {
-				nuevo--
+				target = cur - 1
 			}
 		}
-		if nuevo < 0 {
-			nuevo = 0
-		} else if uint64(nuevo) > maxV {
-			nuevo = int64(maxV)
+		despues := g.hexEncodeFloatCell(target, step)
+		if err := g.img.Write(addr, despues); err != nil {
+			g.actualizarTituloYEstado(fmt.Sprintf("Error ajustando Hexdump: %v", err))
+			return
 		}
-		copy(despues[i*step:(i+1)*step], g.hexEncodeCell(uint64(nuevo), step))
+		patches = append(patches, editPatch{addr: addr, antes: append([]byte(nil), antes...), despues: append([]byte(nil), despues...)})
 	}
-	if err := g.img.Write(lo, despues); err != nil {
-		g.actualizarTituloYEstado(fmt.Sprintf("Error ajustando Hexdump: %v", err))
+	if len(patches) == 0 {
 		return
 	}
+	lo, hi := addrs[0], addrs[len(addrs)-1]
 	var desc string
-	if count == 1 {
+	if len(patches) == 1 {
 		desc = fmt.Sprintf("Hex 0x%06X %+.0f%%", lo, pct)
 	} else {
-		desc = fmt.Sprintf("Hex 0x%06X..0x%06X (%d) %+.0f%%", lo, hi, count, pct)
+		rCnt, cCnt := g.hexSelBlockDims()
+		desc = fmt.Sprintf("Hex %dx%d 0x%06X..0x%06X (%d) %+.0f%%", rCnt, cCnt, lo, hi, len(patches), pct)
 	}
-	g.registrarEdicion(lo, antes, despues, desc)
+	g.lastEditOp = lastEditAction{Kind: "pct", Pct: pct}
+	g.registrarEdicionPatches(patches, desc)
 	g.dirty = true
 	g.hexSincronizarValorSeleccionado()
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
-	if count == 1 {
+	if len(patches) == 1 {
 		if v, okV := g.hexReadCell(lo, step); okV {
 			g.actualizarTituloYEstado(fmt.Sprintf("Hexdump 0x%06X %+.0f%% -> %s", lo, pct, g.hexFormatValue(v, step)))
 		}
 	} else {
-		g.actualizarTituloYEstado(fmt.Sprintf("Hexdump 0x%06X..0x%06X (%d) %+.0f%%", lo, hi, count, pct))
+		g.actualizarTituloYEstado(fmt.Sprintf("Hexdump 0x%06X..0x%06X (%d) %+.0f%%", lo, hi, len(patches), pct))
 	}
 }
 
-// hexRestaurarOriginal restores the selected Hexdump cell or horizontal range from imgOrig.
+// hexRestaurarOriginal restores every cell in the selected Hexdump block (rows×cols) or range from imgOrig.
 func (g *guiAppState) hexRestaurarOriginal() {
 	if len(g.imgOrig) == 0 {
 		g.actualizarTituloYEstado("No hay snapshot original cargado para restaurar.")
 		return
 	}
-	lo, hi, count, step, ok := g.hexSelRange()
-	if !ok {
+	addrs, step, ok := g.hexSelectedAddrs()
+	if !ok || len(addrs) == 0 {
 		return
 	}
 	base := uint64(0)
 	if len(g.img.Segmentos) > 0 {
 		base = g.img.Segmentos[0].Inicio
 	}
-	totalBytes := count * step
-	if lo < base || int(lo-base)+totalBytes > len(g.imgOrig) {
+	patches := make([]editPatch, 0, len(addrs))
+	for _, addr := range addrs {
+		if addr < base || int(addr-base)+step > len(g.imgOrig) {
+			continue
+		}
+		rel := int(addr - base)
+		antes, err := g.img.Read(addr, step)
+		if err != nil || len(antes) < step {
+			continue
+		}
+		origSlice := append([]byte(nil), g.imgOrig[rel:rel+step]...)
+		if err := g.img.Write(addr, origSlice); err != nil {
+			continue
+		}
+		patches = append(patches, editPatch{addr: addr, antes: append([]byte(nil), antes...), despues: origSlice})
+	}
+	if len(patches) == 0 {
 		return
 	}
-	rel := int(lo - base)
-	antes, err := g.img.Read(lo, totalBytes)
-	if err != nil || len(antes) < totalBytes {
-		return
-	}
-	origSlice := append([]byte(nil), g.imgOrig[rel:rel+totalBytes]...)
-	if err := g.img.Write(lo, origSlice); err != nil {
-		return
-	}
+	lo, hi := addrs[0], addrs[len(addrs)-1]
 	var desc string
-	if count == 1 {
+	if len(patches) == 1 {
 		desc = fmt.Sprintf("Restaurar Hex 0x%06X", lo)
 	} else {
-		desc = fmt.Sprintf("Restaurar Hex 0x%06X..0x%06X (%d)", lo, hi, count)
+		rCnt, cCnt := g.hexSelBlockDims()
+		desc = fmt.Sprintf("Restaurar Hex %dx%d 0x%06X..0x%06X (%d)", rCnt, cCnt, lo, hi, len(patches))
 	}
-	g.registrarEdicion(lo, antes, origSlice, desc)
+	g.registrarEdicionPatches(patches, desc)
 	g.hexSincronizarValorSeleccionado()
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}
-	if count == 1 {
+	if len(patches) == 1 {
 		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_restored", "Hexdump 0x%06X restaurado al original"), lo))
 	} else {
-		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_restored_range", "Hexdump 0x%06X..0x%06X (%d celdas) restauradas al original"), lo, hi, count))
+		g.actualizarTituloYEstado(fmt.Sprintf(tr("st_hex_restored_range", "Hexdump 0x%06X..0x%06X (%d celdas) restauradas al original"), lo, hi, len(patches)))
 	}
 }
 
