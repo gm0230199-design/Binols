@@ -143,10 +143,18 @@ func (g *guiAppState) construirCatalogoPaletaComandos() []cmdPaletteItem {
 	addCmd(idMenuTextScaleUp, tr("m_text_scale_up", "Tamaño de texto: Aumentar (+)"), "HiDPI / 13.3\" UI Scale", "")
 	addCmd(idMenuTextScaleDown, tr("m_text_scale_down", "Tamaño de texto: Reducir (-)"), "HiDPI / 13.3\" UI Scale", "")
 	addCmd(idMenuTextScaleAuto, tr("m_text_scale_auto", "Tamaño de texto: Auto (DPI)"), "Per-Monitor V2 Auto DPI", "")
+	addCmd(idMenuTextScale75, tr("ui_text_size_lbl", "Tamaño de texto")+" 75%", "Compact UI Scale 75%", "")
+	addCmd(idMenuTextScale85, tr("ui_text_size_lbl", "Tamaño de texto")+" 85%", "Compact UI Scale 85%", "")
 	addCmd(idMenuTextScale125, tr("ui_text_size_lbl", "Tamaño de texto")+" 125%", "UI Scale 125%", "")
 	addCmd(idMenuTextScale150, tr("ui_text_size_lbl", "Tamaño de texto")+" 150%", "UI Scale 150%", "")
 	addCmd(idMenuTextScale175, tr("ui_text_size_lbl", "Tamaño de texto")+" 175%", "UI Scale 175%", "")
 	addCmd(idMenuTextScale200, tr("ui_text_size_lbl", "Tamaño de texto")+" 200%", "UI Scale 200%", "")
+	addCmd(idMenuToggle2D3D, tr("m_toggle_2d3d", "Alternar rápido 2D ⇄ 3D"), "Quick 2D/3D Switch", "")
+	addCmd(idMenuBg2D3DToggle, tr("m_bg2d3d_toggle", "Fondo 2D/3D visible"), "Toggle 2D/3D Background", "B")
+	addCmd(idMenuBg2D3DCustom, tr("m_bg2d3d_custom", "Cambiar imagen de fondo 2D/3D..."), "Custom PNG/JPG Background", "")
+	addCmd(idMenuMapCell75, tr("ui_cell_size_lbl", "Tamaño de celda")+" 75%", "Fit Full Map On Screen", "")
+	addCmd(idMenuMapCell100, tr("ui_cell_size_lbl", "Tamaño de celda")+" 100%", "Standard Map Cell Size", "")
+	addCmd(idMenuMapCell120, tr("ui_cell_size_lbl", "Tamaño de celda")+" 120%", "Large Map Cell Size", "")
 	addCmd(idTopMenuTheme, tr("m_themes", "Temas / Apariencia..."), "18+ Dark themes + Text Size", "")
 
 	// 2. Mapas definidos en el ECU actual
@@ -338,7 +346,7 @@ func (g *guiAppState) abrirPaletaComandos() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("cpal_dlg_title", "Paleta de Comandos (Ctrl+K)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("cpal_dlg_title", "Paleta de Comandos (Ctrl+K)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

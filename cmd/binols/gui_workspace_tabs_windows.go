@@ -150,9 +150,10 @@ func (g *guiAppState) initWorkspaceTabs() {
 	g.wsHoverTab = -1
 	g.wsHoverClose = -1
 	s := &docSession{
-		id:        g.wsNextID,
-		viewBits:  8,
-		tabActiva: 4,
+		id:         g.wsNextID,
+		viewBits:   8,
+		viewPhys:   true,
+		tabActiva:  4,
 		selCharIdx: -1,
 		listSelIdx: -1,
 	}
@@ -387,6 +388,7 @@ func (g *guiAppState) nuevaPestanaProyecto() int {
 	s := &docSession{
 		id:         g.wsNextID,
 		viewBits:   8,
+		viewPhys:   true,
 		tabActiva:  4,
 		selCharIdx: -1,
 		listSelIdx: -1,
@@ -430,7 +432,7 @@ func (g *guiAppState) cerrarPestanaProyecto(idx int) {
 	if target.dirty && g.autoCloseMs == 0 && g.hwnd != 0 {
 		res := mostrarDialogoOscuro(
 			g.hwnd,
-			tr("unsaved_title", "Binols 7.2.2 — Cambios sin guardar"),
+			tr("unsaved_title", "Binols 7.3.2 — Cambios sin guardar"),
 			tr("unsaved_heading", "Hay cambios sin guardar"),
 			fmt.Sprintf(tr("ws_close_dirty", "La pestaña '%s' tiene cambios sin guardar.\n¿Cerrar igualmente sin guardar?"), strings.TrimSuffix(target.displayTitle(), " *")),
 			true,
@@ -445,6 +447,7 @@ func (g *guiAppState) cerrarPestanaProyecto(idx int) {
 		fresh := &docSession{
 			id:         g.wsNextID,
 			viewBits:   8,
+			viewPhys:   true,
 			tabActiva:  4,
 			selCharIdx: -1,
 			listSelIdx: -1,

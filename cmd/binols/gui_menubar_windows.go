@@ -385,6 +385,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		add(idMenuDAMOSDisplayMode, tr("m_damos_mode", "Explorer Display: ID / Translated / Both"))
 		add(idMenuConsensusHub, tr("m_consensus_hub", "TwinFinder & LEGION Consensus -> Neural v3...")+"\tCtrl+Alt+M")
 	case 3: // Vista
+		add(idMenuToggle2D3D, tr("m_toggle_2d3d", "Alternar rápido 2D ⇄ 3D"))
 		addChk(idMenuMapa2D, tr("tab_2d", "Tabla 2D"), g.tabActiva == 0 && !g.triViewActive)
 		addChk(idMenuGrafica2D, tr("tab_g2d", "Gráfica 2D"), g.tabActiva == 1 && !g.triViewActive)
 		addChk(idMenuSup3D, tr("tab_3d", "Vista 3D"), g.tabActiva == 2 && !g.triViewActive)
@@ -423,6 +424,14 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		addChk(idMenuRawPhys, "Physical (Phys)", g.viewPhys)
 		addChk(idMenuViewPct, tr("view_pct_diff", "Difference % (Percent)"), g.viewDiffMode == 1)
 		addChk(idMenuViewDelta, tr("view_delta_diff", "Difference Δ (Delta)"), g.viewDiffMode == 2)
+		addChk(idCtxBtnViewOrig, tr("ctx_view_orig", "Ver Orig")+"\tO", g.viewOrigPreview)
+		sep()
+		addChk(idMenuBg2D3DToggle, tr("m_bg2d3d_toggle", "Fondo 2D/3D visible")+"\tB", bg2D3DEnabled(g))
+		add(idMenuBg2D3DCustom, tr("m_bg2d3d_custom", "Cambiar imagen de fondo 2D/3D..."))
+		addChk(idMenuMapCell75, tr("ui_cell_size_lbl", "Tamaño de celda")+": 75%", normalizeMapCellScalePct(activeUIConfig.MapCellScalePct) == 75)
+		addChk(idMenuMapCell88, tr("ui_cell_size_lbl", "Tamaño de celda")+": 88%", normalizeMapCellScalePct(activeUIConfig.MapCellScalePct) == 88)
+		addChk(idMenuMapCell100, tr("ui_cell_size_lbl", "Tamaño de celda")+": 100%", normalizeMapCellScalePct(activeUIConfig.MapCellScalePct) == 100)
+		addChk(idMenuMapCell120, tr("ui_cell_size_lbl", "Tamaño de celda")+": 120%", normalizeMapCellScalePct(activeUIConfig.MapCellScalePct) == 120)
 		sep()
 		add(idMenuTextScaleUp, fmt.Sprintf("%s (%s)", tr("m_text_scale_up", "Tamaño de texto: Aumentar (+)"), formatTextScaleBadge()))
 		add(idMenuTextScaleDown, tr("m_text_scale_down", "Tamaño de texto: Reducir (-)"))
@@ -479,7 +488,7 @@ func (g *guiAppState) abrirMenuPopup(idx int) {
 		sep()
 		add(idMenuCheckUpdates, tr("m_check_updates", "Buscar actualizaciones (Binols + Motor Neuronal)..."))
 		sep()
-		add(idMenuAcercaDe, tr("about_app", "Acerca de Binols 7.2.2 (PolyForm-NC — pucho)"))
+		add(idMenuAcercaDe, tr("about_app", "Acerca de Binols 7.3.2 (PolyForm-NC — pucho)"))
 	}
 
 	g.mostrarPopupOscuro(idx, ctlID, items)
@@ -1015,7 +1024,7 @@ func (g *guiAppState) cargarInfoPanel(kind string) {
 	g.dash.infoKind = kind
 	switch kind {
 	case "guide":
-		g.dash.infoTitulo = tr("guide_title", "Guía Rápida — Binols 7.2.2")
+		g.dash.infoTitulo = tr("guide_title", "Guía Rápida — Binols 7.3.2")
 		g.dash.infoLineas = []string{
 			tr("guide_1", "1. Abrir definición (Ctrl+O): carga A2L (ASAP2), TunerPro XDF (<MATH> y ejes), WinOLS (.kp / .olc) o .zip."),
 			tr("guide_2", "2. Abrir Bin (Ctrl+B): carga .bin / .hex / .s19 / .ori / .mod o .zip con par ori+mod (Auto-Diff)."),

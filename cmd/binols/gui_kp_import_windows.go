@@ -196,7 +196,7 @@ func (g *guiAppState) abrirDialogoImportarKPPro(initialPath string) {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("kp_dlg_title", "Importador Pro de Map Pack (.kp / .ols)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("kp_dlg_title", "Importador Pro de Map Pack (.kp / .ols)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

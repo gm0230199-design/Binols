@@ -24,6 +24,8 @@ const (
 	idSetIconBase  = 9350 // 9350..9352 (auto, mono, color)
 	idSetBlurBase  = 9360 // 9360..9363 (off, blur, acrylic, mica)
 	idSetOpacBase  = 9370 // 9370..9374 (100, 94, 88, 82, 75)
+	idSetCellBase  = 9380 // 9380..9383 (75%, 88%, 100%, 120%)
+	idSetBgBase    = 9385 // 9385..9387 (workshop, off, custom...)
 	idSetBtnReset  = 9390
 	idSetBtnOK     = 9391
 	idSetBtnEditor = 9392
@@ -40,6 +42,9 @@ var (
 	settingsBlurLbls = [4]string{"Off", "Blur", "Acrylic", "Mica"}
 	settingsOpacVals = [5]int{100, 94, 88, 82, 75}
 	settingsOpacLbls = [5]string{"100%", "94%", "88%", "82%", "75%"}
+	settingsCellVals = [4]int{75, 88, 100, 120}
+	settingsCellLbls = [4]string{"75%", "88%", "100%", "120%"}
+	settingsBgVals   = [3]string{"workshop", "off", "custom"}
 )
 
 type settingsDialogState struct {
@@ -57,6 +62,8 @@ type settingsDialogState struct {
 	btnIcon   [3]syscall.Handle
 	btnBlur   [4]syscall.Handle
 	btnOpac   [5]syscall.Handle
+	btnCell   [4]syscall.Handle
+	btnBg     [3]syscall.Handle
 	btnReset  syscall.Handle
 	btnEditor syscall.Handle
 	btnOK     syscall.Handle
@@ -133,6 +140,12 @@ func (st *settingsDialogState) reconstruirFuentes() {
 	for _, h := range st.btnOpac {
 		applyF(h)
 	}
+	for _, h := range st.btnCell {
+		applyF(h)
+	}
+	for _, h := range st.btnBg {
+		applyF(h)
+	}
 	applyF(st.btnReset)
 	applyF(st.btnEditor)
 	applyF(st.btnOK)
@@ -167,7 +180,7 @@ func (st *settingsDialogState) layoutControls() {
 
 	// Comprimir verticalmente con elegancia si la ventana está ajustada a pantalla pequeña
 	availBody := ch - hdrH - footH - uiPx32(20)
-	needBody := 6*(cardH+gapY) + uiPx32(14) + 6*rowH
+	needBody := 6*(cardH+gapY) + uiPx32(14) + 8*rowH
 	if needBody > availBody && availBody > 240 {
 		ratio := float64(availBody) / float64(needBody)
 		cardH = int32(float64(cardH) * ratio)
@@ -200,9 +213,9 @@ func (st *settingsDialogState) layoutControls() {
 
 	divY := startY + 6*(cardH+gapY) + uiPx32(4)
 	optY := divY + uiPx32(10)
-	lblW := uiPx32(120)
-	if lblW > cw/4 {
-		lblW = cw / 4
+	lblW := uiPx32(160)
+	if lblW > cw/3 {
+		lblW = cw / 3
 	}
 	ctrlX := pad + lblW + uiPx32(8)
 	availRowW := cw - ctrlX - pad
@@ -238,11 +251,13 @@ func (st *settingsDialogState) layoutControls() {
 		}
 		return endX
 	}
-	placeRow(1, st.btnSurf[:])
-	placeRow(2, st.btnCorn[:])
-	placeRow(3, st.btnIcon[:])
-	blurEndX := placeRow(4, st.btnBlur[:])
-	placeRow(5, st.btnOpac[:])
+	placeRow(1, st.btnCell[:])
+	placeRow(2, st.btnBg[:])
+	placeRow(3, st.btnSurf[:])
+	placeRow(4, st.btnCorn[:])
+	placeRow(5, st.btnIcon[:])
+	blurEndX := placeRow(6, st.btnBlur[:])
+	placeRow(7, st.btnOpac[:])
 
 	// Pie: Reset, Editor .btheme y Aceptar
 	btnH := uiPx32(30)
@@ -290,7 +305,7 @@ func (g *guiAppState) mostrarDialogoApariencia() {
 	style := uintptr(gWSOverlappedWindow | gWSClipChildren)
 	exStyle := uintptr(0x00000100)
 	baseCW := uiPx32(940)
-	baseCH := uiPx32(536)
+	baseCH := uiPx32(604)
 	scrW, _, _ := fnGetSystemMetrics.Call(gSMCXScreen)
 	scrH, _, _ := fnGetSystemMetrics.Call(gSMCYScreen)
 	if int32(scrW) > 400 && baseCW > int32(scrW)-60 {
@@ -365,6 +380,17 @@ func (g *guiAppState) mostrarDialogoApariencia() {
 	}
 	for i, lbl := range settingsOpacLbls {
 		st.btnOpac[i] = mkBtn(lbl, uintptr(idSetOpacBase+i))
+	}
+	for i, lbl := range settingsCellLbls {
+		st.btnCell[i] = mkBtn(lbl, uintptr(idSetCellBase+i))
+	}
+	bgLbls := [3]string{
+		tr("bg2d3d_workshop", "Workshop"),
+		tr("bg2d3d_off", "Off"),
+		tr("bg2d3d_custom", "Custom..."),
+	}
+	for i, lbl := range bgLbls {
+		st.btnBg[i] = mkBtn(lbl, uintptr(idSetBgBase+i))
 	}
 	st.btnReset = mkBtn("Reset", idSetBtnReset)
 	st.btnEditor = mkBtn(tr("te_btn_open_short", "Editor .btheme..."), idSetBtnEditor)
@@ -469,16 +495,18 @@ func settingsDialogWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 			rowH := st.rowH
 			segH := st.segH
 			lblR := st.ctrlX - uiPx32(6)
-			drawTextAt(hdc, st.fontLbl, tr("ui_text_size_lbl", "Tamaño de texto"), pad, optY, lblR, optY+segH, th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
-			drawTextAt(hdc, st.fontLbl, "Surface", pad, optY+rowH, lblR, optY+rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
-			drawTextAt(hdc, st.fontLbl, "Corners", pad, optY+2*rowH, lblR, optY+2*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
-			drawTextAt(hdc, st.fontLbl, "Icons", pad, optY+3*rowH, lblR, optY+3*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
-			drawTextAt(hdc, st.fontLbl, "Blur", pad, optY+4*rowH, lblR, optY+4*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
-			drawTextAt(hdc, st.fontLbl, "Opacity", pad, optY+5*rowH, lblR, optY+5*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
+			drawTextAt(hdc, st.fontLbl, tr("ui_text_size_lbl", "Tamaño de texto"), pad, optY, lblR, optY+segH, th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, tr("ui_cell_size_lbl", "Tamaño de celda"), pad, optY+rowH, lblR, optY+rowH+segH, th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, tr("ui_bg2d3d_lbl", "Fondo 2D/3D"), pad, optY+2*rowH, lblR, optY+2*rowH+segH, th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, "Surface", pad, optY+3*rowH, lblR, optY+3*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, "Corners", pad, optY+4*rowH, lblR, optY+4*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, "Icons", pad, optY+5*rowH, lblR, optY+5*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, "Blur", pad, optY+6*rowH, lblR, optY+6*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			drawTextAt(hdc, st.fontLbl, "Opacity", pad, optY+7*rowH, lblR, optY+7*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 
 			// Nota discreta a la derecha de Blur indicando que 3D siempre es 100% opaco
 			if st.blurX2 < w-pad-40 {
-				drawTextAt(hdc, st.fontBtn, "(3D: 100% solid)", st.blurX2, optY+4*rowH, w-pad, optY+4*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+				drawTextAt(hdc, st.fontBtn, "(3D: 100% solid)", st.blurX2, optY+6*rowH, w-pad, optY+6*rowH+segH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 			}
 
 			// Info de configuración activa en el pie (incluye escala de texto real)
@@ -521,6 +549,14 @@ func settingsDialogWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 			isActive = activeUIConfig.BackdropMode == settingsBlurVals[id-idSetBlurBase]
 		} else if id >= idSetOpacBase && int(id-idSetOpacBase) < len(settingsOpacVals) {
 			isActive = activeUIConfig.OpacityPct == settingsOpacVals[id-idSetOpacBase]
+		} else if id >= idSetCellBase && int(id-idSetCellBase) < len(settingsCellVals) {
+			isActive = normalizeMapCellScalePct(activeUIConfig.MapCellScalePct) == settingsCellVals[id-idSetCellBase]
+		} else if id >= idSetBgBase && int(id-idSetBgBase) < len(settingsBgVals) {
+			curBg := activeUIConfig.Bg2D3DMode
+			if curBg == "" {
+				curBg = "workshop"
+			}
+			isActive = curBg == settingsBgVals[id-idSetBgBase]
 		}
 
 		bgClean := th.Bg
@@ -611,17 +647,46 @@ func settingsDialogWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 			}
 			st.refrescarEnVivo(false)
 			return 0
+		case id >= idSetCellBase && int(id-idSetCellBase) < len(settingsCellVals):
+			activeUIConfig.MapCellScalePct = settingsCellVals[id-idSetCellBase]
+			st.refrescarEnVivo(false)
+			if st.app != nil && st.app.canvas != 0 {
+				fnInvalidateRect.Call(uintptr(st.app.canvas), 0, 0)
+			}
+			return 0
+		case id >= idSetBgBase && int(id-idSetBgBase) < len(settingsBgVals):
+			mode := settingsBgVals[id-idSetBgBase]
+			if mode == "custom" && st.app != nil {
+				st.app.seleccionarImagenFondo2D3D()
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				return 0
+			}
+			if st.app != nil {
+				st.app.aplicarFondo2D3D(mode, "")
+			} else {
+				activeUIConfig.Bg2D3DMode = mode
+				invalidateWorkshopBgCache()
+				saveUIConfig()
+			}
+			st.refrescarEnVivo(false)
+			return 0
 		case id == idSetBtnReset:
 			activeThemeID = "omarchy"
 			activeUIConfig = uiConfig{
-				ThemeID:      "omarchy",
-				SurfaceStyle: "auto",
-				CornerMode:   "auto",
-				IconMode:     "auto",
-				BackdropMode: "off",
-				OpacityPct:   100,
-				TextScalePct: 0,
+				ThemeID:         "omarchy",
+				SurfaceStyle:    "auto",
+				CornerMode:      "auto",
+				IconMode:        "auto",
+				BackdropMode:    "off",
+				OpacityPct:      100,
+				TextScalePct:    0,
+				Bg2D3DMode:      "workshop",
+				MapCellScalePct: 100,
 			}
+			if st.app != nil {
+				st.app.hideWorkshopBg3D = false
+			}
+			invalidateWorkshopBgCache()
 			st.refrescarEnVivo(true)
 			return 0
 		case id == idSetBtnEditor:

@@ -127,7 +127,7 @@ func (g *guiAppState) abrirDialogoSliderEdit() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("sld_dlg_title", "Interactive SliderEdit (Live 2D/3D Preview)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("sld_dlg_title", "Interactive SliderEdit (Live 2D/3D Preview)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -578,7 +578,7 @@ func (g *guiAppState) abrirDialogoBulkEdit() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("blk_dlg_title", "Multi-Map Bulk Edit (Atomic Transaction)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("blk_dlg_title", "Multi-Map Bulk Edit (Atomic Transaction)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

@@ -739,7 +739,12 @@ func (dlg *dtcDialogState) pintar(hdc syscall.Handle, cw, ch int32) {
 	}
 	sumTxt := fmt.Sprintf(tr("dtc_summary_fmt", "Total: %d  |  Active: %d  |  Disabled: %d  |  Modified: %d  |  %s (%s)"),
 		sum.Total, sum.Active, sum.Disabled, sum.Modified, fam, src)
-	drawTextAt(hdc, dlg.parent.fontMono, sumTxt, sr.Left+10, sr.Top, sr.Right-10, sr.Bottom,
+	sumFont := dlg.parent.fontUI
+	if dlg.parent.medirTextoUI(sumTxt) > (sr.Right-sr.Left-20) {
+		sumTxt = fmt.Sprintf("Total:%d | ON:%d | OFF:%d | Mod:%d | %s [%s]",
+			sum.Total, sum.Active, sum.Disabled, sum.Modified, fam, src)
+	}
+	drawTextAt(hdc, sumFont, sumTxt, sr.Left+10, sr.Top, sr.Right-10, sr.Bottom,
 		th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
 
 	// Lista de DTCs

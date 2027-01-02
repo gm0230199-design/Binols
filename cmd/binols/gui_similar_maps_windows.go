@@ -89,7 +89,7 @@ func (g *guiAppState) abrirDialogoMapasGemelosROM() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("twin_dlg_title", "Same-ROM Twin Map Finder (Structural Fingerprint)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("twin_dlg_title", "Same-ROM Twin Map Finder (Structural Fingerprint)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

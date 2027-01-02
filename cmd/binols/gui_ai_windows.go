@@ -647,7 +647,7 @@ func (g *guiAppState) abrirDialogoAsistenteIA() {
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0, uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr(tr("ai_title", "Asistente IA — Binols 7.2.2")))),
+		uintptr(unsafe.Pointer(utf16Ptr(tr("ai_title", "Asistente IA — Binols 7.3.2")))),
 		gWSOverlappedWindow|gWSVisible,
 		uintptr(dx), uintptr(dy), uintptr(dw), uintptr(dh),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -922,7 +922,7 @@ func (st *aiAssistantDlgState) refreshI18n() {
 	if st == nil || st.hwnd == 0 {
 		return
 	}
-	setCtrlText(st.hwnd, tr("ai_title", "Asistente IA — Binols 7.2.2"))
+	setCtrlText(st.hwnd, tr("ai_title", "Asistente IA — Binols 7.3.2"))
 	setCtrlText(st.btnTierLocal, tr("ai_tier_local", "Local"))
 	setCtrlText(st.btnTierFree, tr("ai_tier_free", "Gratuito"))
 	setCtrlText(st.btnTierPaid, tr("ai_tier_paid", "Pago"))
@@ -954,7 +954,7 @@ func (st *neuralPacksDlgState) refreshI18n() {
 	if st == nil || st.hwnd == 0 {
 		return
 	}
-	setCtrlText(st.hwnd, tr("nn_title", "Motor Neuronal & Packs (.bpack) — Binols 7.2.2"))
+	setCtrlText(st.hwnd, tr("nn_title", "Motor Neuronal & Packs (.bpack) — Binols 7.3.2"))
 	setCtrlText(st.lblStatus, st.formatNeuralStatus())
 	setCtrlText(st.lblAuto, tr("nn_auto_connected", "✓ Conectado en automático a BinECU — clave oficial Ed25519 y aprendizaje LoRA activos de fábrica."))
 	setCtrlText(st.btnCheck, tr("nn_btn_check", "Buscar actualización"))
@@ -971,7 +971,7 @@ func (st *aiConfigDlgState) refreshI18n() {
 	if st == nil || st.hwnd == 0 {
 		return
 	}
-	setCtrlText(st.hwnd, tr("ai_cfg_title", "Configuración IA (Local / BYOK) — Binols 7.2.2"))
+	setCtrlText(st.hwnd, tr("ai_cfg_title", "Configuración IA (Local / BYOK) — Binols 7.3.2"))
 	setCtrlText(st.btnEnable, tr("ai_cfg_enabled_easy", "Asistente IA activo"))
 	setCtrlText(st.btnDetect, tr("ai_btn_autodetect", "Autodetectar local"))
 	setCtrlText(st.lblProv, tr("ai_cfg_provider", "Proveedor:"))
@@ -1713,7 +1713,7 @@ func guiAIAssistantWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 			}
 			ans := mostrarConfirmacionOscura(
 				hwnd,
-				tr("ai_title", "Asistente IA — Binols 7.2.2"),
+				tr("ai_title", "Asistente IA — Binols 7.3.2"),
 				tr("ai_confirm_apply_h", "Confirmar propuestas IA"),
 				fmt.Sprintf(tr("ai_confirm_apply_b", "Se aplicarán %d acción(es) DAMOS y %d acción(es) BIN.\nPodrás revertir el lote con 'Deshacer lote IA'.\n¿Deseas continuar?"), validD, validB),
 				tr("ai_btn_apply_confirm", "Aplicar"),
@@ -1815,7 +1815,7 @@ func (g *guiAppState) abrirDialogoConfigIA() {
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0, uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr(tr("ai_cfg_title", "Configuración IA (Local / BYOK) — Binols 7.2.2")))),
+		uintptr(unsafe.Pointer(utf16Ptr(tr("ai_cfg_title", "Configuración IA (Local / BYOK) — Binols 7.3.2")))),
 		uintptr(style),
 		uintptr(dx), uintptr(dy), uintptr(dw), uintptr(dh),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -2501,7 +2501,7 @@ func (g *guiAppState) abrirDialogoMotorNeuronal() {
 
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0, uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr(tr("nn_title", "Motor Neuronal & Packs (.bpack) — Binols 7.2.2")))),
+		uintptr(unsafe.Pointer(utf16Ptr(tr("nn_title", "Motor Neuronal & Packs (.bpack) — Binols 7.3.2")))),
 		gWSOverlappedWindow|gWSVisible,
 		uintptr(dx), uintptr(dy), uintptr(dw), uintptr(dh),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

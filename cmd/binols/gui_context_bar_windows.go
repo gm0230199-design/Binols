@@ -103,6 +103,9 @@ func (g *guiAppState) sincronizarBarraContextoInline() {
 		setCtrlText(g.btnCtxViewOrig, lblOrig)
 		fnInvalidateRect.Call(uintptr(g.btnCtxViewOrig), 0, 1)
 	}
+	if g.btnViewOrigTop != 0 {
+		fnInvalidateRect.Call(uintptr(g.btnViewOrigTop), 0, 1)
+	}
 }
 
 func (g *guiAppState) actualizarTextosBarraContexto() {
@@ -140,9 +143,9 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 	newW := uiPx(56)
 	cmpW := uiPx(148)
 	origW := uiPx(98)
-	lblW := uiPx(38)
+	lblW := uiPx(44)
 	edtW := uiPx(100)
-	goW := uiPx(36)
+	goW := uiPx(38)
 	gap := 4
 
 	if compact {
@@ -150,9 +153,9 @@ func (g *guiAppState) posicionarBarraContextoInline(rightX, ctxY, rightW int) {
 		newW = uiPx(46)
 		cmpW = uiPx(110)
 		origW = uiPx(82)
-		lblW = uiPx(34)
+		lblW = uiPx(40)
 		edtW = uiPx(72)
-		goW = uiPx(32)
+		goW = uiPx(34)
 	}
 	// Ajuste proporcional si el ancho sigue apretado
 	need := verW + newW + cmpW + origW + lblW + edtW + goW + gap*6

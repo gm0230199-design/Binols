@@ -179,7 +179,7 @@ func (g *guiAppState) abrirDialogoCatalogoVehiculos() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("vdb_dlg_title", "Catálogo de Vehículos, Motores y ECUs")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("vdb_dlg_title", "Catálogo de Vehículos, Motores y ECUs")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(owner), 0, uintptr(g.hInst), 0,

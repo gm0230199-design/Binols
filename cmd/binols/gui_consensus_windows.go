@@ -114,7 +114,7 @@ func (g *guiAppState) abrirDialogoConsensoLEGION() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("con_dlg_title", "Local Library TwinFinder & LEGION Consensus Miner -> Neural v3")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("con_dlg_title", "Local Library TwinFinder & LEGION Consensus Miner -> Neural v3")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

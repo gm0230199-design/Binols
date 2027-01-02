@@ -1,6 +1,6 @@
 //go:build windows
 
-// Main Win32 native GUI controller for Binols 7.3.1:
+// Main Win32 native GUI controller for Binols 7.3.2:
 // manages window lifecycle, layout, native menus, keyboard shortcuts,
 // saturation-clamped cell editing, atomic file saving with .bak backups,
 // unsaved-changes close confirmation, and asynchronous checksum scanning.
@@ -206,6 +206,7 @@ const (
 	idMenuMotor3D        = 1208
 	idMenuDetectarMapas  = 1209
 	idMenuCargarPluginCS = 1210
+	idMenuToggle2D3D     = 1740
 
 	idMenuBit8    = 1251
 	idMenuBit16   = 1252
@@ -219,12 +220,19 @@ const (
 	idMenuRawPhys = 1260
 	idMenuBin2D   = 1261
 	idMenuPrev3D  = 1262
-	idMenuMapProp    = 1263
-	idMenuMarkMap    = 1264
-	idMenuExpXDF     = 1265
-	idMenuViewPct    = 1266
-	idMenuViewDelta  = 1267
-	idMenuDiffOffset = 1268
+	idMenuMapProp        = 1263
+	idMenuMarkMap        = 1264
+	idMenuExpXDF         = 1265
+	idMenuViewPct        = 1266
+	idMenuViewDelta      = 1267
+	idMenuDiffOffset     = 1268
+	idMenuBg2D3DToggle   = 1741
+	idMenuBg2D3DCustom   = 1742
+	idMenuBg2D3DWorkshop = 1743
+	idMenuMapCell75      = 1744
+	idMenuMapCell88      = 1745
+	idMenuMapCell100     = 1746
+	idMenuMapCell120     = 1747
 
 	idMenuHwInfo   = 1300
 	idMenuAyuda    = 1301
@@ -381,9 +389,10 @@ type iconCacheEntry struct {
 type guiAppState struct {
 	hwnd         syscall.Handle
 	hInst        syscall.Handle
-	fontUI       syscall.Handle
-	fontMono     syscall.Handle
-	fontTitle    syscall.Handle
+	fontUI          syscall.Handle
+	fontMono        syscall.Handle
+	fontCellCompact syscall.Handle
+	fontTitle       syscall.Handle
 	fontKPI      syscall.Handle
 	fontBold     syscall.Handle
 	brushBg      syscall.Handle
@@ -409,21 +418,23 @@ type guiAppState struct {
 	btnHiLo   syscall.Handle
 	btnHex    syscall.Handle
 	btnDec    syscall.Handle
-	btnSigned    syscall.Handle
-	btnPhys      syscall.Handle
-	btnDiffPct   syscall.Handle
-	btnDiffDelta syscall.Handle
-	btnBin2D     syscall.Handle
-	btnPrev3D    syscall.Handle
+	btnSigned      syscall.Handle
+	btnPhys        syscall.Handle
+	btnDiffPct     syscall.Handle
+	btnDiffDelta   syscall.Handle
+	btnViewOrigTop syscall.Handle
+	btnBin2D       syscall.Handle
+	btnPrev3D      syscall.Handle
 
 	// Banda 2: barra de herramientas con iconos reales embebidos
-	btnAbrirA2L  syscall.Handle
-	btnAbrirBin  syscall.Handle
-	btnGuardar   syscall.Handle
-	btnHexdump   syscall.Handle
-	btnMapa2D    syscall.Handle
-	btnGrafica2D syscall.Handle
-	btnSup3D     syscall.Handle
+	btnAbrirA2L   syscall.Handle
+	btnAbrirBin   syscall.Handle
+	btnGuardar    syscall.Handle
+	btnToggle2D3D syscall.Handle
+	btnHexdump    syscall.Handle
+	btnMapa2D     syscall.Handle
+	btnGrafica2D  syscall.Handle
+	btnSup3D      syscall.Handle
 	btnVerificar syscall.Handle
 	btnChecksums syscall.Handle
 	btnQuickFix  syscall.Handle
@@ -559,6 +570,7 @@ type guiAppState struct {
 	tabActiva   int // 0=Tabla 2D+Calor, 1=Grafica 2D, 2=Superficie 3D, 3=Hexdump, 4=Proyecto, 5=Verificacion, 6=Checksums, 7=QuickFix
 
 	filtradas    []int
+	listModCache map[int]bool
 	listSelIdx   int
 	listHoverIdx int
 	listScroll   int
@@ -660,6 +672,12 @@ type guiAppState struct {
 	chart2DHoverCol  int
 	chart2DHoverX    int32
 	chart2DHoverY    int32
+	chart2DCols      int
+	chart2DRows      int
+	hover3DOn        bool
+	hover3DRow       int
+	hover3DCol       int
+	last2DTab        int
 	dragEditAddr     uint64
 	dragEditAntes    []byte
 	dragEditCells    []dragCellOrig
@@ -992,6 +1010,10 @@ func (g *guiAppState) botonActivo(id uint32) bool {
 		return g.viewDiffMode == 1
 	case idMenuViewDelta:
 		return g.viewDiffMode == 2
+	case idCtxBtnViewOrig:
+		return g.viewOrigPreview
+	case idMenuToggle2D3D:
+		return g.tabActiva == 2
 	case idMenuBin2D:
 		return g.viewBin2D && g.tabActiva == 1
 	case idMenuPrev3D:
@@ -1116,7 +1138,7 @@ func (g *guiAppState) crearMenuNativo() syscall.Handle {
 
 	hAyu, _, _ := fnCreatePopupMenu.Call()
 	fnAppendMenuW.Call(hAyu, gMFString, idMenuAyuda, uintptr(unsafe.Pointer(utf16Ptr("&Guia rapida"))))
-	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.3.1"))))
+	fnAppendMenuW.Call(hAyu, gMFString, idMenuAcercaDe, uintptr(unsafe.Pointer(utf16Ptr("&Acerca de Binols 7.3.2"))))
 
 	fnAppendMenuW.Call(hBar, gMFPopup, hProy, uintptr(unsafe.Pointer(utf16Ptr("&Proyecto"))))
 	fnAppendMenuW.Call(hBar, gMFPopup, hEdit, uintptr(unsafe.Pointer(utf16Ptr("&Editar"))))
@@ -1162,17 +1184,15 @@ func (g *guiAppState) crearControles() {
 	g.btnPhys = g.mkCtrl(0, "BUTTON", "Phys", btnStyle, idMenuRawPhys, g.fontUI)
 	g.btnDiffPct = g.mkCtrl(0, "BUTTON", "%", btnStyle, idMenuViewPct, g.fontUI)
 	g.btnDiffDelta = g.mkCtrl(0, "BUTTON", "Δ", btnStyle, idMenuViewDelta, g.fontUI)
+	g.btnViewOrigTop = g.mkCtrl(0, "BUTTON", "Orig", btnStyle, idCtxBtnViewOrig, g.fontUI)
 	g.btnBin2D = g.mkCtrl(0, "BUTTON", "2D Bin", btnStyle, idMenuBin2D, g.fontUI)
 	g.btnPrev3D = g.mkCtrl(0, "BUTTON", "Prev 3D", btnStyle, idMenuPrev3D, g.fontUI)
 
-	// Banda 2: Acciones con iconos reales embebidos
+	// Banda 2: Acciones con iconos reales embebidos (con botón único 2D ⇄ 3D sin duplicar las pestañas de abajo)
 	g.btnAbrirA2L = g.mkCtrl(0, "BUTTON", tr("open_a2l", "Abrir A2L"), btnStyle, idMenuAbrirA2L, g.fontUI)
 	g.btnAbrirBin = g.mkCtrl(0, "BUTTON", tr("open_bin", "Abrir Bin"), btnStyle, idMenuAbrirBin, g.fontUI)
 	g.btnGuardar = g.mkCtrl(0, "BUTTON", tr("save", "Guardar"), btnStyle, idMenuGuardarBin, g.fontUI)
-	g.btnMapa2D = g.mkCtrl(0, "BUTTON", tr("tab_2d", "Tabla 2D"), btnStyle, idMenuMapa2D, g.fontUI)
-	g.btnGrafica2D = g.mkCtrl(0, "BUTTON", tr("tab_g2d", "Gráfica 2D"), btnStyle, idMenuGrafica2D, g.fontUI)
-	g.btnSup3D = g.mkCtrl(0, "BUTTON", "3D", btnStyle, idMenuSup3D, g.fontUI)
-	g.btnHexdump = g.mkCtrl(0, "BUTTON", tr("tab_hex", "Hexdump"), btnStyle, idMenuHexdump, g.fontUI)
+	g.btnToggle2D3D = g.mkCtrl(0, "BUTTON", "2D ⇄ 3D", btnStyle, idMenuToggle2D3D, g.fontUI)
 	g.btnVerificar = g.mkCtrl(0, "BUTTON", tr("tab_ver", "Verificar"), btnStyle, idMenuVerificar, g.fontUI)
 	g.btnChecksums = g.mkCtrl(0, "BUTTON", tr("tab_cs", "Checksums"), btnStyle, idMenuChecksums, g.fontUI)
 	g.btnQuickFix = g.mkCtrl(0, "BUTTON", tr("tab_qf", "QuickFix"), btnStyle, idMenuQuickFix, g.fontUI)
@@ -1270,7 +1290,7 @@ func (g *guiAppState) layout() {
 		{g.btn8Bit, uiPx(40), 4}, {g.btn16Bit, uiPx(42), 4}, {g.btn32Bit, uiPx(42), 4}, {g.btnFloat, uiPx(44), uiPx(10)},
 		{g.btnLoHi, uiPx(56), 4}, {g.btnHiLo, uiPx(56), uiPx(10)},
 		{g.btnHex, uiPx(44), 4}, {g.btnDec, uiPx(48), 4}, {g.btnSigned, uiPx(48), uiPx(10)},
-		{g.btnPhys, uiPx(58), 4}, {g.btnDiffPct, uiPx(40), 4}, {g.btnDiffDelta, uiPx(40), uiPx(10)},
+		{g.btnPhys, uiPx(58), 4}, {g.btnDiffPct, uiPx(40), 4}, {g.btnDiffDelta, uiPx(40), 4}, {g.btnViewOrigTop, uiPx(52), uiPx(10)},
 		{g.btnBin2D, uiPx(74), 4}, {g.btnPrev3D, uiPx(82), 4},
 	}
 	b1TotalW, b1Gaps := 0, 0
@@ -1315,7 +1335,7 @@ func (g *guiAppState) layout() {
 	}
 	band2 := []band2Item{
 		{g.btnAbrirA2L, 3, 0}, {g.btnAbrirBin, 3, 0}, {g.btnGuardar, 7, 0},
-		{g.btnMapa2D, 3, 0}, {g.btnGrafica2D, 3, 0}, {g.btnSup3D, 3, 0}, {g.btnHexdump, 7, 0},
+		{g.btnToggle2D3D, 7, 0},
 		{g.btnVerificar, 3, 0}, {g.btnChecksums, 3, 0}, {g.btnQuickFix, 3, 0}, {g.btnDTC, 3, 0}, {g.btnModules, 7, 0}, {g.btnCSV, 7, 0},
 		{g.btnAI, 3, 0}, {g.btnNeural, 0, 0},
 	}
@@ -1339,13 +1359,13 @@ func (g *guiAppState) layout() {
 				}
 			}
 		}
-		padIcon := uiPx(38)
-		if padIcon < 38 {
-			padIcon = 38
+		padIcon := uiPx(52)
+		if padIcon < 52 {
+			padIcon = 52
 		}
 		bw := tw + padIcon // icono + separación + holgura DPI/auditor exacta
-		if bw < uiPx(58) {
-			bw = uiPx(58)
+		if bw < uiPx(66) {
+			bw = uiPx(66)
 		}
 		band2[i].w = bw
 		totalW += bw
@@ -1595,6 +1615,12 @@ func (g *guiAppState) seleccionarTab(idx int) {
 	}
 	prevTab := g.tabActiva
 	prev3D := prevTab == 2
+	if idx == 0 || idx == 1 {
+		g.last2DTab = idx
+	}
+	if idx != 2 {
+		g.hover3DOn = false
+	}
 	// Sincronización de cursor al saltar desde Tabla 2D / Gráfica / 3D hacia Hexdump o 2D Bin
 	if prevTab <= 2 && idx == 3 && g.img != nil {
 		if a, _, ok := g.offsetCeldaSeleccionada(); ok {
@@ -1624,7 +1650,7 @@ func (g *guiAppState) seleccionarTab(idx int) {
 	for i := 0; i < 8; i++ {
 		fnInvalidateRect.Call(uintptr(g.tabBtns[i]), 0, 1)
 	}
-	for _, h := range []syscall.Handle{g.btnMapa2D, g.btnGrafica2D, g.btnSup3D, g.btnHexdump, g.btnBin2D, g.btnPrev3D, g.btnVerificar, g.btnChecksums, g.btnQuickFix} {
+	for _, h := range []syscall.Handle{g.btnToggle2D3D, g.btnMapa2D, g.btnGrafica2D, g.btnSup3D, g.btnHexdump, g.btnBin2D, g.btnPrev3D, g.btnVerificar, g.btnChecksums, g.btnQuickFix} {
 		if h != 0 {
 			fnInvalidateRect.Call(uintptr(h), 0, 1)
 		}
@@ -1680,7 +1706,7 @@ func (g *guiAppState) modoVistaTexto() string {
 }
 
 func (g *guiAppState) actualizarTituloYEstado(msg string) {
-	partes := []string{"Binols 7.3.1"}
+	partes := []string{"Binols 7.3.2"}
 	if g.a2lPath != "" {
 		partes = append(partes, filepath.Base(g.a2lPath))
 	}
@@ -1701,11 +1727,97 @@ func (g *guiAppState) actualizarTituloYEstado(msg string) {
 	if g.btnGuardar != 0 {
 		fnInvalidateRect.Call(uintptr(g.btnGuardar), 0, 1)
 	}
+	g.invalidarCacheModificadosLista()
 	g.sincronizarPestanaActivaBarra()
+}
+
+func (g *guiAppState) invalidarCacheModificadosLista() {
+	if g != nil {
+		g.listModCache = nil
+	}
+}
+
+func (g *guiAppState) mapaModificadoEnLista(ci int) bool {
+	if g == nil || g.ecu == nil || g.img == nil || len(g.imgOrig) == 0 || ci < 0 || ci >= len(g.ecu.Caracteristicas) {
+		return false
+	}
+	if g.listModCache == nil {
+		g.listModCache = make(map[int]bool, 64)
+	}
+	if v, ok := g.listModCache[ci]; ok {
+		return v
+	}
+	v := g.mapaTieneModificaciones(&g.ecu.Caracteristicas[ci])
+	g.listModCache[ci] = v
+	return v
+}
+
+func (g *guiAppState) toggleVista2D3D() {
+	if g == nil {
+		return
+	}
+	if g.tabActiva == 2 {
+		dst := g.last2DTab
+		if dst != 0 && dst != 1 {
+			dst = 0
+		}
+		g.seleccionarTab(dst)
+		return
+	}
+	if g.tabActiva == 0 || g.tabActiva == 1 {
+		g.last2DTab = g.tabActiva
+	}
+	g.seleccionarTab(2)
+}
+
+func (g *guiAppState) aplicarFondo2D3D(mode, customPath string) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "off" && mode != "custom" {
+		mode = "workshop"
+	}
+	activeUIConfig.Bg2D3DMode = mode
+	if mode == "custom" && strings.TrimSpace(customPath) != "" {
+		activeUIConfig.Bg2D3DImagePath = customPath
+	}
+	g.hideWorkshopBg3D = mode == "off"
+	invalidateWorkshopBgCache()
+	saveUIConfig()
+	if g.canvas != 0 {
+		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+	}
+	lbl := tr("bg2d3d_workshop", "Workshop")
+	if mode == "off" {
+		lbl = tr("bg2d3d_off", "Off")
+	} else if mode == "custom" {
+		lbl = filepath.Base(activeUIConfig.Bg2D3DImagePath)
+	}
+	g.actualizarTituloYEstado(fmt.Sprintf("%s: %s", tr("ui_bg2d3d_lbl", "Fondo 2D/3D"), lbl))
+}
+
+func (g *guiAppState) seleccionarImagenFondo2D3D() {
+	flt := makeFilterUTF16(
+		tr("flt_images", "Images (*.png;*.jpg;*.jpeg)"), "*.png;*.jpg;*.jpeg",
+		tr("flt_all", "All Files (*.*)"), "*.*",
+	)
+	if p, ok := dialogAbrirArchivo(g.hwnd, tr("dlg_select_bg_img", "Select custom 2D/3D background image"), flt); ok {
+		g.aplicarFondo2D3D("custom", p)
+	}
+}
+
+func (g *guiAppState) aplicarTamanoCeldaMapa(pct int) {
+	activeUIConfig.MapCellScalePct = normalizeMapCellScalePct(pct)
+	saveUIConfig()
+	if g != nil {
+		if g.canvas != 0 {
+			fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
+		}
+		g.actualizarTituloYEstado(fmt.Sprintf("%s: %d%%", tr("ui_cell_size_lbl", "Tamaño de celda"), activeUIConfig.MapCellScalePct))
+	}
 }
 
 func (g *guiAppState) refrescarLista() {
 	g.filtradas = nil
+	g.listModCache = nil
 	g.listScroll = 0
 	// Soporte de salto directo a dirección (0x...) y búsqueda de bytes (hex:AA BB CC) en Hexdump
 	qRaw := strings.TrimSpace(getCtrlText(g.edtFiltro))
@@ -1862,8 +1974,9 @@ func (g *guiAppState) cargarA2L(ruta string) {
 	if ext == ".kp" || ext == ".olc" {
 		ecu, resumen, err := binols.LeerArchivoPropietario(ruta, nil)
 		if err != nil {
-			setCtrlText(g.edtDetalle, fmt.Sprintf("Error al abrir %s:\n%v", strings.ToUpper(ext), err))
-			g.actualizarTituloYEstado("Error al abrir " + strings.ToUpper(ext))
+			errMsg := fmt.Sprintf(tr("err_open_fmt", "Error opening %s"), strings.ToUpper(ext))
+			setCtrlText(g.edtDetalle, fmt.Sprintf("%s:\n%v", errMsg, err))
+			g.actualizarTituloYEstado(errMsg)
 			return
 		}
 		if ecu != nil {
@@ -1897,8 +2010,9 @@ func (g *guiAppState) cargarA2L(ruta string) {
 	if ext == ".xdf" {
 		ecu, err := binols.LeerXDF(ruta)
 		if err != nil {
-			setCtrlText(g.edtDetalle, fmt.Sprintf("Error al abrir XDF:\n%v", err))
-			g.actualizarTituloYEstado("Error al abrir XDF")
+			errMsg := fmt.Sprintf(tr("err_open_fmt", "Error opening %s"), "XDF")
+			setCtrlText(g.edtDetalle, fmt.Sprintf("%s:\n%v", errMsg, err))
+			g.actualizarTituloYEstado(errMsg)
 			return
 		}
 		g.a2lPath = ruta
@@ -2170,7 +2284,7 @@ func (g *guiAppState) cargarDesdeZIP(rutaZip string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(rutaZip)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.3.1 — ZIP", "ZIP", msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.3.2 — ZIP", "ZIP", msg)
 			if !ok {
 				g.actualizarTituloYEstado("ZIP")
 				return
@@ -2187,8 +2301,9 @@ func (g *guiAppState) cargarDesdeZIP(rutaZip string) {
 		}
 	}
 	if err != nil {
-		setCtrlText(g.edtDetalle, fmt.Sprintf("Error al abrir ZIP:\n%v", err))
-		g.actualizarTituloYEstado("Error al abrir ZIP")
+		errMsg := fmt.Sprintf(tr("err_open_fmt", "Error opening %s"), "ZIP")
+		setCtrlText(g.edtDetalle, fmt.Sprintf("%s:\n%v", errMsg, err))
+		g.actualizarTituloYEstado(errMsg)
 		return
 	}
 	tmpDir, err := os.MkdirTemp("", "binols-zip-*")
@@ -2239,7 +2354,7 @@ func (g *guiAppState) cargarProyectoOLS(ruta string) {
 	if err != nil && errors.Is(err, binols.ErrZIPProtegido) {
 		msg := filepath.Base(ruta)
 		for {
-			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.3.1 — "+extUpper, extUpper, msg)
+			clave, ok := mostrarDialogoClaveOscuro(g.hwnd, "Binols 7.3.2 — "+extUpper, extUpper, msg)
 			if !ok {
 				g.actualizarTituloYEstado(extUpper)
 				return
@@ -2343,8 +2458,9 @@ func (g *guiAppState) cargarBinario(ruta string) {
 	}
 	img, f, err := binols.LeerImagenConFormato(ruta)
 	if err != nil {
-		setCtrlText(g.edtDetalle, fmt.Sprintf("Error al abrir binario:\n%v", err))
-		g.actualizarTituloYEstado("Error al abrir binario")
+		errMsg := fmt.Sprintf(tr("err_open_fmt", "Error opening %s"), "BIN")
+		setCtrlText(g.edtDetalle, fmt.Sprintf("%s:\n%v", errMsg, err))
+		g.actualizarTituloYEstado(errMsg)
 		return
 	}
 	registrarArchivoReciente(ruta)
@@ -2463,7 +2579,7 @@ func (g *guiAppState) origByteAt(rel int) (byte, bool) {
 
 func (g *guiAppState) mostrarResumenProyecto() {
 	var sb strings.Builder
-	sb.WriteString("=== PROYECTO BINOLS 7.3.1 ===\n")
+	sb.WriteString("=== PROYECTO BINOLS 7.3.2 ===\n")
 	if g.ecu == nil {
 		sb.WriteString("Ningún archivo A2L cargado.\nPulsa 'Abrir A2L' y 'Abrir Bin' en la barra superior para trabajar con tu ECU.\n")
 	} else {
@@ -3435,7 +3551,7 @@ func (g *guiAppState) guardarBinarioComo() {
 		defName = base + "_mod" + ext
 	}
 	flt := makeFilterUTF16(
-		tr("flt_bin_raw", "Raw Binary (*.bin)"), "*.bin",
+		tr("flt_bin_raw", "Raw Binary (*.bin;*.mpc;*.fls;*.ori;*.mod)"), "*.bin;*.mpc;*.fls;*.ori;*.mod",
 		"Intel HEX (*.hex)", "*.hex",
 		"Motorola S-Record (*.s19;*.s28;*.s29)", "*.s19;*.s28;*.s29",
 		tr("flt_all", "All Files (*.*)"), "*.*",
@@ -3543,7 +3659,7 @@ func (g *guiAppState) compararConOtroBinario() {
 		g.actualizarTituloYEstado(tr("st_open_bin_first", "Open a main binary (Ctrl+B) first."))
 		return
 	}
-	flt := makeFilterUTF16("ECU Images (*.bin;*.ori;*.mod;*.bak;*.hex;*.s19;*.s28;*.s37)", "*.bin;*.ori;*.mod;*.bak;*.hex;*.s19;*.s28;*.s37", "All (*.*)", "*.*")
+	flt := makeFilterUTF16("ECU Images (*.bin;*.mpc;*.fls;*.ori;*.mod;*.bak;*.epr;*.dec;*.read;*.hex;*.s19;*.s28;*.s37)", "*.bin;*.mpc;*.fls;*.ori;*.mod;*.bak;*.epr;*.dec;*.read;*.hex;*.s19;*.s28;*.s37", "All (*.*)", "*.*")
 	p, ok := dialogAbrirArchivo(g.hwnd, tr("cmp_bin", "Comparar con otro binario (Diff)..."), flt)
 	if !ok || p == "" {
 		return
@@ -4080,7 +4196,7 @@ func isWin32EditControl(h syscall.Handle) bool {
 }
 
 func (g *guiAppState) actualizarVista() {
-	for _, h := range []syscall.Handle{g.btn8Bit, g.btn16Bit, g.btn32Bit, g.btnFloat, g.btnLoHi, g.btnHiLo, g.btnHex, g.btnDec, g.btnSigned, g.btnPhys, g.btnDiffPct, g.btnDiffDelta, g.btnBin2D, g.btnPrev3D} {
+	for _, h := range []syscall.Handle{g.btn8Bit, g.btn16Bit, g.btn32Bit, g.btnFloat, g.btnLoHi, g.btnHiLo, g.btnHex, g.btnDec, g.btnSigned, g.btnPhys, g.btnDiffPct, g.btnDiffDelta, g.btnViewOrigTop, g.btnBin2D, g.btnPrev3D} {
 		if h != 0 {
 			fnInvalidateRect.Call(uintptr(h), 0, 1)
 		}
@@ -4428,7 +4544,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			return 0
 		case idMenuAbrirBin:
 			flt := makeFilterUTF16(
-				tr("flt_ecu_imgs", "ECU Images (*.bin;*.hex;*.s19;*.ori;*.mod;*.ols;*.olsx;*.zip)"), "*.bin;*.hex;*.s19;*.ori;*.mod;*.ols;*.olsx;*.zip",
+				tr("flt_ecu_imgs", "ECU Images (*.bin;*.mpc;*.fls;*.bak;*.hex;*.s19;*.ori;*.mod;*.epr;*.dec;*.read;*.ols;*.olsx;*.zip)"), "*.bin;*.mpc;*.fls;*.bak;*.hex;*.s19;*.ori;*.mod;*.epr;*.dec;*.read;*.ols;*.olsx;*.zip",
 				tr("flt_all", "All Files (*.*)"), "*.*",
 			)
 			if p, ok := dialogAbrirArchivo(hwnd, tr("dlg_open_bin", "Open ECU Binary Image, OLS/OLSX or ZIP"), flt); ok {
@@ -4555,6 +4671,12 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuTextScaleAuto:
 			guiApp.aplicarEscalaTextoEnVivo(0)
 			return 0
+		case idMenuTextScale75:
+			guiApp.aplicarEscalaTextoEnVivo(75)
+			return 0
+		case idMenuTextScale85:
+			guiApp.aplicarEscalaTextoEnVivo(85)
+			return 0
 		case idMenuTextScale100:
 			guiApp.aplicarEscalaTextoEnVivo(100)
 			return 0
@@ -4569,6 +4691,34 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			return 0
 		case idMenuTextScale200:
 			guiApp.aplicarEscalaTextoEnVivo(200)
+			return 0
+		case idMenuToggle2D3D:
+			guiApp.toggleVista2D3D()
+			return 0
+		case idMenuBg2D3DToggle:
+			if bg2D3DEnabled(guiApp) {
+				guiApp.aplicarFondo2D3D("off", "")
+			} else {
+				guiApp.aplicarFondo2D3D("workshop", "")
+			}
+			return 0
+		case idMenuBg2D3DWorkshop:
+			guiApp.aplicarFondo2D3D("workshop", "")
+			return 0
+		case idMenuBg2D3DCustom:
+			guiApp.seleccionarImagenFondo2D3D()
+			return 0
+		case idMenuMapCell75:
+			guiApp.aplicarTamanoCeldaMapa(75)
+			return 0
+		case idMenuMapCell88:
+			guiApp.aplicarTamanoCeldaMapa(88)
+			return 0
+		case idMenuMapCell100:
+			guiApp.aplicarTamanoCeldaMapa(100)
+			return 0
+		case idMenuMapCell120:
+			guiApp.aplicarTamanoCeldaMapa(120)
 			return 0
 		case idMenuCheckUpdates:
 			guiApp.iniciarBusquedaActualizacionesManual()
@@ -5016,8 +5166,8 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		case idMenuAcercaDe:
 			mostrarDialogoOscuro(
 				hwnd,
-				tr("about_title", "Acerca de Binols 7.3.1"),
-				"Binols 7.3.1 — Native ECU Map Editor",
+				tr("about_title", "Acerca de Binols 7.3.2"),
+				"Binols 7.3.2 — Native ECU Map Editor",
 				tr("about_body", "Editor nativo de mapas ECU para Windows x64 (Win32 oscuro, 36 idiomas, licencia PolyForm-NC 1.0 — pucho)."),
 				false,
 				false,
@@ -5032,7 +5182,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			}
 			res := mostrarDialogoOscuro(
 				hwnd,
-				tr("unsaved_title", "Binols 7.3.1 — Cambios sin guardar"),
+				tr("unsaved_title", "Binols 7.3.2 — Cambios sin guardar"),
 				tr("unsaved_heading", "Hay cambios sin guardar"),
 				fmt.Sprintf(tr("unsaved_body", "El archivo '%s' tiene modificaciones pendientes.\n¿Deseas guardar los cambios antes de salir?"), bn),
 				true,
@@ -5056,7 +5206,7 @@ func guiNativeWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			if hasDirtyTab, dirtyName := guiApp.hayOtrasPestanasSucias(); hasDirtyTab && !guiApp.dirty {
 				res := mostrarDialogoOscuro(
 					hwnd,
-					tr("unsaved_title", "Binols 7.3.1 — Cambios sin guardar"),
+					tr("unsaved_title", "Binols 7.3.2 — Cambios sin guardar"),
 					tr("unsaved_heading", "Hay cambios sin guardar"),
 					fmt.Sprintf(tr("ws_exit_dirty_tabs", "La pestaña '%s' tiene cambios sin guardar.\n¿Salir igualmente descartando cambios?"), dirtyName),
 					true,
@@ -5146,6 +5296,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 
 	fUI := uintptr(crearFuenteUI(14, 500))
 	fMono := uintptr(crearFuenteMono(13, 400))
+	fCellCmp := uintptr(crearFuenteUI(11, 500))
 	defer func() {
 		for _, h := range []uintptr{bBg, bPanel, bBtn, bBtnDown, bAccent, bBorder, bBlack, bEd} {
 			if h != 0 {
@@ -5153,13 +5304,13 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 			}
 		}
 		if guiApp != nil {
-			for _, fh := range []syscall.Handle{guiApp.fontUI, guiApp.fontMono, guiApp.fontListUI, guiApp.fontListMono} {
+			for _, fh := range []syscall.Handle{guiApp.fontUI, guiApp.fontMono, guiApp.fontCellCompact, guiApp.fontListUI, guiApp.fontListMono} {
 				if fh != 0 {
 					fnDeleteObject.Call(uintptr(fh))
 				}
 			}
 		} else {
-			for _, fh := range []uintptr{fUI, fMono} {
+			for _, fh := range []uintptr{fUI, fMono, fCellCmp} {
 				if fh != 0 {
 					fnDeleteObject.Call(fh)
 				}
@@ -5242,19 +5393,22 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	guiApp = &guiAppState{
 		hInst:           syscall.Handle(hInst),
 		welcomeHoverIdx: -1,
-		fontUI:       syscall.Handle(fUI),
-		fontMono:     syscall.Handle(fMono),
-		brushBg:      syscall.Handle(bBg),
-		brushPanel:   syscall.Handle(bPanel),
-		brushBtn:     syscall.Handle(bBtn),
-		brushBtnDown: syscall.Handle(bBtnDown),
-		brushAccent:  syscall.Handle(bAccent),
-		brushBorder:  syscall.Handle(bBorder),
-		brushBlack:   syscall.Handle(bBlack),
-		brushEditor:  syscall.Handle(bEd),
-		viewBits:     8,
-		listHoverIdx: -1,
-		selCharIdx:   -1,
+		fontUI:           syscall.Handle(fUI),
+		fontMono:         syscall.Handle(fMono),
+		fontCellCompact:  syscall.Handle(fCellCmp),
+		brushBg:          syscall.Handle(bBg),
+		brushPanel:       syscall.Handle(bPanel),
+		brushBtn:         syscall.Handle(bBtn),
+		brushBtnDown:     syscall.Handle(bBtnDown),
+		brushAccent:      syscall.Handle(bAccent),
+		brushBorder:      syscall.Handle(bBorder),
+		brushBlack:       syscall.Handle(bBlack),
+		brushEditor:      syscall.Handle(bEd),
+		viewBits:         8,
+		viewPhys:         true,
+		hideWorkshopBg3D: strings.EqualFold(activeUIConfig.Bg2D3DMode, "off"),
+		listHoverIdx:     -1,
+		selCharIdx:       -1,
 		rot3DYaw:     0.65,
 		rot3DPitch:   0.58,
 		leftPanelW:   uiPx(defaultLeftW),
@@ -5279,7 +5433,7 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	hwnd, _, errCreate := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(className)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.1"))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2"))),
 		gWSOverlappedWindow|gWSClipChildren,
 		40, 36, uintptr(initW), uintptr(initH),
 		0, 0, hInst, 0,
@@ -5318,17 +5472,17 @@ func runNativeGUI(proyectoPath, binExtraPath string, autoCloseMs int) error {
 	if os.Getenv("BINOLS_PREVIEW_UPDATE_DLG") == "1" {
 		guiApp.abrirDialogoActualizacionDisponible(binols.AppUpdateInfo{
 			CurrentVersion:    binols.AppVersion,
-			LatestVersion:     "7.3.1",
-			TagName:           "v7.3.1",
-			ReleaseName:       "Binols 7.3.1",
+			LatestVersion:     "7.3.2",
+			TagName:           "v7.3.2",
+			ReleaseName:       "Binols 7.3.2",
 			PublishedAt:       "2026-12-28",
-			InstallerName:     "Binols-7.3.1-Windows-Setup.exe",
+			InstallerName:     "Binols-7.3.2-Windows-Setup.exe",
 			InstallerSize:     16859136,
 			HTMLURL:           binols.DefaultAppReleasesPageURL,
 			UpdateAvailable:   true,
 			NeuralUpdated:     true,
 			NeuralPackVersion: 4,
-			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.3.1\n" +
+			ReleaseNotes: binols.FormatReleaseNotesForUI("### What's New in Binols 7.3.2\n" +
 				"- **HiDPI & Adjustable Text Size (90%–200%)**: Automatic Per-Monitor V2 DPI scaling plus live text/UI scale presets for compact 13.3\" laptops (Dell XPS, ThinkPad, Surface) without restarting.\n" +
 				"- **Daily Auto-Updater**: Automatic 24h update checks for Binols releases alongside the automatic Neural Engine v3 OTA compatibility pack.\n" +
 				"- **SHA-256 Verified Downloads**: Official installer downloads are verified against SHA256SUMS.txt before launch.\n\n" +

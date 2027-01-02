@@ -478,7 +478,20 @@ func (g *guiAppState) cambiarVersionProyectoGUI(idx int) {
 	g.dirty = false
 	g.undoStack = nil
 	g.redoStack = nil
-	g.sincronizarValorCeldaSeleccionada()
+	g.invalidarCacheModificadosLista()
+	g.sincronizarBarraContextoInline()
+	g.refrescarLista()
+	if g.diffPanelVisible {
+		g.recalcularListaDiferencias()
+	}
+	if g.selCharIdx >= 0 && g.ecu != nil && g.selCharIdx < len(g.ecu.Caracteristicas) {
+		g.mostrarSeleccion()
+	} else {
+		g.sincronizarValorCeldaSeleccionada()
+	}
+	if g.lvCaracts != 0 {
+		fnInvalidateRect.Call(uintptr(g.lvCaracts), 0, 0)
+	}
 	if g.canvas != 0 {
 		fnInvalidateRect.Call(uintptr(g.canvas), 0, 0)
 	}

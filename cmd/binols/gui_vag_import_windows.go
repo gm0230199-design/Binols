@@ -99,7 +99,7 @@ func (g *guiAppState) abrirDialogoImportarVAG(initialPath string) {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("vag_dlg_title", "Extractor Flash VAG (.frf / .sgo / .odx)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("vag_dlg_title", "Extractor Flash VAG (.frf / .sgo / .odx)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

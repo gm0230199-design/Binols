@@ -1,10 +1,10 @@
-# Binols 7.3.1 — Native ECU Calibration & Map Editor
+# Binols 7.3.2 — Native ECU Calibration & Map Editor
 
 **Co-Developer:** `pucho`  
 **License:** [PolyForm Noncommercial 1.0.0](LICENSE) *(Noncommercial only — commercial use and resale prohibited)*  
 **Stack:** Pure Go (`CGO_ENABLED=0`, zero external dependencies, 100% offline desktop GUI & CLI for Windows 10/11 x64 plus pure-Go BGRA cross-platform builds for Linux x64 and macOS arm64).
 
-**Binols** is a high-performance, native ECU calibration editor and CLI toolkit designed to inspect, visualize, verify, and safely modify automotive ECU binary images (`.bin`, `.hex`, `.s19`, `.ori`, `.mod`, `.frf`/`.sgo`/`.odx`) paired with ASAM ASAP2 (`.a2l`), TunerPro (`.xdf`), WinOLS (`.ols` / `.olsx` / `.kp` / `.olc`), `.bproj v2` multi-version workspaces, and in-memory `.zip` containers.
+**Binols** is a high-performance, native ECU calibration editor and CLI toolkit designed to inspect, visualize, verify, and safely modify automotive ECU binary images (`.bin`, `.mpc`, `.fls`, `.bak`, `.hex`, `.s19`, `.ori`, `.mod`, `.epr`, `.frf`/`.sgo`/`.odx`) paired with ASAM ASAP2 (`.a2l`), TunerPro (`.xdf`), WinOLS (`.ols` / `.olsx` / `.kp` v1xx–v859+ / `.olc`), `.bproj v2` multi-version workspaces, and in-memory `.zip` containers.
 
 ---
 
@@ -14,10 +14,10 @@ Choose the package for your operating system (all builds are self-contained `CGO
 
 | Download (Direct Link) | Platform | Type & Notes |
 |---|---|---|
-| [**`Binols-7.3.1-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.1-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v4-Pro pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
-| [**`binols-7.3.1-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
-| [**`binols-7.3.1-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
-| [**`binols-7.3.1-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
+| [**`Binols-7.3.2-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.2-Windows-Setup.exe) *(Recommended)* | **Windows 10 / 11 (x64)** | **All-in-one self-contained `.exe` installer** (all binaries, fonts, Neural v4-Pro pack & ES/EN manuals embedded inside — double-click, no admin rights, no Go/Python/.NET/VC++ needed). |
+| [**`binols-7.3.2-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.2-win64.zip) | **Windows 10 / 11 (x64)** | Portable ZIP (`binols-gui.exe`, `binols.exe`, `binols-chk32.exe`, `binols-hub.exe`, `binols-setup.exe`). |
+| [**`binols-7.3.2-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.2-linux-amd64.zip) | **Linux (x86_64)** | Pure-Go X11 BGRA workspace + CLI + Hub + 1-step `install-linux.sh`. |
+| [**`binols-7.3.2-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.2-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Pure-Go BGRA workspace + CLI + Hub + 1-step `install-macos.sh`. |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **All platforms** | Cryptographic SHA-256 verification checksums for every release asset. |
 
 *All releases and source archives (`zip` / `tar.gz`) are also listed on the [Releases page](https://github.com/gm0230199-design/Binols/releases).*
@@ -27,7 +27,8 @@ Choose the package for your operating system (all builds are self-contained `CGO
 ## Key Features
 
 ### Native Win32 Dark Desktop GUI & Free IDE Docking
-* **Per-Monitor V2 HiDPI Auto-Scaling + Live Text Size (`90%–200%`)**: Automatically tracks Windows Per-Monitor V2 DPI (`GetDpiForWindow`/`WM_DPICHANGED`) and provides instant live Text Size presets (`Auto`, `90%`, `100%`, `115%`, `125%`, `150%`, `175%`, `200%`) in `⚙ UI / Theme` for 13.3" laptops (Dell XPS, Surface) and 4K displays without restarting.
+* **Per-Monitor V2 HiDPI Auto-Scaling + Live Text Size (`75%–200%`), Map Cell Size (`75%–120%`) & Custom 2D/3D Background**: Automatically tracks Windows Per-Monitor V2 DPI (`GetDpiForWindow`/`WM_DPICHANGED`) and provides live presets in `⚙ UI / Theme` for Text Size (`Auto`, `75%`, `85%`, `100%`, `115%`, `125%`, `150%`, `200%`), Map Cell Size (`75%`–`120%` to fit entire 16×16+ tables on screen), and 2D/3D Background (`Workshop`, `Off`, or `Custom...` PNG/JPG).
+* **ECU Identification & Calibration ID Card**: Automatic HW/SW/SW-Upgrade/Spare PN/MCU/Variant/VIN detection (Bosch MD1/MG1/EDC17/MED17/EDC16/ME7, Magneti Marelli MM10JA/MJD/IAW, Delphi DCM, Continental/Siemens, Denso) displayed on the Project Dashboard and auto-populated in Project Properties.
 * **Native Win32 Dark Desktop GUI & Embedded Manual (`?`)**: Native Windows 10/11 DWM Dark Title Bar, embedded `Geist` / `Geist Mono` fonts, dark modal dialogs (`gui_dialog_windows.go`), interactive searchable **Full User Manual Viewer** in `?`, **18 dark themes** + **Granular Per-View Color Editor** (`.btheme v2`), and **Daily Auto-Updater** (GitHub Releases SHA-256 verified + Neural Engine v3 OTA `.bpack` with scrollable release notes dialog).
 * **Multi-Project Workspace Tabs (`Ctrl+T`/`Ctrl+W`/`Ctrl+Tab`)**: Up to 12 isolated document sessions in a single window with live **Cross-Tab Compare** from the inline project context bar (`Ver ▾`, `+ Ver`, `Cmp ▾`, `Ir a`).
 * **Free Drag-and-Drop IDE Panel Docking & Multi-Monitor Views**: Drag the Map Explorer (`Left`/`Right`) or live `Differences` panel (`Right`/`Left`/`Bottom`/Floating) with a translucent theme-accented drop-zone overlay, detach synchronized multi-monitor views, and save/restore full layouts in `perspectives.json`.

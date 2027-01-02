@@ -392,7 +392,7 @@ func (g *guiAppState) pintarBinario2DCanvas(hdc syscall.Handle, w, h int32) {
 	buf := &g.chart2DBuf
 	buf.ensure(int(pw), int(ph))
 	plotBg := darkenRGB(th.Bg, 0.16)
-	if !g.hideWorkshopBg3D {
+	if bg2D3DEnabled(g) {
 		if bgFB := getWorkshopBg3D(int(pw), int(ph), plotBg); len(bgFB) == len(buf.pixels) {
 			copy(buf.pixels, bgFB)
 		} else {

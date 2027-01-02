@@ -371,8 +371,16 @@ func (g *guiAppState) pintarDashboardCanvas(hdc syscall.Handle, w, h int32) {
 	case 4:
 		if g.dash.infoTitulo != "" {
 			contentH = int32(len(g.dash.infoLineas)*24 + 48)
-		} else if g.ecu != nil && len(g.ecu.Segmentos) > 0 {
-			contentH = int32(256 + len(g.ecu.Segmentos)*25 + 48)
+		} else if g.ecu != nil || g.img != nil {
+			ecuCardH := int32(0)
+			if g.img != nil {
+				ecuCardH = 160
+			}
+			segH := int32(0)
+			if g.ecu != nil && len(g.ecu.Segmentos) > 0 {
+				segH = int32(len(g.ecu.Segmentos)*25 + 48)
+			}
+			contentH = int32(256) + ecuCardH + segH + 40
 		} else if g.ecu == nil && g.img == nil {
 			nRec := len(cargarArchivosRecientes())
 			if nRec > 5 {
@@ -847,6 +855,73 @@ func (g *guiAppState) pintarDashProyecto(hdc syscall.Handle, w, h, pad, scrollY 
 	accHi := lightenRGB(th.Accent, 0.25)
 	drawTextAt(hdc, g.fontMono, binTxt, pad+134, y+64, w-pad-14, y+84, accHi.r, accHi.g, accHi.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
 	y += 110
+
+	// Tarjeta ECU Identification & Calibration ID (Hardware, Software, Upgrade, Spare PN, MCU, VIN)
+	if g.img != nil {
+		p := g.perfilECU
+		ecuModel := strings.TrimSpace(p.ModeloECU)
+		if ecuModel == "" {
+			ecuModel = strings.TrimSpace(p.Familia)
+		}
+		if ecuModel == "" || ecuModel == "ECU Genérica" {
+			ecuModel = tr("ecu_generic", "Generic ECU")
+		}
+		swTxt := strings.TrimSpace(p.SWVersion)
+		if swTxt == "" {
+			swTxt = strings.TrimSpace(p.SoftwareID)
+		}
+		valOrDash := func(s string) string {
+			if strings.TrimSpace(s) == "" {
+				return "—"
+			}
+			return strings.TrimSpace(s)
+		}
+		ecuCardH := int32(142)
+		drawCard(hdc, pad, y, w-pad, y+ecuCardH, th.Accent, true)
+		hdrTitle := tr("ecu_id_card_title", "ECU Identification & Calibration ID")
+		drawTextAt(hdc, g.fontBold, hdrTitle, pad+14, y+8, w-pad-230, y+28, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+		badgeW := dashMeasureTextW(hdc, g.fontBold, ecuModel) + 34
+		if badgeW < 110 {
+			badgeW = 110
+		}
+		if badgeW > 280 {
+			badgeW = 280
+		}
+		g.drawBadge(hdc, w-pad-badgeW-10, y+6, w-pad-10, y+28, ecuModel, th.Panel, th.Accent, lightenRGB(th.Accent, 0.25))
+		drawLine(hdc, pad+1, y+32, w-pad-1, y+32, 1, th.Border.r, th.Border.g, th.Border.b)
+
+		colMid := pad + (w-2*pad)/2
+		lblW := int32(106)
+		if (w - 2*pad) < 580 {
+			lblW = 86
+		}
+		drawKV := func(x1, x2, ry int32, k, v string, highlight bool) {
+			drawTextAt(hdc, g.fontUI, k, x1, ry, x1+lblW, ry+22, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+			vc := th.Text
+			if highlight && v != "—" {
+				vc = accHi
+			} else if v == "—" {
+				vc = th.Muted
+			}
+			drawTextAt(hdc, g.fontMono, v, x1+lblW+4, ry, x2-8, ry+22, vc.r, vc.g, vc.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000|0x00000800)
+		}
+		descStr := strings.TrimSpace(p.Descripcion)
+		if descStr == "" {
+			descStr = strings.TrimSpace(p.MCU)
+		}
+		drawKV(pad+14, colMid, y+38, tr("ecu_id_mcu", "MCU / Arch:"), valOrDash(p.MCU), false)
+		drawKV(colMid+8, w-pad-10, y+38, tr("ecu_id_desc", "ECU Family:"), valOrDash(descStr), false)
+
+		drawKV(pad+14, colMid, y+62, tr("ecu_id_hw", "HW Number:"), valOrDash(p.HWNumber), true)
+		drawKV(colMid+8, w-pad-10, y+62, tr("ecu_id_sw", "SW Version:"), valOrDash(swTxt), true)
+
+		drawKV(pad+14, colMid, y+86, tr("ecu_id_sw_upg", "SW Upgrade:"), valOrDash(p.SWUpgrade), true)
+		drawKV(colMid+8, w-pad-10, y+86, tr("ecu_id_spare", "Spare PN:"), valOrDash(p.SparePN), false)
+
+		drawKV(pad+14, colMid, y+110, tr("ecu_id_variant", "Variant:"), valOrDash(p.Variante), false)
+		drawKV(colMid+8, w-pad-10, y+110, tr("ecu_id_vin", "VIN:"), valOrDash(p.VIN), false)
+		y += ecuCardH + 14
+	}
 
 	// Tabla de segmentos de memoria
 	if g.ecu != nil && len(g.ecu.Segmentos) > 0 && y < h-40 {

@@ -143,7 +143,7 @@ func (g *guiAppState) abrirDialogoLuaSandbox() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("lua_dlg_title", "Lua 5.4 WinOLS Scripting Engine (Zero-Trust Sandbox, 108 API)")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("lua_dlg_title", "Lua 5.4 WinOLS Scripting Engine (Zero-Trust Sandbox, 108 API)")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

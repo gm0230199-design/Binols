@@ -203,24 +203,38 @@ func extraerInternStreamDesdeKP(raw []byte) (mapStream []byte, folderTail []byte
 	}
 
 	secPos := bytes.Index(raw, kpMapSectionMagic)
-	if secPos < 0 {
-		return nil, nil, schema, false
-	}
-	afterMagic := secPos + 4
-
-	// Caso 1: ZIP embebido ("intern") tras 0x11883377 [01] [zipLen u32] [PK\x03\x04...]
-	searchEnd := minIntOLS(len(raw), afterMagic+64)
-	if pkRel := bytes.Index(raw[afterMagic:searchEnd], olsZipMagic); pkRel >= 0 {
-		pkPos := afterMagic + pkRel
-		zipBytes := raw[pkPos:]
+	// Helper para abrir un ZIP embebido en pkPos (usando zipLen en pkPos-4 o EOCD PK\x05\x06)
+	tryExtractZipAt := func(pkPos int) ([]byte, []byte, bool) {
+		if pkPos < 0 || pkPos+22 > len(raw) {
+			return nil, nil, false
+		}
+		var candSlices [][]byte
+		var candTails [][]byte
 		if pkPos >= 4 {
 			declLen := int(binary.LittleEndian.Uint32(raw[pkPos-4 : pkPos]))
 			if declLen > 22 && pkPos+declLen <= len(raw) {
-				zipBytes = raw[pkPos : pkPos+declLen]
-				folderTail = raw[pkPos+declLen:]
+				candSlices = append(candSlices, raw[pkPos:pkPos+declLen])
+				candTails = append(candTails, raw[pkPos+declLen:])
 			}
 		}
-		if zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes))); err == nil {
+		if eocdRel := bytes.Index(raw[pkPos:], olsZipEmpty); eocdRel > 0 {
+			endZ := pkPos + eocdRel + 22
+			if endZ <= len(raw) {
+				if commentLen := int(binary.LittleEndian.Uint16(raw[endZ-2 : endZ])); endZ+commentLen <= len(raw) {
+					endZ += commentLen
+				}
+				candSlices = append(candSlices, raw[pkPos:endZ])
+				candTails = append(candTails, raw[endZ:])
+			}
+		}
+		candSlices = append(candSlices, raw[pkPos:])
+		candTails = append(candTails, nil)
+
+		for idx, zipBytes := range candSlices {
+			zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+			if err != nil {
+				continue
+			}
 			for _, f := range zr.File {
 				rc, errO := f.Open()
 				if errO != nil {
@@ -229,14 +243,43 @@ func extraerInternStreamDesdeKP(raw []byte) (mapStream []byte, folderTail []byte
 				b, errR := io.ReadAll(io.LimitReader(rc, maxKpInternBytes+1))
 				rc.Close()
 				if errR == nil && len(b) > 0 && len(b) <= maxKpInternBytes {
-					if folderTail == nil {
+					tail := candTails[idx]
+					if tail == nil {
 						if fp := bytes.LastIndex(raw, kpFolderSectionMagic); fp > pkPos {
-							folderTail = raw[fp:]
+							tail = raw[fp:]
 						}
 					}
-					return b, folderTail, schema, true
+					return b, tail, true
 				}
 			}
+		}
+		return nil, nil, false
+	}
+
+	if secPos < 0 {
+		// WinOLS 5.0 (v859+, p.ej. MM10JA_DTC.kp): el ZIP "intern" aparece directamente en cabecera
+		// sin la firma legacy 0x11883377, precedido por [01][zipLen u32][PK\x03\x04...].
+		searchLimit := minIntOLS(len(raw), 16384)
+		for scanFrom := 0; scanFrom < searchLimit; {
+			pkRel := bytes.Index(raw[scanFrom:searchLimit], olsZipMagic)
+			if pkRel < 0 {
+				break
+			}
+			pkPos := scanFrom + pkRel
+			if b, tail, ok := tryExtractZipAt(pkPos); ok {
+				return b, tail, schema, true
+			}
+			scanFrom = pkPos + 4
+		}
+		return nil, nil, schema, false
+	}
+	afterMagic := secPos + 4
+
+	// Caso 1: ZIP embebido ("intern") tras 0x11883377 [01] [zipLen u32] [PK\x03\x04...]
+	searchEnd := minIntOLS(len(raw), afterMagic+64)
+	if pkRel := bytes.Index(raw[afterMagic:searchEnd], olsZipMagic); pkRel >= 0 {
+		if b, tail, ok := tryExtractZipAt(afterMagic + pkRel); ok {
+			return b, tail, schema, true
 		}
 	}
 
@@ -453,7 +496,8 @@ func ParsearEcuDesdeKpBinario(raw []byte, nombreArchivo string) (*Ecu, bool) {
 			continue
 		}
 
-		// Localizar la cadena Name que termina en p (o en p-8..p-12 en WinOLS 4/5 5xx/8xx)
+		// Localizar la cadena Name que termina en p (o en p-4..p-16 con padding de ceros en WinOLS 4/5 5xx/8xx).
+		// Importante: no detenerse en un uint32==0 del propio padding cuando hay un nombre real justo antes.
 		mapTitle := ""
 		nameFound := false
 		minNameStart := p - 260
@@ -467,9 +511,16 @@ func ParsearEcuDesdeKpBinario(raw []byte, nombreArchivo string) (*Ecu, bool) {
 			}
 			gap := p - nxt
 			if gap == 0 || (gap > 0 && gap <= 16 && allZeroBytes(mapStream[nxt:p])) {
-				mapTitle = strings.TrimSpace(cand)
-				nameFound = true
-				break
+				trimmed := strings.TrimSpace(cand)
+				if trimmed != "" {
+					mapTitle = trimmed
+					nameFound = true
+					break
+				}
+				// Guardar candidato vacío solo como fallback y seguir buscando nombre real antes de los ceros
+				if !nameFound {
+					nameFound = true
+				}
 			}
 		}
 		if !nameFound {
@@ -554,7 +605,7 @@ func ParsearEcuDesdeKpBinario(raw []byte, nombreArchivo string) (*Ecu, bool) {
 				curX := binary.LittleEndian.Uint32(mapStream[dPos+8 : dPos+12])
 				curY := binary.LittleEndian.Uint32(mapStream[dPos+12 : dPos+16])
 				precCand := binary.LittleEndian.Uint32(mapStream[dPos+16 : dPos+20])
-				if curX > 4096 || curY > 4096 || precCand > 12 {
+				if curX > 4096 || curY > 4096 || (precCand > 12 && precCand != 0xFFFFFFFF) {
 					continue
 				}
 				// Validar framing exacto [Desc str]([4B pad/0xFFFFFFFF opcional en 5xx/8xx])[Unit str] desde dPos+20 terminando en q.

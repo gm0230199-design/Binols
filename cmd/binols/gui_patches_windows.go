@@ -232,7 +232,7 @@ func (g *guiAppState) abrirDialogoParchesYFormatos() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("pt_dlg_title", "Parches Portables (.bpatch/.rxpatch), .ols e Informe HTML")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("pt_dlg_title", "Parches Portables (.bpatch/.rxpatch), .ols e Informe HTML")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

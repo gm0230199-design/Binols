@@ -170,7 +170,7 @@ func aplicarOrden(ecu *binols.Ecu, over string, ok bool) {
 
 func withExtensionBak(ruta string) string {
 	ext := filepath.Ext(ruta)
-	if ext == "" {
+	if ext == "" || strings.EqualFold(ext, ".bak") {
 		return ruta + ".bak"
 	}
 	return ruta[:len(ruta)-len(ext)] + ".bak"

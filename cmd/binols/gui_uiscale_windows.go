@@ -33,28 +33,48 @@ const (
 	idMenuTextScale150  = 1695
 	idMenuTextScale175  = 1696
 	idMenuTextScale200  = 1697
+	idMenuTextScale75   = 1748
+	idMenuTextScale85   = 1749
 )
 
 var (
 	activeMonitorDPI = 96
 
-	settingsTextScaleVals = [8]int{0, 90, 100, 115, 125, 150, 175, 200}
-	settingsTextScaleLbls = [8]string{"Auto", "90%", "100%", "115%", "125%", "150%", "175%", "200%"}
+	settingsTextScaleVals = [8]int{0, 75, 85, 100, 115, 125, 150, 200}
+	settingsTextScaleLbls = [8]string{"Auto", "75%", "85%", "100%", "115%", "125%", "150%", "200%"}
 )
 
 // normalizeTextScalePct normaliza el porcentaje de escala de texto/UI:
-// 0 = Auto (DPI del monitor), o valor manual en [85..225].
+// 0 = Auto (DPI del monitor), o valor manual en [70..225].
 func normalizeTextScalePct(pct int) int {
 	if pct <= 0 {
 		return 0
 	}
-	if pct < 85 {
-		return 85
+	if pct < 70 {
+		return 70
 	}
 	if pct > 225 {
 		return 225
 	}
 	return pct
+}
+
+// normalizeMapCellScalePct normaliza el tamaño de celda en Tabla 2D (70..140%, 100 por defecto).
+func normalizeMapCellScalePct(pct int) int {
+	if pct <= 0 {
+		return 100
+	}
+	if pct < 70 {
+		return 70
+	}
+	if pct > 140 {
+		return 140
+	}
+	return pct
+}
+
+func effectiveMapCellScale() float64 {
+	return float64(normalizeMapCellScalePct(activeUIConfig.MapCellScalePct)) / 100.0
 }
 
 // detectWindowDPI consulta el DPI real del monitor de hwnd (o del sistema si hwnd == 0).
@@ -161,8 +181,8 @@ func uiClampClientToScreen(cw, ch int32) (int32, int32) {
 
 func uiFontPx(px uint32) uint32 {
 	v := int(math.Round(float64(px) * uiScaleFactor()))
-	if v < 9 {
-		v = 9
+	if v < 7 {
+		v = 7
 	}
 	if v > 44 {
 		v = 44
@@ -197,11 +217,13 @@ func (g *guiAppState) reconstruirFuentesYLayout() {
 	}
 	oldUI := g.fontUI
 	oldMono := g.fontMono
+	oldCellCmp := g.fontCellCompact
 	oldListUI := g.fontListUI
 	oldListMono := g.fontListMono
 
 	g.fontUI = crearFuenteUI(14, 500)
 	g.fontMono = crearFuenteMono(13, 400)
+	g.fontCellCompact = crearFuenteUI(11, 500)
 	g.liberarFuentesDashboard()
 	g.crearFuentesDashboard()
 
@@ -230,8 +252,8 @@ func (g *guiAppState) reconstruirFuentesYLayout() {
 	uiCtrls := []syscall.Handle{
 		g.btnThemeCfg,
 		g.btn8Bit, g.btn16Bit, g.btn32Bit, g.btnFloat, g.btnLoHi, g.btnHiLo,
-		g.btnHex, g.btnDec, g.btnSigned, g.btnPhys, g.btnDiffPct, g.btnDiffDelta, g.btnBin2D, g.btnPrev3D,
-		g.btnAbrirA2L, g.btnAbrirBin, g.btnGuardar, g.btnMapa2D, g.btnGrafica2D, g.btnSup3D, g.btnHexdump,
+		g.btnHex, g.btnDec, g.btnSigned, g.btnPhys, g.btnDiffPct, g.btnDiffDelta, g.btnViewOrigTop, g.btnBin2D, g.btnPrev3D,
+		g.btnAbrirA2L, g.btnAbrirBin, g.btnGuardar, g.btnToggle2D3D, g.btnMapa2D, g.btnGrafica2D, g.btnSup3D, g.btnHexdump,
 		g.btnVerificar, g.btnChecksums, g.btnQuickFix, g.btnDTC, g.btnModules, g.btnCSV, g.btnAI, g.btnNeural,
 		g.btnListZoomOut, g.btnListZoomIn, g.btnSesion,
 		g.btnFltTodos, g.btnFltMapas, g.btnFltCurvas, g.btnFltVals, g.btnFltModif, g.btnFltMarc,
@@ -261,7 +283,7 @@ func (g *guiAppState) reconstruirFuentesYLayout() {
 		setFont(h, g.fontMono)
 	}
 
-	for _, old := range []syscall.Handle{oldUI, oldMono, oldListUI, oldListMono} {
+	for _, old := range []syscall.Handle{oldUI, oldMono, oldCellCmp, oldListUI, oldListMono} {
 		if old != 0 {
 			fnDeleteObject.Call(uintptr(old))
 		}
@@ -304,7 +326,7 @@ func (g *guiAppState) aplicarEscalaTextoEnVivo(pct int) {
 // ajustarEscalaTextoPaso avanza o retrocede un escalón en la tabla de presets de escala UI.
 func (g *guiAppState) ajustarEscalaTextoPaso(delta int) {
 	cur := effectiveUIScalePct()
-	steps := []int{90, 100, 115, 125, 140, 150, 175, 200}
+	steps := []int{75, 85, 100, 115, 125, 140, 150, 175, 200}
 	best := 0
 	bestDist := 9999
 	for i, s := range steps {

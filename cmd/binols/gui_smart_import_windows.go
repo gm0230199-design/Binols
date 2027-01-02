@@ -136,7 +136,7 @@ func (g *guiAppState) abrirDialogoSmartImport() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("si_dlg_title", "Importar binario similar")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("si_dlg_title", "Importar binario similar")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -333,7 +333,7 @@ func smartImportDlgWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintp
 		id := wParam & 0xFFFF
 		switch id {
 		case idSiBtnPick:
-			flt := makeFilterUTF16("ECU Images (*.bin;*.ori;*.mod;*.hex;*.s19)", "*.bin;*.ori;*.mod;*.hex;*.s19", "All (*.*)", "*.*")
+			flt := makeFilterUTF16("ECU Images (*.bin;*.mpc;*.fls;*.bak;*.ori;*.mod;*.epr;*.dec;*.read;*.hex;*.s19)", "*.bin;*.mpc;*.fls;*.bak;*.ori;*.mod;*.epr;*.dec;*.read;*.hex;*.s19", "All (*.*)", "*.*")
 			if p, ok := dialogAbrirArchivo(hwnd, tr("si_dlg_title", "Importar binario similar"), flt); ok {
 				dlg.cargarCandidato(p)
 			}

@@ -2726,18 +2726,26 @@ func floatViewWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			}
 			var hitAddr uint64
 			hitOK := false
+			hitMapIdx := -1
 			fv.withActiveMapState(true, func() {
 				if addr, ok := g.hexHitTest(vx, vy, false); ok {
-					if !(g.hexSelValid && g.hexAddrInSelection(addr) && g.hexHasMultiSel()) {
-						g.hexSelStart = addr
-						g.hexSelEnd = addr
-						g.hexSelValid = true
+					hitMapIdx = g.buscarMapaEnDireccionHex(addr)
+					if hitMapIdx < 0 {
+						if !(g.hexSelValid && g.hexAddrInSelection(addr) && g.hexHasMultiSel()) {
+							g.hexSelStart = addr
+							g.hexSelEnd = addr
+							g.hexSelValid = true
+						}
+						g.hexNibbleHas = false
+						hitAddr = addr
+						hitOK = true
 					}
-					g.hexNibbleHas = false
-					hitAddr = addr
-					hitOK = true
 				}
 			})
+			if hitMapIdx >= 0 {
+				fv.abrirMapaEnTabla2DFlotante(hitMapIdx)
+				return 0
+			}
 			if hitOK {
 				fv.sincronizarBarraEdicion()
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)

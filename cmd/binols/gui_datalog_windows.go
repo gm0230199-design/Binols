@@ -181,7 +181,7 @@ func (g *guiAppState) abrirDialogoDatalogViewer(initialLogPath string) {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("dl_dlg_title", "Datalog Viewer, PullDetector & Live Cell Tracing 2D/3D")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("dl_dlg_title", "Datalog Viewer, PullDetector & Live Cell Tracing 2D/3D")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

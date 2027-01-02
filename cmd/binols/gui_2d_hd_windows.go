@@ -24,23 +24,94 @@ type pt2F struct {
 }
 
 type chart2DBuffer struct {
-	w, h   int
-	pixels []uint32 // 0x00RRGGBB (compatible with 32-bit BI_RGB top-down DIB)
+	w, h      int
+	pixels    []uint32 // 0xFFRRGGBB (backed by Win32 DIBSection when dibOK for rock-solid Win10/11 blits)
+	dibDC     uintptr
+	dibBmp    uintptr
+	dibOldBmp uintptr
+	dibBits   unsafe.Pointer
+	dibW      int
+	dibH      int
+	dibOK     bool
+}
+
+func (cb *chart2DBuffer) freeDIB() {
+	if cb == nil {
+		return
+	}
+	if cb.dibDC != 0 {
+		if cb.dibOldBmp != 0 {
+			fnSelectObject.Call(cb.dibDC, cb.dibOldBmp)
+			cb.dibOldBmp = 0
+		}
+		if cb.dibBmp != 0 {
+			fnDeleteObject.Call(cb.dibBmp)
+			cb.dibBmp = 0
+		}
+		fnDeleteDC.Call(cb.dibDC)
+		cb.dibDC = 0
+	} else if cb.dibBmp != 0 {
+		fnDeleteObject.Call(cb.dibBmp)
+		cb.dibBmp = 0
+	}
+	cb.dibBits = nil
+	cb.dibW = 0
+	cb.dibH = 0
+	if cb.dibOK {
+		cb.pixels = nil
+		cb.dibOK = false
+	}
 }
 
 func (cb *chart2DBuffer) ensure(w, h int) {
 	if w < 1 || h < 1 {
 		return
 	}
-	if cb.w != w || cb.h != h || len(cb.pixels) != w*h {
-		cb.w = w
-		cb.h = h
-		cb.pixels = make([]uint32, w*h)
+	n := w * h
+	if cb.w == w && cb.h == h && len(cb.pixels) >= n {
+		return
 	}
+	cb.freeDIB()
+	cb.w = w
+	cb.h = h
+	// Respaldar pixels en un CreateDIBSection persistente de GDI (idéntico a engine3D)
+	// para garantizar 100% compatibilidad en Windows 10/11 x64 con cualquier driver WDDM/RDP.
+	mdc, _, _ := fnCreateCompatibleDC.Call(0)
+	if mdc != 0 {
+		bmi := gBitmapInfo3D{
+			bmiHeader: gBitmapInfoHeader3D{
+				biSize:      uint32(unsafe.Sizeof(gBitmapInfoHeader3D{})),
+				biWidth:     int32(w),
+				biHeight:    -int32(h), // top-down
+				biPlanes:    1,
+				biBitCount:  32,
+				biSizeImage: uint32(n * 4),
+			},
+		}
+		var bits unsafe.Pointer
+		hbmp, _, _ := fnCreateDIB.Call(mdc, uintptr(unsafe.Pointer(&bmi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+		if hbmp != 0 && bits != nil {
+			oldBmp, _, _ := fnSelectObject.Call(mdc, hbmp)
+			cb.dibDC = mdc
+			cb.dibBmp = hbmp
+			cb.dibOldBmp = oldBmp
+			cb.dibBits = bits
+			cb.dibW = w
+			cb.dibH = h
+			cb.dibOK = true
+			cb.pixels = unsafe.Slice((*uint32)(bits), n)
+			return
+		}
+		if hbmp != 0 {
+			fnDeleteObject.Call(hbmp)
+		}
+		fnDeleteDC.Call(mdc)
+	}
+	cb.pixels = make([]uint32, n)
 }
 
 func (cb *chart2DBuffer) clear(r, g, b uint8) {
-	c := (uint32(r) << 16) | (uint32(g) << 8) | uint32(b)
+	c := uint32(b) | (uint32(g) << 8) | (uint32(r) << 16) | 0xFF000000
 	for i := range cb.pixels {
 		cb.pixels[i] = c
 	}
@@ -347,16 +418,34 @@ func catmullRomSample(pts []pt2F, subdiv int) []pt2F {
 }
 
 func (cb *chart2DBuffer) blit(hdc syscall.Handle, dstX, dstY int32) {
-	if cb.w <= 0 || cb.h <= 0 || len(cb.pixels) == 0 {
+	if cb.w <= 0 || cb.h <= 0 || len(cb.pixels) < cb.w*cb.h {
 		return
 	}
-	var bmi gBitmapInfoHeader3D
-	bmi.biSize = uint32(unsafe.Sizeof(bmi))
-	bmi.biWidth = int32(cb.w)
-	bmi.biHeight = -int32(cb.h) // top-down DIB
-	bmi.biPlanes = 1
-	bmi.biBitCount = 32
-	bmi.biCompression = 0 // BI_RGB
+	if cb.dibOK && cb.dibDC != 0 && cb.dibW == cb.w && cb.dibH == cb.h {
+		if ret, _, _ := fnBitBlt.Call(uintptr(hdc), uintptr(dstX), uintptr(dstY), uintptr(cb.w), uintptr(cb.h), cb.dibDC, 0, 0, gSRCCOPY); ret != 0 {
+			return
+		}
+	}
+	bmi := gBitmapInfo3D{
+		bmiHeader: gBitmapInfoHeader3D{
+			biSize:      uint32(unsafe.Sizeof(gBitmapInfoHeader3D{})),
+			biWidth:     int32(cb.w),
+			biHeight:    -int32(cb.h), // top-down DIB
+			biPlanes:    1,
+			biBitCount:  32,
+			biSizeImage: uint32(cb.w * cb.h * 4),
+		},
+	}
+	if ret, _, _ := fnSetDIBitsToDev.Call(
+		uintptr(hdc),
+		uintptr(dstX), uintptr(dstY), uintptr(cb.w), uintptr(cb.h),
+		0, 0, 0, uintptr(cb.h),
+		uintptr(unsafe.Pointer(&cb.pixels[0])),
+		uintptr(unsafe.Pointer(&bmi)),
+		dibRGBColors,
+	); ret != 0 {
+		return
+	}
 	fnStretchDIBits.Call(
 		uintptr(hdc),
 		uintptr(dstX), uintptr(dstY), uintptr(cb.w), uintptr(cb.h),
@@ -365,6 +454,71 @@ func (cb *chart2DBuffer) blit(hdc syscall.Handle, dstX, dstY int32) {
 		uintptr(unsafe.Pointer(&bmi)),
 		dibRGBColors, gSRCCOPY,
 	)
+}
+
+// chart2DColFromX invierte con precisión 1:1 la proyección colToX(c) = 8 + (pw-16)*c/(cols-1)
+// usando el número real de columnas del mapa (chart2DCols), nunca el recorte visible de la tabla.
+func (g *guiAppState) chart2DColFromX(x int32) int {
+	cols := g.chart2DCols
+	if cols <= 0 {
+		cols = g.gridTotalC
+	}
+	if cols <= 1 {
+		return 0
+	}
+	padL := g.chart2DPlotL
+	pw := g.chart2DPlotW
+	if pw <= 20 {
+		return 0
+	}
+	c := int(math.Round(float64(x-padL-8) / float64(maxInt(1, int(pw)-16)) * float64(cols-1)))
+	if c < 0 {
+		c = 0
+	} else if c >= cols {
+		c = cols - 1
+	}
+	return c
+}
+
+// chart2DPickRowAt selecciona la fila cuya curva pasa más cerca de (col, y) en Gráfica 2D
+// (solo si el clic cae cerca de otra curva no enfocada, evitando saltos involuntarios).
+func (g *guiAppState) chart2DPickRowAt(col int, y int32) int {
+	if g == nil || g.chart2DFocus || g.chart2DPlotH < 20 {
+		return g.selRow
+	}
+	d := g.cargarDatosMapaActual()
+	if !d.valido || d.filas <= 1 || col < 0 || col >= d.cols {
+		return g.selRow
+	}
+	rawMin, rawMax := g.chart2DVisibleRange(&d)
+	rawSpan := rawMax - rawMin
+	if math.Abs(rawSpan) < 1e-9 {
+		rawSpan = 1
+	}
+	ph := g.chart2DPlotH
+	localY := float64(y - g.chart2DPlotT)
+	valToY := func(v float64) float64 {
+		norm := (v - rawMin) / rawSpan
+		return float64(ph-10) - norm*float64(ph-20)
+	}
+	bestRow := g.selRow
+	curDist := math.Inf(1)
+	if bestRow >= 0 && bestRow < d.filas {
+		curDist = math.Abs(valToY(d.raw[bestRow][col]) - localY)
+	}
+	// Si el clic está ya a <=10 px de la curva activa, conservar la curva activa
+	if curDist <= 10.0 {
+		return bestRow
+	}
+	bestDist := 14.0
+	for row := 0; row < d.filas; row++ {
+		dist := math.Abs(valToY(d.raw[row][col]) - localY)
+		if dist < bestDist {
+			bestDist = dist
+			bestRow = row
+		}
+	}
+	return bestRow
 }
 
 // chart2DVisibleRange computes the effective Y min/max range accounting for vertical zoom.
@@ -492,6 +646,8 @@ func (g *guiAppState) pintarGrafica2DHD(hdc syscall.Handle, w, h int32, d *mapGr
 	g.chart2DPlotT = padT
 	g.chart2DPlotW = pw
 	g.chart2DPlotH = ph
+	g.chart2DCols = d.cols
+	g.chart2DRows = d.filas
 	g.chart2DMinV = rawMin
 	g.chart2DMaxV = rawMax
 
@@ -499,7 +655,7 @@ func (g *guiAppState) pintarGrafica2DHD(hdc syscall.Handle, w, h int32, d *mapGr
 	buf := &g.chart2DBuf
 	buf.ensure(int(pw), int(ph))
 	plotBg := darkenRGB(th.Bg, 0.16)
-	if !g.hideWorkshopBg3D {
+	if bg2D3DEnabled(g) {
 		if bgFB := getWorkshopBg3D(int(pw), int(ph), plotBg); len(bgFB) == len(buf.pixels) {
 			copy(buf.pixels, bgFB)
 		} else {

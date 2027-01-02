@@ -200,7 +200,7 @@ func (g *guiAppState) abrirDialogoCatalogoToolsIA() {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("ait_dlg_title", "Deterministic AI Agent Toolkit (56 Tools) & Live Cost")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("ait_dlg_title", "Deterministic AI Agent Toolkit (56 Tools) & Live Cost")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,

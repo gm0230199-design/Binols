@@ -242,7 +242,7 @@ func (g *guiAppState) abrirVisorManualCompleto() {
 	h, _, _ := fnCreateWindowExW.Call(
 		exStyle,
 		uintptr(unsafe.Pointer(utf16Ptr("BinolsManualViewerDlgClass"))),
-		uintptr(unsafe.Pointer(utf16Ptr(tr("man_win_title", "Binols 7.3.1 — Manual completo de uso")))),
+		uintptr(unsafe.Pointer(utf16Ptr(tr("man_win_title", "Binols 7.3.2 — Manual completo de uso")))),
 		style,
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(parent), 0, hInst, 0,
@@ -535,7 +535,7 @@ func (g *guiAppState) importarArchivoComoVersionComparar() {
 		g.hwnd,
 		tr("dlg_imp_ver_title", "Importar archivo como nueva versión para comparar"),
 		makeFilterUTF16(
-			"ECU Binaries (*.bin;*.ori;*.mod;*.bak;*.hex;*.s19;*.s28;*.s37)", "*.bin;*.ori;*.mod;*.bak;*.hex;*.s19;*.s28;*.s37",
+			"ECU Binaries (*.bin;*.mpc;*.fls;*.ori;*.mod;*.bak;*.epr;*.dec;*.read;*.hex;*.s19;*.s28;*.s37)", "*.bin;*.mpc;*.fls;*.ori;*.mod;*.bak;*.epr;*.dec;*.read;*.hex;*.s19;*.s28;*.s37",
 			"All (*.*)", "*.*",
 		),
 	)

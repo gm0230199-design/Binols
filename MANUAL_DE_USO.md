@@ -1,6 +1,6 @@
-# Manual de Usuario — Binols 7.3.1
+# Manual de Usuario — Binols 7.3.2
 
-> **Binols 7.3.1** es un editor nativo de mapas ECU para Windows x64 (Windows 10 / Windows 11), escrito en Go puro, sin dependencias externas, 100 % offline y con interfaz oscura Win32 en **36 idiomas** (los 24 oficiales de la Unión Europea + 10 idiomas asiáticos + `RU` y `AR`).
+> **Binols 7.3.2** es un editor nativo de mapas ECU para Windows x64 (Windows 10 / Windows 11), escrito en Go puro, sin dependencias externas, 100 % offline y con interfaz oscura Win32 en **36 idiomas** (los 24 oficiales de la Unión Europea + 10 idiomas asiáticos + `RU` y `AR`).
 
 ---
 
@@ -10,13 +10,13 @@ Todos los paquetes son **100 % autocontenidos (`CGO_ENABLED=0`, cero dependencia
 
 | Paquete (descarga directa) | Sistema | Cómo usarlo |
 |---|---|---|
-| [**`Binols-7.3.1-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.1-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v4-Pro (`440k` params) y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
-| [**`binols-7.3.1-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
-| [**`binols-7.3.1-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
-| [**`binols-7.3.1-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.1-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
+| [**`Binols-7.3.2-Windows-Setup.exe`**](https://github.com/gm0230199-design/Binols/releases/latest/download/Binols-7.3.2-Windows-Setup.exe) *(Recomendado)* | **Windows 10 / 11 (x64)** | **Instalador `.exe` todo-en-uno** con todos los binarios (`binols.exe`, `binols-gui.exe`, `binols-chk32.exe`, `binols-hub.exe`), fuentes, Motor Neuronal v4-Pro (`440k` params) y manual embebidos dentro. Haz doble clic (no requiere administrador ni Go/Python/.NET/VC++); instala en `%LOCALAPPDATA%\binols`, crea accesos directos y registra el desinstalador. |
+| [**`binols-7.3.2-win64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.2-win64.zip) | **Windows 10 / 11 (x64)** | **Modo portátil**: descomprime en cualquier carpeta y abre `binols-gui.exe` (o `binols.exe ui`). |
+| [**`binols-7.3.2-linux-amd64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.2-linux-amd64.zip) | **Linux (x86_64)** | Descomprime y ejecuta `bash install-linux.sh` (instala `binols`, `binols-hub` y acceso directo `.desktop`) o corre `./binols ui`. |
+| [**`binols-7.3.2-darwin-arm64.zip`**](https://github.com/gm0230199-design/Binols/releases/latest/download/binols-7.3.2-darwin-arm64.zip) | **macOS (Apple Silicon arm64)** | Descomprime y ejecuta `bash install-macos.sh` (crea `~/Applications/Binols/Binols.command` y enlace `binols`). |
 | [**`SHA256SUMS.txt`**](https://github.com/gm0230199-design/Binols/releases/latest/download/SHA256SUMS.txt) | **Todos** | Sumas criptográficas SHA-256 para comprobar la integridad de cualquier descarga. |
 
-- **Nota sobre Windows Defender / SmartScreen:** como **Binols** es un proyecto gratuito sin certificado comercial EV de pago, Windows 11 puede mostrar una advertencia al ejecutar el instalador `.exe`. Si lo prefieres, puedes usar directamente el paquete portátil **`binols-7.3.1-win64.zip`** y verificar su huella criptográfica contra `SHA256SUMS.txt`.
+- **Nota sobre Windows Defender / SmartScreen:** como **Binols** es un proyecto gratuito sin certificado comercial EV de pago, Windows 11 puede mostrar una advertencia al ejecutar el instalador `.exe`. Si lo prefieres, puedes usar directamente el paquete portátil **`binols-7.3.2-win64.zip`** y verificar su huella criptográfica contra `SHA256SUMS.txt`.
 - **Modo consola (CLI):** ejecuta `binols.exe --help` o `binols.exe --help-474` (`./binols` en Linux/macOS) para automatización, scripting y los **111 subcomandos** WinOLS de consola.
 
 ---
@@ -29,10 +29,13 @@ La ventana principal de **Binols** se divide en 5 zonas:
 2. **Banda 1 — Barra de formato**:
    - Tamaño de dato: `8` (8-bit), `16` (16-bit), `32` (32-bit), `Fl.` (Float32 IEEE).
    - Orden de bytes: `LoHi` (Little Endian) / `HiLo` (Big Endian).
-   - Base y signo: `FF` (Hexadecimal), `255` (Decimal), `+/-` (Signed), `Phys` (Valores físicos `CompuMethod` vs crudos).
-   - Modos especiales: `2D Bin` (osciloscopio binario HD continuo), `Prev 3D` (vista previa 3D HD flotante sobre 2D Bin).
+   - Base y signo: `FF` (Hexadecimal), `255` (Decimal), `+/-` (Signed), `Phys` (activo por defecto: valores físicos `CompuMethod` vs crudos), `%`, `Δ` y `Orig` (vista previa del original).
+   - Modos especiales: `2D Bin` (osciloscopio binario HD continuo `CreateDIBSection`), `Prev 3D` (vista previa 3D HD flotante sobre 2D Bin).
 3. **Banda 2 — Barra de herramientas rápida**:
-   `Abrir A2L` · `Abrir Bin` · `Guardar` · `Tabla 2D` · `Gráfica 2D` · `3D` · `Hexdump` · `Verificar` · `Checksums` · `QuickFix` · `CSV`.
+   `Abrir A2L` · `Abrir Bin` · `Guardar` · `2D ⇄ 3D` (alterna instantáneamente entre tu última vista 2D y Vista 3D) · `Verificar` · `Checksums` · `QuickFix` · `DTC Off` · `Módulos ECU` · `CSV` · `Asistente IA` · `Motor Neuronal`.
+   - En `⚙ UI / Tema` puedes ajustar **Tamaño de texto** (`Auto`, `75%`–`200%`), **Tamaño de celda** (`75%`, `88%`, `100%`, `120%`) y **Fondo 2D/3D** (`Taller`, `Apagado`, `Personalizado...`).
+   - En **Hexdump**, un clic selecciona/edita bytes y **doble clic** sobre bytes de un mapa lo abre directamente en `Tabla 2D`; en **Selección de mapas**, los mapas modificados se resaltan en ámbar incluso en el filtro `Todos` y se actualizan automáticamente al cambiar de versión.
+   - En la pestaña **Proyecto**, la tarjeta **Identificación ECU y Calibración** muestra automáticamente `Modelo ECU`, `MCU`, `HW`, `SW`, `SW Upgrade`, `Spare PN`, `Variante` y `VIN` (también autorrellenados en Propiedades del Proyecto).
 4. **Panel izquierdo — Selección de mapas**:
    - Botón de sesión (`Session`), filtros rápidos (`Todos`, `Mapas 2D/3D`, `Valores`, `Modificados`, `Marcados`), cuadro de búsqueda (`Ctrl+F`) con botón `Limpiar` (filtra por **Nombre**, **Descripción** y **Carpeta**) y lista oscura ordenable por **Tipo**, **Dirección**, **Nombre** y **Tamaño**.
    - **Carpetas colapsables estilo WinOLS y descripciones**: muestra jerarquía de carpetas reales (importadas de `.kp`/`.ols`/`.a2l` o agrupadas por categoría) y alterna la visualización entre `ID`, `Descripción WinOLS`, `ID + Descripción` y `Traducido`.
@@ -49,8 +52,8 @@ La ventana principal de **Binols** se divide en 5 zonas:
 ### Menú `Proyecto`
 | Opción | Atajo | Qué hace |
 |---|---|---|
-| **Abrir archivo A2L / XDF / KP...** | `Ctrl+O` | Carga definiciones `.a2l` (ASAP2/DAMOS), `.xdf` (TunerPro XML v1.50-1.70 y texto legacy v1.11), `.kp` (WinOLS Map Pack v1xx–v8xx con parser binario `"intern"`), `.ols`/`.olsx`/`.olc` (WinOLS) o `.zip` (incluso protegidos con contraseña PKWARE ZipCrypto). |
-| **Abrir Binario (.bin / .bak / .hex / .s19)...** | `Ctrl+B` | Carga imagen ECU en binario plano (`.bin`/`.ori`/`.mod`/`.bak`), Intel HEX (`.hex`), Motorola S-Record (`.s19`/`.s28`/`.s29`/`.s37`/`.mot`), extractores flash VAG (`.frf`/`.sgo`/`.odx`), proyectos WinOLS (`.ols`/`.olsx` sin cifrar) o `.zip` (con Auto-Diff si incluye original + modificado). |
+| **Abrir archivo A2L / XDF / KP...** | `Ctrl+O` | Carga definiciones `.a2l` (ASAP2/DAMOS), `.xdf` (TunerPro XML v1.50-1.70 y texto legacy v1.11), `.kp` (WinOLS Map Pack v1xx–v859+ con parser binario `"intern"` y soporte directo ZIP WinOLS 5.0), `.ols`/`.olsx`/`.olc` (WinOLS) o `.zip` (incluso protegidos con contraseña PKWARE ZipCrypto). |
+| **Abrir Binario (.bin / .mpc / .fls / .bak / .hex / .s19)...** | `Ctrl+B` | Carga imagen ECU en binario plano (`.bin`/`.mpc`/`.fls`/`.ori`/`.mod`/`.bak`/`.epr`/`.dec`/`.read`), Intel HEX (`.hex`), Motorola S-Record (`.s19`/`.s28`/`.s29`/`.s37`/`.mot`), extractores flash VAG (`.frf`/`.sgo`/`.odx`), proyectos WinOLS (`.ols`/`.olsx` sin cifrar) o `.zip` (con Auto-Diff si incluye original + modificado). Al guardar un `.bak`, el respaldo se escribe como `.bak.bak` sin sobrescribir el original. |
 | **Importar archivo como versión para comparar...** | — | También accesible desde los desplegables `Ver ▾` y `Cmp ▾`: importa directamente otro binario (`.bin`/`.ori`/`.mod`/`.bak`/`.hex`/`.s19`) como nueva versión del proyecto activo y activa el Diff byte a byte al instante. |
 | **Abrir proyecto (.bproj)... / Guardar proyecto (.bproj)...** | — | Guarda y reabre proyectos multi-versión nativos `.bproj` (con imagen original verificada por SHA-256, deltas comprimidos, metadatos ECU y marcadores persistentes). |
 | **Gestor de proyectos en PC (.bproj)...** | `Ctrl+Shift+O` | Catálogo local estilo WinOLS (`Documentos\Binols Projects`) con buscador, guardado automático al guardar metadatos y **autodetección al importar `.bin`** cuando ya existe un proyecto idéntico (100% CRC32) o similar (SW/similitud ≥75%). |

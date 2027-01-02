@@ -835,23 +835,54 @@ func (e *engine3D) drawLineZ(x0, y0, z0, x1, y1, z1 float64, r, g, b uint8, alph
 	e.drawLineZAA(x0, y0, z0, x1, y1, z1, 1.05, r, g, b, alpha, zBias)
 }
 
-// pickCelda3D devuelve la celda (fila, col) más cercana a las coordenadas del canvas (mx, my).
+// pickCelda3D devuelve la celda (fila, col) visible más cercana a las coordenadas del canvas (mx, my).
+// Utiliza el Z-Buffer real del último frame para priorizar vértices frontales visibles frente a
+// vértices traseros ocluidos en mapas grandes 16x16 / 24x24.
 func (e *engine3D) pickCelda3D(mx, my int32) (int, int, bool) {
 	if len(e.pickVerts) == 0 {
 		return 0, 0, false
 	}
-	bestDist2 := 24.0 * 24.0
-	bestZ := 1e9
-	bestR, bestC := -1, -1
+	maxR := 26.0
+	if len(e.pickVerts) >= 256 {
+		maxR = 20.0
+	}
+	maxR2 := maxR * maxR
 	fx := float64(mx)
 	fy := float64(my)
+
+	// Pase 1: preferir vértices visibles (no ocluidos por el Z-Buffer frontal)
+	// Pase 2: fallback sin filtro Z-Buffer si se hace clic en wireframe o borde
+	hasZB := e.w > 0 && e.h > 0 && len(e.zb) >= e.w*e.h
+	bestScore := math.Inf(1)
+	bestVis := false
+	bestR, bestC := -1, -1
 	for _, v := range e.pickVerts {
 		dx := v.x - fx
 		dy := v.y - fy
 		d2 := dx*dx + dy*dy
-		if d2 < bestDist2 || (math.Abs(d2-bestDist2) < 4.0 && v.z < bestZ) {
-			bestDist2 = d2
-			bestZ = v.z
+		if d2 > maxR2 {
+			continue
+		}
+		vis := true
+		if hasZB {
+			lx := int(math.Round(v.x - float64(e.pickOffX)))
+			ly := int(math.Round(v.y - float64(e.pickOffY)))
+			if lx >= 0 && lx < e.w && ly >= 0 && ly < e.h {
+				zbv := e.zb[ly*e.w+lx]
+				// Si hay superficie significativamente más cerca de la cámara que este vértice, está ocluido
+				if zbv < 1e8 && float32(v.z) > zbv+0.08 {
+					vis = false
+				}
+			}
+		}
+		// Puntuación combinada: distancia al cursor + ligero desempate por profundidad Z frontal
+		sc := d2 + v.z*0.35
+		if vis && !bestVis {
+			bestVis = true
+			bestScore = sc
+			bestR, bestC = v.row, v.col
+		} else if vis == bestVis && sc < bestScore {
+			bestScore = sc
 			bestR, bestC = v.row, v.col
 		}
 	}
@@ -1530,7 +1561,7 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 		th3 := currentTheme()
 		g.eng3D.ensure(vpW, vpH)
 		bgFallback := packBGRA(th3.Bg.r, th3.Bg.g, th3.Bg.b)
-		if !g.hideWorkshopBg3D {
+		if bg2D3DEnabled(g) {
 			g.eng3D.clearWithBg(getWorkshopBg3D(vpW, vpH, th3.Bg), bgFallback)
 		} else {
 			g.eng3D.clear(bgFallback)
@@ -1701,8 +1732,83 @@ func (g *guiAppState) renderSuperficie3DMotor(hdc syscall.Handle, w, h int32, d 
 			g.eng3D.drawRingAA(selFX, selFY, 5.2, 1.8, 0x0D, 0x10, 0x16, 0.95)
 		}
 
+		// Resaltado interactivo del vértice 3D bajo el cursor (hover) para selección exacta al primer clic
+		if g.hover3DOn && !g.drag3D && !g.drag3DBox && g.hover3DRow >= 0 && g.hover3DRow < d.filas && g.hover3DCol >= 0 && g.hover3DCol < d.cols {
+			hx3 := sxGrid[g.hover3DRow][g.hover3DCol]
+			hy3 := syGrid[g.hover3DRow][g.hover3DCol]
+			g.eng3D.drawCircleAA(hx3, hy3, 7.5, 0x38, 0xBD, 0xF8, 0.28)
+			g.eng3D.drawRingAA(hx3, hy3, 5.6, 1.5, 0x38, 0xBD, 0xF8, 0.96)
+			g.eng3D.drawCircleAA(hx3, hy3, 2.2, 0xE0, 0xF2, 0xFE, 0.98)
+		}
+
+		// Vista previa en tiempo real del área y nodos dentro de la caja Ctrl+Arrastrar en 3D
+		if g.drag3DBox {
+			bx0, bx1 := g.drag3DBoxStartX, g.drag3DBoxCurX
+			if bx1 < bx0 {
+				bx0, bx1 = bx1, bx0
+			}
+			by0, by1 := g.drag3DBoxStartY, g.drag3DBoxCurY
+			if by1 < by0 {
+				by0, by1 = by1, by0
+			}
+			if bx1-bx0 > 3 && by1-by0 > 3 {
+				// Relleno translúcido ámbar en el framebuffer local
+				lx0 := maxInt(0, int(bx0-vpX))
+				ly0 := maxInt(0, int(by0-vpY))
+				lx1 := int(bx1 - vpX)
+				if lx1 > vpW-1 {
+					lx1 = vpW - 1
+				}
+				ly1 := int(by1 - vpY)
+				if ly1 > vpH-1 {
+					ly1 = vpH - 1
+				}
+				for py := ly0; py <= ly1; py++ {
+					for px := lx0; px <= lx1; px++ {
+						g.eng3D.blendPx(px, py, 0xFB, 0xBF, 0x24, 0.14)
+					}
+				}
+				// Iluminar en vivo cada vértice que caerá dentro de la selección (coordenadas exactas de canvas)
+				fx0, fx1, fy0, fy1 := float64(bx0), float64(bx1), float64(by0), float64(by1)
+				for _, pv := range g.eng3D.pickVerts {
+					if pv.x >= fx0 && pv.x <= fx1 && pv.y >= fy0 && pv.y <= fy1 {
+						g.eng3D.drawCircleAA(pv.x-float64(vpX), pv.y-float64(vpY), 4.0, 0xFB, 0xBF, 0x24, 0.96)
+						g.eng3D.drawRingAA(pv.x-float64(vpX), pv.y-float64(vpY), 4.2, 1.2, 0xFF, 0xFF, 0xFF, 0.90)
+					}
+				}
+			}
+		}
+
 		// Blit robusto vía CreateDIBSection + BitBlt (con fallback automático SetDIBitsToDevice / StretchDIBits)
 		g.eng3D.blitTo(hdc, vpX, vpY, vpW, vpH)
+	}
+	// Etiqueta flotante del vértice 3D bajo el cursor (hover)
+	if g.hover3DOn && !g.drag3D && !g.drag3DBox && g.hover3DRow >= 0 && g.hover3DRow < d.filas && g.hover3DCol >= 0 && g.hover3DCol < d.cols {
+		hx := int32(math.Round(sxGrid[g.hover3DRow][g.hover3DCol])) + vpX
+		hy := int32(math.Round(syGrid[g.hover3DRow][g.hover3DCol])) + vpY
+		hv := d.raw[g.hover3DRow][g.hover3DCol]
+		if d.tieneCM && (g.viewPhys || (d.unidad != "" && d.unidad != "raw")) && g.hover3DRow < len(d.phys) && g.hover3DCol < len(d.phys[g.hover3DRow]) {
+			hv = d.phys[g.hover3DRow][g.hover3DCol]
+		}
+		hLbl := fmt.Sprintf("[R%02d,C%02d] = %.2f", g.hover3DRow, g.hover3DCol, hv)
+		if d.unidad != "" && d.unidad != "raw" {
+			hLbl += " " + d.unidad
+		}
+		hw := medirAnchoTextoPx(hdc, g.fontMono, hLbl) + 14
+		tx := hx + 12
+		ty := hy - 26
+		if tx+hw > vpX+int32(vpW)-4 {
+			tx = hx - hw - 12
+		}
+		if tx < vpX+4 {
+			tx = vpX + 4
+		}
+		if ty < vpY+4 {
+			ty = hy + 12
+		}
+		fillSolidRect(hdc, tx, ty, tx+hw, ty+20, 0x0F, 0x17, 0x2A)
+		frameSolidRect(hdc, tx, ty, tx+hw, ty+20, 0x38, 0xBD, 0xF8)
+		drawTextAt(hdc, g.fontMono, hLbl, tx+6, ty, tx+hw-6, ty+20, 0xE0, 0xF2, 0xFE, gDTLeft|gDTVCenter|gDTSingleLine)
 	}
 	// T7: Rectángulo visual de selección de área mientras el usuario arrastra con Ctrl+Drag en 3D
 	if g.drag3DBox {

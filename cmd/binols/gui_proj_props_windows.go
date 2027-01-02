@@ -175,7 +175,7 @@ func (g *guiAppState) abrirDialogoPropiedadesProyecto() {
 		ch, _, _ := fnCreateWindowExW.Call(0,
 			uintptr(unsafe.Pointer(utf16Ptr("STATIC"))),
 			uintptr(unsafe.Pointer(utf16Ptr(txt))),
-			gWSChild|gWSVisible|0x0080,
+			gWSChild|gWSVisible|0x0080|0x4000, // SS_NOPREFIX | SS_ENDELLIPSIS
 			0, 0, 180, 22, uintptr(dlg.hwnd), 0, uintptr(g.hInst), 0)
 		fnSendMessageW.Call(ch, gWMSetFont, uintptr(g.fontUI), 1)
 		return syscall.Handle(ch)
@@ -203,15 +203,39 @@ func (g *guiAppState) abrirDialogoPropiedadesProyecto() {
 	if g.proyecto != nil {
 		meta = g.proyecto.Metadata
 	}
-	if strings.TrimSpace(meta.EcuType) == "" && g.perfilECU.Familia != "" {
-		res := g.perfilECU.Resumen()
-		if res == "ECU Genérica" {
-			res = tr("ecu_generic", "Generic ECU")
+	if strings.TrimSpace(meta.EcuType) == "" {
+		if strings.TrimSpace(g.perfilECU.ModeloECU) != "" {
+			ecuTxt := g.perfilECU.ModeloECU
+			if strings.TrimSpace(g.perfilECU.MCU) != "" {
+				ecuTxt += " (" + g.perfilECU.MCU + ")"
+			}
+			meta.EcuType = ecuTxt
+		} else if g.perfilECU.Familia != "" {
+			res := g.perfilECU.Resumen()
+			if res == "ECU Genérica" {
+				res = tr("ecu_generic", "Generic ECU")
+			}
+			meta.EcuType = res
 		}
-		meta.EcuType = res
 	}
-	if strings.TrimSpace(meta.SWNumber) == "" && g.perfilECU.SoftwareID != "" {
-		meta.SWNumber = g.perfilECU.SoftwareID
+	if strings.TrimSpace(meta.HWNumber) == "" && strings.TrimSpace(g.perfilECU.HWNumber) != "" {
+		meta.HWNumber = g.perfilECU.HWNumber
+	}
+	if strings.TrimSpace(meta.SWNumber) == "" {
+		swVal := strings.TrimSpace(g.perfilECU.SWVersion)
+		if swVal == "" {
+			swVal = strings.TrimSpace(g.perfilECU.SoftwareID)
+		}
+		if swVal != "" && strings.TrimSpace(g.perfilECU.SWUpgrade) != "" && g.perfilECU.SWUpgrade != swVal {
+			swVal += " / " + strings.TrimSpace(g.perfilECU.SWUpgrade)
+		}
+		meta.SWNumber = swVal
+	}
+	if strings.TrimSpace(meta.EcuProdNum) == "" && strings.TrimSpace(g.perfilECU.SparePN) != "" {
+		meta.EcuProdNum = g.perfilECU.SparePN
+	}
+	if strings.TrimSpace(meta.VIN) == "" && strings.TrimSpace(g.perfilECU.VIN) != "" {
+		meta.VIN = g.perfilECU.VIN
 	}
 	if meta.PowerHP > 0 && meta.PowerKW == 0 {
 		meta.PowerKW = binols.HPToKW(meta.PowerHP)
@@ -418,9 +442,45 @@ func (dlg *projPropsDialogState) relayout() {
 		fnMoveWindow.Call(uintptr(dlg.btnTabs[i]), uintptr(tx), uintptr(uiPx32(12)), uintptr(tw), uintptr(tabH), 1)
 	}
 
+	if dlg.parent != nil {
+		// Reaplicar fuentes activas si cambió el Text Zoom en vivo (0 recortes al cambiar escala)
+		setF := func(h, f syscall.Handle) {
+			if h != 0 && f != 0 {
+				fnSendMessageW.Call(uintptr(h), gWMSetFont, uintptr(f), 0)
+			}
+		}
+		for _, h := range []syscall.Handle{
+			dlg.btnTabs[0], dlg.btnTabs[1], dlg.btnTabs[2],
+			dlg.lblVeh, dlg.lblEng, dlg.lblPW, dlg.lblTq, dlg.lblEm, dlg.lblEcu, dlg.lblEProd, dlg.lblHWSW,
+			dlg.lblCustName, dlg.lblCustID, dlg.lblLic, dlg.lblVIN, dlg.lblAuth, dlg.lblUsersHdr,
+			dlg.lblNotes, dlg.lblStats, dlg.btnVehDB, dlg.btnAutoPopup, dlg.btnSave, dlg.btnClose,
+		} {
+			setF(h, dlg.parent.fontUI)
+		}
+		for i := 0; i < 6; i++ {
+			setF(dlg.lblUsers[i], dlg.parent.fontUI)
+			setF(dlg.edtUsers[i], dlg.parent.fontMono)
+		}
+		for _, h := range []syscall.Handle{
+			dlg.edtVeh, dlg.edtEng, dlg.edtHP, dlg.edtKW, dlg.edtTq, dlg.edtDisp,
+			dlg.edtEm, dlg.edtStat, dlg.edtEcu, dlg.edtEProd, dlg.edtHW, dlg.edtSW,
+			dlg.edtCustName, dlg.edtCustID, dlg.edtLic, dlg.edtVIN, dlg.edtAuth,
+			dlg.edtNotes, dlg.edtStats,
+		} {
+			setF(h, dlg.parent.fontMono)
+		}
+	}
+
 	lblW := uiPx32(194)
-	if lblW > innerW*36/100 {
-		lblW = innerW * 36 / 100
+	if dlg.parent != nil {
+		for _, lh := range []syscall.Handle{dlg.lblVeh, dlg.lblEng, dlg.lblPW, dlg.lblTq, dlg.lblEm, dlg.lblEcu, dlg.lblEProd, dlg.lblHWSW, dlg.lblCustName, dlg.lblCustID, dlg.lblLic, dlg.lblVIN, dlg.lblAuth} {
+			if tw := dlg.parent.medirTextoUI(getCtrlText(lh)) + uiPx32(12); tw > lblW {
+				lblW = tw
+			}
+		}
+	}
+	if lblW > innerW*42/100 {
+		lblW = innerW * 42 / 100
 	}
 	edtX := pad + lblW + uiPx32(8)
 	edtW := cw - pad - edtX

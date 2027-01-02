@@ -54,9 +54,9 @@ func TestUIScaleAutoDPIAndManualPresets(t *testing.T) {
 		t.Fatalf("unexpected manual badge: %q", badge)
 	}
 
-	// Clamping seguro
-	if got := normalizeTextScalePct(50); got != 85 {
-		t.Fatalf("min clamp want 85, got %d", got)
+	// Clamping seguro (mínimo 70% para soportar preset 75%)
+	if got := normalizeTextScalePct(50); got != 70 {
+		t.Fatalf("min clamp want 70, got %d", got)
 	}
 	if got := normalizeTextScalePct(400); got != 225 {
 		t.Fatalf("max clamp want 225, got %d", got)

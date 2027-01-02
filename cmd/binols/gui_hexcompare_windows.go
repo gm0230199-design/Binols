@@ -149,7 +149,7 @@ func (g *guiAppState) abrirDialogoComparadorHexInterno(verA, verB int) {
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),
-		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.2.2 — "+tr("hc_dlg_title", "Comparador Hex Universal & ROM Linking")))),
+		uintptr(unsafe.Pointer(utf16Ptr("Binols 7.3.2 — "+tr("hc_dlg_title", "Comparador Hex Universal & ROM Linking")))),
 		uintptr(style),
 		uintptr(px), uintptr(py), uintptr(dlgW), uintptr(dlgH),
 		uintptr(g.hwnd), 0, uintptr(g.hInst), 0,
@@ -359,7 +359,7 @@ func (dlg *hexCompareDialogState) enlazarROMExterna(assignToB bool) {
 	if g == nil || g.img == nil {
 		return
 	}
-	flt := makeFilterUTF16(tr("flt_ecu_bin", "ECU Binary (*.bin;*.ori;*.mod;*.hex;*.s19)"), "*.bin;*.ori;*.mod;*.hex;*.s19", tr("flt_all", "All Files (*.*)"), "*.*")
+	flt := makeFilterUTF16(tr("flt_ecu_bin", "ECU Binary (*.bin;*.mpc;*.fls;*.bak;*.ori;*.mod;*.epr;*.dec;*.read;*.hex;*.s19)"), "*.bin;*.mpc;*.fls;*.bak;*.ori;*.mod;*.epr;*.dec;*.read;*.hex;*.s19", tr("flt_all", "All Files (*.*)"), "*.*")
 	ruta, ok := dialogAbrirArchivo(dlg.hwnd, tr("hc_pick_rom_title", "Seleccionar ROM externa para enlazar / comparar"), flt)
 	if !ok || ruta == "" {
 		return

@@ -310,10 +310,14 @@ type Kp struct {
 }
 
 func bloqueReservadoCero(data []byte, pos int) bool {
-	if pos+reservadoKp > len(data) {
+	return bloqueReservadoCeroLen(data, pos, reservadoKp)
+}
+
+func bloqueReservadoCeroLen(data []byte, pos, n int) bool {
+	if pos < 0 || n <= 0 || pos+n > len(data) {
 		return false
 	}
-	for i := pos; i < pos+reservadoKp; i++ {
+	for i := pos; i < pos+n; i++ {
 		if data[i] != 0 {
 			return false
 		}
@@ -439,14 +443,22 @@ func LeerKp(data []byte) (*Kp, error) {
 	flags := binary.LittleEndian.Uint32(data[pMarcas : pMarcas+4])
 
 	pReservado := pMarcas + 4
-	// En .kp v292 / v503 / v597 / v8xx hay 4 bytes extra (file length) antes del bloque reservado de 73 ceros.
-	if !bloqueReservadoCero(data, pReservado) && bloqueReservadoCero(data, pReservado+4) {
-		pReservado += 4
+	// En .kp v292 / v503 / v597 / v8xx hay 4 bytes extra (file length) antes del bloque reservado.
+	// En WinOLS 5.0 (v859+, p.ej. MM10JA_DTC.kp), el NUL tras "WinOLS File" consume 1 byte del
+	// relleno y el bloque de ceros mide 72 bytes (0x18..0x5F -> nombre en 0x60) en lugar de 73.
+	resLen := reservadoKp
+	if !bloqueReservadoCero(data, pReservado) {
+		if bloqueReservadoCero(data, pReservado+4) {
+			pReservado += 4
+		} else if bloqueReservadoCeroLen(data, pReservado+4, reservadoKp-1) {
+			pReservado += 4
+			resLen = reservadoKp - 1
+		}
 	}
-	if pReservado+reservadoKp > len(data) {
+	if pReservado+resLen > len(data) {
 		return nil, &PropietarioError{Kind: PropErrTruncado, Mensaje: "falta el bloque reservado de la cabecera del .kp"}
 	}
-	p := pReservado + reservadoKp
+	p := pReservado + resLen
 
 	nombre, err := leerTextoCampoKp(data, &p, "nombre del proyecto")
 	if err != nil {

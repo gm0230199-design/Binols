@@ -329,7 +329,7 @@ func (g *guiAppState) colorAcentoBoton(id uint32) (rgbColor, bool) {
 		return rgbColor{0x22, 0xC5, 0x5E}, true // verde esmeralda
 	case idMenuVerificar:
 		return rgbColor{0x10, 0xB9, 0x81}, true // verde agua
-	case idMenuMapa2D, idMenuGrafica2D, idMenuSup3D, idMenuHexdump:
+	case idMenuMapa2D, idMenuGrafica2D, idMenuSup3D, idMenuHexdump, idMenuToggle2D3D:
 		return rgbColor{0x0E, 0xA5, 0xE9}, true // azul telemetría
 	case idMenuChecksums, idMenuQuickFix, idMenuMasPct, idMenuMenosPct:
 		return rgbColor{0xF5, 0x9E, 0x0B}, true // ámbar diagnóstico/ajuste
@@ -430,7 +430,7 @@ func pintarIconoVectorialGDI(hdc syscall.Handle, id uint32, ix, iy int32, col rg
 		fillSolidRect(hdc, ix+6, iy+6, ix+9, iy+9, th.Text.r, th.Text.g, th.Text.b)
 		fillSolidRect(hdc, ix+12, iy+2, ix+15, iy+5, hr, hg, hb)
 		return true
-	case idMenuSup3D:
+	case idMenuSup3D, idMenuToggle2D3D:
 		// Cubo isométrico 3D sombreado (3 caras diferenciadas)
 		top := [4]gPoint{{ix + 8, iy + 1}, {ix + 14, iy + 4}, {ix + 8, iy + 8}, {ix + 2, iy + 4}}
 		left := [4]gPoint{{ix + 2, iy + 4}, {ix + 8, iy + 8}, {ix + 8, iy + 14}, {ix + 2, iy + 11}}
@@ -619,10 +619,24 @@ func (g *guiAppState) pintarBotonSemantico(dis *drawItemStruct) {
 			drawLine(hdc, rc.Right-1, rc.Top+6, rc.Right-1, rc.Bottom-6, 1, th.Border.r, th.Border.g, th.Border.b)
 		}
 		txt := getCtrlText(dis.hwndItem)
+		tabFlags := uint32(gDTCenter | gDTVCenter | gDTSingleLine | 0x00008000)
+		if txt != "" {
+			oldF, _, _ := fnSelectObject.Call(uintptr(hdc), uintptr(g.fontUI))
+			if u16, err := syscall.UTF16FromString(txt); err == nil && len(u16) > 1 {
+				var sz gSize
+				fnGetTextExtentPoint32.Call(uintptr(hdc), uintptr(unsafe.Pointer(&u16[0])), uintptr(len(u16)-1), uintptr(unsafe.Pointer(&sz)))
+				if sz.CX > (rc.Right - rc.Left - 6) {
+					tabFlags = gDTLeft | gDTVCenter | gDTSingleLine | 0x00008000
+				}
+			}
+			if oldF != 0 {
+				fnSelectObject.Call(uintptr(hdc), oldF)
+			}
+		}
 		if activa {
-			drawTextAt(hdc, g.fontUI, txt, rc.Left+2, rc.Top, rc.Right-2, rc.Bottom-2, th.Text.r, th.Text.g, th.Text.b, gDTCenter|gDTVCenter|gDTSingleLine)
+			drawTextAt(hdc, g.fontUI, txt, rc.Left+4, rc.Top, rc.Right-4, rc.Bottom-2, th.Text.r, th.Text.g, th.Text.b, tabFlags)
 		} else {
-			drawTextAt(hdc, g.fontUI, txt, rc.Left+2, rc.Top, rc.Right-2, rc.Bottom-1, th.Muted.r, th.Muted.g, th.Muted.b, gDTCenter|gDTVCenter|gDTSingleLine)
+			drawTextAt(hdc, g.fontUI, txt, rc.Left+4, rc.Top, rc.Right-4, rc.Bottom-1, th.Muted.r, th.Muted.g, th.Muted.b, tabFlags)
 		}
 		return
 	}
@@ -805,6 +819,8 @@ func (g *guiAppState) crearTooltips() {
 	addTip(g.btnCSV, "Exportar tabla completa de características a CSV")
 	addTip(g.btnAI, tr("ai_menu_agent", "Asistente IA (Analizar / Proponer)..."))
 	addTip(g.btnNeural, tr("ai_menu_neural", "Motor Neuronal & Packs (.bpack)..."))
+	addTip(g.btnToggle2D3D, tr("tip_toggle_2d3d", "Alternar rápidamente entre vista 2D y superficie 3D"))
+	addTip(g.btnViewOrigTop, tr("tip_view_orig", "Vista previa del archivo Original sin alterar modificaciones (O)"))
 	addTip(g.btnMapa2D, "Tabla 2D con mapa de calor interactivo (clic y flechas)")
 	addTip(g.btnGrafica2D, tr("tab_g2d", "Gráfica 2D"))
 	addTip(g.btnSup3D, "Superficie 3D rotatoria con el ratón")

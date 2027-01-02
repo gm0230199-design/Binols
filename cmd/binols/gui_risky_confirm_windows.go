@@ -198,7 +198,7 @@ func (g *guiAppState) confirmarCambioDeRiesgoGUI(spec riskyChangeSpec) (bool, bo
 	dlgW, dlgH := ajustarTamanoVentanaCliente(650, clientH, style, 0)
 	px, py := centrarVentanaSobrePadre(g.hwnd, dlgW, dlgH)
 
-	title := "Binols 7.2.2 — " + tr("risky_dlg_title", "Confirmar cambio de alto impacto")
+	title := "Binols 7.3.2 — " + tr("risky_dlg_title", "Confirmar cambio de alto impacto")
 	hwnd, _, _ := fnCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(cls)),

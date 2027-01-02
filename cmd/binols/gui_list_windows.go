@@ -532,10 +532,15 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 		c := &g.ecu.Caracteristicas[ci]
 		catInfo := binols.ClasificarMapa(*c)
 		sel := row.filtIdx == g.listSelIdx
+		isMod := g.mapaModificadoEnLista(ci)
+		modAccent := rgbColor{0xF5, 0x9E, 0x0B}
 
 		if sel {
 			selL := blendRGB(th.Surface, th.Accent, 0.22)
 			selR := blendRGB(th.Panel, th.Accent, 0.08)
+			if isMod {
+				selL = blendRGB(selL, modAccent, 0.16)
+			}
 			selBd := blendRGB(th.Border, th.Accent, 0.45)
 			fillGradRectH(mdc, 1, y, w-sbW-1, y+rowH, selL, selR)
 			drawLine(mdc, 4, y, w-sbW-2, y, 1, selBd.r, selBd.g, selBd.b)
@@ -543,12 +548,23 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 				lightenRGB(rgbColor{catInfo.BdR, catInfo.BdG, catInfo.BdB}, 0.25),
 				rgbColor{catInfo.BdR, catInfo.BdG, catInfo.BdB})
 		} else if idx == g.listHoverIdx {
-			fillGradRectH(mdc, 1, y, w-sbW-1, y+rowH, th.Surface, th.Panel)
+			hovL := th.Surface
+			if isMod {
+				hovL = blendRGB(th.Surface, modAccent, 0.22)
+			}
+			fillGradRectH(mdc, 1, y, w-sbW-1, y+rowH, hovL, th.Panel)
+		} else if isMod {
+			modRowL := blendRGB(th.Panel, modAccent, 0.20)
+			modRowR := blendRGB(th.Bg, modAccent, 0.08)
+			fillGradRectH(mdc, 1, y, w-sbW-1, y+rowH, modRowL, modRowR)
 		} else if r%2 == 1 {
 			altRow := blendRGB(th.Bg, th.Panel, 0.55)
 			fillSolidRect(mdc, 1, y, w-sbW-1, y+rowH, altRow.r, altRow.g, altRow.b)
 		} else {
 			fillSolidRect(mdc, 1, y, w-sbW-1, y+rowH, th.Bg.r, th.Bg.g, th.Bg.b)
+		}
+		if isMod {
+			fillSolidRect(mdc, w-sbW-4, y+3, w-sbW-1, y+rowH-3, 0xFB, 0xBF, 0x24)
 		}
 
 		tagTxt := catInfo.Tag
@@ -575,13 +591,21 @@ func (g *guiAppState) pintarListaOscura(hwnd syscall.Handle) {
 		dispName := g.nombreMapaExplorador(c)
 		if sel {
 			drawTextAt(mdc, monoF, dir, x1+4, y, x2-2, y+rowH, th.Accent.r, th.Accent.g, th.Accent.b, gDTLeft|gDTVCenter|gDTSingleLine)
-			drawTextAt(mdc, uiF, dispName, x2+4, y, x3-6, y+rowH, 0xFF, 0xFF, 0xFF, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
-			drawTextAt(mdc, monoF, sizeTxt, x3+2, y, w-sbW-2, y+rowH, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine)
+			if isMod {
+				drawTextAt(mdc, uiF, dispName, x2+4, y, x3-6, y+rowH, 0xFD, 0xE6, 0x8A, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+			} else {
+				drawTextAt(mdc, uiF, dispName, x2+4, y, x3-6, y+rowH, 0xFF, 0xFF, 0xFF, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+			}
+			drawTextAt(mdc, monoF, sizeTxt, x3+2, y, w-sbW-6, y+rowH, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine)
+		} else if isMod {
+			drawTextAt(mdc, monoF, dir, x1+4, y, x2-2, y+rowH, 0xFB, 0xBF, 0x24, gDTLeft|gDTVCenter|gDTSingleLine)
+			drawTextAt(mdc, uiF, dispName, x2+4, y, x3-6, y+rowH, 0xFE, 0xF3, 0xC7, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
+			drawTextAt(mdc, monoF, sizeTxt, x3+2, y, w-sbW-6, y+rowH, 0xFB, 0xBF, 0x24, gDTLeft|gDTVCenter|gDTSingleLine)
 		} else {
 			dirC := blendRGB(th.Text, th.Accent, 0.55)
 			drawTextAt(mdc, monoF, dir, x1+4, y, x2-2, y+rowH, dirC.r, dirC.g, dirC.b, gDTLeft|gDTVCenter|gDTSingleLine)
 			drawTextAt(mdc, uiF, dispName, x2+4, y, x3-6, y+rowH, th.Text.r, th.Text.g, th.Text.b, gDTLeft|gDTVCenter|gDTSingleLine|0x00008000)
-			drawTextAt(mdc, monoF, sizeTxt, x3+2, y, w-sbW-2, y+rowH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
+			drawTextAt(mdc, monoF, sizeTxt, x3+2, y, w-sbW-6, y+rowH, th.Muted.r, th.Muted.g, th.Muted.b, gDTLeft|gDTVCenter|gDTSingleLine)
 		}
 		sepC := blendRGB(th.Bg, th.Border, 0.45)
 		drawLine(mdc, 1, y+rowH-1, w-sbW-1, y+rowH-1, 1, sepC.r, sepC.g, sepC.b)

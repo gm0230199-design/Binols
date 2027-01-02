@@ -173,8 +173,11 @@ type uiConfig struct {
 	CustomHeatCold [3]uint8        `json:"custom_heat_cold,omitempty"` // RGB frío cuando heatmap_palette="custom"
 	CustomHeatMid  [3]uint8        `json:"custom_heat_mid,omitempty"`  // RGB medio cuando heatmap_palette="custom"
 	CustomHeatHot  [3]uint8        `json:"custom_heat_hot,omitempty"`  // RGB caliente cuando heatmap_palette="custom"
-	WaveStyle2D    string          `json:"wave_style_2d,omitempty"`    // "line" | "area" | "points" | "bars"
-	ViewColors     ViewColorConfig `json:"view_colors,omitempty"`      // Colores granulares por vista (Bloque B)
+	WaveStyle2D     string          `json:"wave_style_2d,omitempty"`      // "line" | "area" | "points" | "bars"
+	Bg2D3DMode      string          `json:"bg_2d3d_mode,omitempty"`       // "" / "workshop" | "off" | "custom"
+	Bg2D3DImagePath string          `json:"bg_2d3d_image_path,omitempty"` // Ruta JPG/PNG personalizada para fondo 2D/3D
+	MapCellScalePct int             `json:"map_cell_scale_pct,omitempty"` // 0 / 100 = Normal | 70..140 (%) tamaño celda Tabla 2D
+	ViewColors      ViewColorConfig `json:"view_colors,omitempty"`        // Colores granulares por vista (Bloque B)
 }
 
 var supportedThemes = []guiTheme{

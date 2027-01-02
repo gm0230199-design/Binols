@@ -41,6 +41,7 @@ type DTCEntry struct {
 	OrigCode          uint16        `json:"orig_code"`
 	OrigSwitchByte    byte          `json:"orig_switch_byte"`
 	CurrentSwitchByte byte          `json:"current_switch_byte"`
+	InvertMask        bool          `json:"invert_mask,omitempty"` // true en DFC_DisblMsk (bit0=1 desactiva)
 	Active            bool          `json:"active"`
 	Modified          bool          `json:"modified"`
 }
@@ -324,6 +325,9 @@ func DescripcionDTC(code string) string {
 
 // inferirFamiliaYTamanoDTC deduce la familia ECU y el endianness preferido a partir del volcado.
 func inferirFamiliaYTamanoDTC(buf []byte) (family string, bigEndian bool) {
+	if bytes.Contains(buf, []byte("MD1CS")) || bytes.Contains(buf, []byte("MD1CP")) || bytes.Contains(buf, []byte("MG1CS")) || bytes.Contains(buf, []byte("MG1CP")) || bytes.Contains(buf, []byte("TC29")) || bytes.Contains(buf, []byte("TC27")) {
+		return "Bosch MD1/MG1", false
+	}
 	if bytes.Contains(buf, []byte("EDC17")) || bytes.Contains(buf, []byte("MED17")) || bytes.Contains(buf, []byte("MEV17")) || bytes.Contains(buf, []byte("TC17")) {
 		return "Bosch EDC17/MED17", false
 	}
@@ -336,14 +340,24 @@ func inferirFamiliaYTamanoDTC(buf []byte) (family string, bigEndian bool) {
 	if bytes.Contains(buf, []byte("EDC15")) {
 		return "Bosch EDC15", false
 	}
+	if bytes.Contains(buf, []byte("MM10JA")) || bytes.Contains(buf, []byte("MM10")) {
+		return "Magneti Marelli MM10JA", true
+	}
+	if bytes.Contains(buf, []byte("MJD8")) || bytes.Contains(buf, []byte("MJD9")) || bytes.Contains(buf, []byte("MJD6")) || bytes.Contains(buf, []byte("MJ8D")) || bytes.Contains(buf, []byte("MJ9D")) || bytes.Contains(buf, []byte("IAW")) {
+		return "Magneti Marelli MJD/IAW", true
+	}
+	if bytes.Contains(buf, []byte("DCM6")) || bytes.Contains(buf, []byte("DCM7")) || bytes.Contains(buf, []byte("DCM3")) {
+		return "Delphi DCM", false
+	}
 	if bytes.Contains(buf, []byte("PCR2.1")) || bytes.Contains(buf, []byte("SIMOS")) || bytes.Contains(buf, []byte("SID")) {
 		return "Continental/Siemens", false
 	}
 	return "Generic ECU", false
 }
 
-// DetectarDTCsDesdeA2L (Vía A) vincula tablas DFES_DTC* / DTC* del A2L con tablas paralelas
-// DFC_CtlMsk* / DFC_DisblMsk* / ErrCls* y construye una DTCTable editable.
+// DetectarDTCsDesdeA2L (Vía A) vincula tablas DFES_DTC* / DTC* del A2L/KP con tablas paralelas
+// DFC_CtlMsk* / DFC_DisblMsk* / ErrCls* (o mapas de interruptores DTC cuyo eje X/Y EPROM
+// apunta directamente a la tabla de códigos SAE J2012, como MM10JA_DTC.kp).
 func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTable {
 	if img == nil || ecu == nil || len(ecu.Caracteristicas) == 0 {
 		return nil
@@ -352,22 +366,148 @@ func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTabl
 	if len(img.Segmentos) > 0 {
 		base = img.Segmentos[0].Inicio
 	}
-	var codeChar, switchChar *Characteristic
+	var codeChar, switchChar, axisSwitchChar *Characteristic
 	for i := range ecu.Caracteristicas {
 		c := &ecu.Caracteristicas[i]
 		if c.Address == nil {
 			continue
 		}
-		up := strings.ToUpper(c.Nombre)
-		if codeChar == nil && (strings.Contains(up, "DFES_DTC") || strings.Contains(up, "DTC_OBD") || strings.Contains(up, "DTC_CODE") || strings.HasPrefix(up, "CLADT") || up == "DTC_TABLE") {
+		up := strings.ToUpper(c.Nombre + " " + c.Descripcion)
+		if codeChar == nil && (strings.Contains(up, "DFES_DTC") || strings.Contains(up, "DTC_OBD") || strings.Contains(up, "DTC_CODE") || strings.HasPrefix(strings.ToUpper(c.Nombre), "CLADT") || strings.ToUpper(c.Nombre) == "DTC_TABLE") {
 			if c.Format == FormatUWord || c.Format == FormatSWord || c.Format == FormatULong {
 				codeChar = c
 			}
 		}
-		if switchChar == nil && (strings.Contains(up, "DFC_CTLMSK") || strings.Contains(up, "DFC_DISBLMSK") || strings.Contains(up, "DFES_CLS") || strings.Contains(up, "ERRCLS") || strings.Contains(up, "DTC_SWITCH") || strings.Contains(up, "DTC_CLASS")) {
+		if switchChar == nil && (strings.Contains(up, "DFC_CTLMSK") || strings.Contains(up, "DFC_DISBLMSK") || strings.Contains(up, "DFES_CLS") || strings.Contains(up, "ERRCLS") || strings.Contains(up, "DTC_SWITCH") || strings.Contains(up, "DTC SWITCH") || strings.Contains(up, "DTC_CLASS")) {
 			switchChar = c
 		}
+		// Mapa de interruptores DTC (ej. WinOLS .kp "DTC Switch OFF") con eje EPROM 16-bit de códigos DTC
+		if axisSwitchChar == nil && (strings.Contains(up, "DTC") || strings.Contains(up, "FAULT")) {
+			hasCodeAxis := (c.AxisYAddr != nil && (c.AxisYFormat == FormatUWord || c.AxisYFormat == FormatSWord || c.AxisYFormat == FormatULong)) ||
+				(c.AxisXAddr != nil && (c.AxisXFormat == FormatUWord || c.AxisXFormat == FormatSWord || c.AxisXFormat == FormatULong))
+			if hasCodeAxis && (c.Format == FormatUByte || c.Format == FormatSByte || c.Format == FormatUWord) {
+				axisSwitchChar = c
+			}
+		}
 	}
+
+	fam, _ := inferirFamiliaYTamanoDTC(img.ABin())
+
+	// Vía A-Axis: mapa Switch DTC cuyo eje X o Y EPROM apunta directamente a la tabla de códigos (ej. MM10JA_DTC.kp)
+	if codeChar == nil && axisSwitchChar != nil {
+		swAddr, okSw := ecu.ResolverDireccion(img, *axisSwitchChar.Address)
+		if !okSw {
+			swAddr = *axisSwitchChar.Address
+		}
+		var rawCodeAddr uint64
+		var axFmt ValueFormat
+		var axBO string
+		count := 0
+		if axisSwitchChar.AxisYAddr != nil && (axisSwitchChar.AxisYFormat == FormatUWord || axisSwitchChar.AxisYFormat == FormatSWord || axisSwitchChar.AxisYFormat == FormatULong) {
+			rawCodeAddr = *axisSwitchChar.AxisYAddr
+			axFmt = axisSwitchChar.AxisYFormat
+			axBO = axisSwitchChar.AxisYByteOrder
+			if len(axisSwitchChar.Dims) >= 1 && axisSwitchChar.Dims[0] > 0 {
+				count = axisSwitchChar.Dims[0]
+			}
+		} else if axisSwitchChar.AxisXAddr != nil {
+			rawCodeAddr = *axisSwitchChar.AxisXAddr
+			axFmt = axisSwitchChar.AxisXFormat
+			axBO = axisSwitchChar.AxisXByteOrder
+			if len(axisSwitchChar.Dims) >= 2 && axisSwitchChar.Dims[1] > 0 {
+				count = axisSwitchChar.Dims[1]
+			} else if len(axisSwitchChar.Dims) == 1 && axisSwitchChar.Dims[0] > 0 {
+				count = axisSwitchChar.Dims[0]
+			}
+		}
+		codeAddr, okC := ecu.ResolverDireccion(img, rawCodeAddr)
+		if !okC {
+			codeAddr = rawCodeAddr
+		}
+		if count >= 4 && count <= 4096 {
+			codeStride := uint64(axFmt.Tamano())
+			if codeStride < 2 {
+				codeStride = 2
+			}
+			swStride := uint64(axisSwitchChar.Format.Tamano())
+			if swStride < 1 {
+				swStride = 1
+			}
+			// Si el mapa switch tiene M columnas (ej. 8 cols x 2104 filas), avanzar M*swStride por fila
+			if len(axisSwitchChar.Dims) >= 2 && axisSwitchChar.Dims[0] == count && axisSwitchChar.Dims[1] > 1 {
+				swStride *= uint64(axisSwitchChar.Dims[1])
+			}
+			be := strings.EqualFold(axBO, "MSB_LAST")
+			tbl := &DTCTable{
+				Family:        fam,
+				Source:        "A2L",
+				CodeTableAddr: codeAddr,
+				SwitchTblAddr: swAddr,
+				BigEndian:     be,
+			}
+			for i := 0; i < count; i++ {
+				ca := codeAddr + uint64(i)*codeStride
+				raw, err := img.Read(ca, int(codeStride))
+				if err != nil || len(raw) < 2 {
+					break
+				}
+				var codeVal uint16
+				if be {
+					codeVal = binary.BigEndian.Uint16(raw[len(raw)-2:])
+				} else {
+					codeVal = binary.LittleEndian.Uint16(raw[:2])
+				}
+				origCode := codeVal
+				if len(origBytes) > 0 && ca >= base && int(ca-base+codeStride) <= len(origBytes) {
+					ob := origBytes[ca-base : ca-base+codeStride]
+					if be {
+						origCode = binary.BigEndian.Uint16(ob[len(ob)-2:])
+					} else {
+						origCode = binary.LittleEndian.Uint16(ob[:2])
+					}
+				}
+				dispVal := codeVal
+				if dispVal == 0 && origCode != 0 {
+					dispVal = origCode
+				}
+				if !EsCodigoSAEJ2012Valido(dispVal) {
+					continue
+				}
+				sa := swAddr + uint64(i)*swStride
+				sb, err2 := img.Read(sa, 1)
+				if err2 != nil || len(sb) != 1 {
+					continue
+				}
+				curSw := sb[0]
+				origSw := curSw
+				if len(origBytes) > 0 && sa >= base && int(sa-base) < len(origBytes) {
+					origSw = origBytes[sa-base]
+				}
+				codeStr := FormatearCodigoSAEJ2012(dispVal)
+				tbl.Entries = append(tbl.Entries, DTCEntry{
+					Index:             len(tbl.Entries),
+					Code:              codeStr,
+					ManufacturerCode:  dispVal,
+					Description:       DescripcionDTC(codeStr),
+					Family:            fam,
+					Source:            "A2L",
+					SwitchMode:        DTCSwitchClassByte,
+					CodeAddr:          ca,
+					SwitchAddr:        sa,
+					BigEndian:         be,
+					OrigCode:          origCode,
+					OrigSwitchByte:    origSw,
+					CurrentSwitchByte: curSw,
+					Active:            curSw != 0,
+					Modified:          curSw != origSw,
+				})
+			}
+			if len(tbl.Entries) > 0 {
+				return tbl
+			}
+		}
+	}
+
 	if codeChar == nil {
 		return nil
 	}
@@ -381,18 +521,19 @@ func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTabl
 			count *= d
 		}
 	}
-	if count < 4 || count > 2048 {
+	if count < 4 || count > 4096 {
 		return nil
 	}
 	codeStride := uint64(2)
 	if codeChar.Format == FormatULong || codeChar.Format == FormatSLong {
 		codeStride = 4
 	}
-	be := !strings.EqualFold(codeChar.ByteOrder, "MSB_FIRST")
+	be := strings.EqualFold(codeChar.ByteOrder, "MSB_LAST")
 	hasSwitch := false
 	var swAddr uint64
 	swStride := uint64(1)
 	swMode := DTCSwitchCodeZero
+	invertMask := false
 	if switchChar != nil && switchChar.Address != nil {
 		if a, ok2 := ecu.ResolverDireccion(img, *switchChar.Address); ok2 {
 			swAddr = a
@@ -401,15 +542,16 @@ func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTabl
 		}
 		hasSwitch = true
 		swMode = DTCSwitchClassByte
-		if strings.Contains(strings.ToUpper(switchChar.Nombre), "DISBL") || strings.Contains(strings.ToUpper(switchChar.Nombre), "MSK") {
+		upSw := strings.ToUpper(switchChar.Nombre)
+		if strings.Contains(upSw, "DISBL") || strings.Contains(upSw, "MSK") {
 			swMode = DTCSwitchMaskBit
+			invertMask = strings.Contains(upSw, "DISBL")
 		}
 		if switchChar.Format == FormatUWord || switchChar.Format == FormatSWord {
 			swStride = 2
 		}
 	}
 
-	fam, _ := inferirFamiliaYTamanoDTC(img.ABin())
 	tbl := &DTCTable{
 		Family:        fam,
 		Source:        "A2L",
@@ -458,13 +600,8 @@ func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTabl
 				if len(origBytes) > 0 && sa >= base && int(sa-base) < len(origBytes) {
 					origSw = origBytes[sa-base]
 				}
-				if swMode == DTCSwitchMaskBit {
-					// En máscaras de desactivación (DisblMsk), bit0=1 indica desactivado; en CtlMsk, 0=desactivado
-					if strings.Contains(strings.ToUpper(switchChar.Nombre), "DISBL") {
-						active = (curSw & 0x01) == 0
-					} else {
-						active = curSw != 0
-					}
+				if swMode == DTCSwitchMaskBit && invertMask {
+					active = (curSw & 0x01) == 0
 				} else {
 					active = curSw != 0
 				}
@@ -486,6 +623,7 @@ func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTabl
 			OrigCode:          origCode,
 			OrigSwitchByte:    origSw,
 			CurrentSwitchByte: curSw,
+			InvertMask:        invertMask,
 			Active:            active,
 			Modified:          modified,
 		})
@@ -496,8 +634,59 @@ func DetectarDTCsDesdeA2L(img *MemoryImage, origBytes []byte, ecu *Ecu) *DTCTabl
 	return tbl
 }
 
+// esCodigoCatalogoDTC indica si el código crudo uint16 corresponde a un DTC OBD-II conocido del catálogo.
+var rawCatalogoDTC map[uint16]bool
+
+func init() {
+	rawCatalogoDTC = make(map[uint16]bool, len(catalogoDTCDescriptions))
+	for code := range catalogoDTCDescriptions {
+		if u, ok := parsearCodigoSAEJ2012ARaw(code); ok {
+			rawCatalogoDTC[u] = true
+		}
+	}
+}
+
+func parsearCodigoSAEJ2012ARaw(code string) (uint16, bool) {
+	c := strings.ToUpper(strings.TrimSpace(code))
+	if len(c) != 5 {
+		return 0, false
+	}
+	var pref uint16
+	switch c[0] {
+	case 'P':
+		pref = 0
+	case 'C':
+		pref = 1
+	case 'B':
+		pref = 2
+	case 'U':
+		pref = 3
+	default:
+		return 0, false
+	}
+	nib := func(b byte) (uint16, bool) {
+		switch {
+		case b >= '0' && b <= '9':
+			return uint16(b - '0'), true
+		case b >= 'A' && b <= 'F':
+			return uint16(b-'A') + 10, true
+		default:
+			return 0, false
+		}
+	}
+	d1, ok1 := nib(c[1])
+	d2, ok2 := nib(c[2])
+	d3, ok3 := nib(c[3])
+	d4, ok4 := nib(c[4])
+	if !ok1 || !ok2 || !ok3 || !ok4 || d1 > 3 {
+		return 0, false
+	}
+	return (pref << 14) | (d1 << 12) | (d2 << 8) | (d3 << 4) | d4, true
+}
+
 // DetectarDTCsEstructurales (Vía B) escanea la imagen binaria cruda sin A2L en busca de
-// tablas contiguas de códigos SAE J2012 (16-bit LE/BE) y empareja su tabla paralela
+// tablas reales de códigos SAE J2012 (stride 2B o 4B, LE/BE, tolerando huecos 0x0000/0xFFFF
+// y rechazando bloques repetitivos de calibración como 1000×P0002) y empareja su tabla paralela
 // de clases de error / interruptores (0 = OFF).
 func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 	if img == nil || img.TotalBytes() < 64 {
@@ -513,50 +702,77 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 		ref = origBytes
 	}
 	fam, prefBE := inferirFamiliaYTamanoDTC(ref)
+	largeROM := len(ref) >= 256*1024
 
 	type candidateTbl struct {
-		off       int
-		count     int
-		valid     int
-		unique    int
-		be        bool
-		score     int
+		off        int
+		count      int
+		stride     int
+		valid      int
+		unique     int
+		catalogHit int
+		be         bool
+		score      int
 	}
 
 	seenGen := make([]uint32, 65536)
+	freqCnt := make([]uint16, 65536)
 	var gen uint32
-	scanEndian := func(be bool) candidateTbl {
-		var best candidateTbl
+
+	scanModeTop := func(be bool, stride int) []candidateTbl {
+		var top []candidateTbl
 		n := len(ref)
-		for off := 0; off+16 <= n; off += 2 {
+		maxEntries := 2400
+		for off := 0; off+stride*8 <= n; off += 2 {
 			w0 := readU16At(ref, off, be)
 			if !EsCodigoSAEJ2012Valido(w0) {
 				continue
 			}
-			// Expandir mientras el bloque mantenga alta densidad de códigos SAE J2012 válidos
+			// Para stride 4 (Bosch EDC17/MD1 [code16, sub16/pad]), evitar que el par adyacente sea código contiguo
+			if stride == 4 {
+				wAdj := readU16At(ref, off+2, be)
+				if wAdj != 0 && wAdj != 0xFFFF && EsCodigoSAEJ2012Valido(wAdj) && rawCatalogoDTC[wAdj] {
+					continue
+				}
+			}
 			gen++
 			if gen == 0 {
 				clear(seenGen)
 				gen = 1
 			}
-			cnt, valCnt, zeroCnt, badRun, uniqCnt := 0, 0, 0, 0, 0
-			p0Cnt := 0
-			for p := off; p+2 <= n && cnt < 1024; p += 2 {
+			cnt, valCnt, badRun, padRun, ffRun, uniqCnt, catHits := 0, 0, 0, 0, 0, 0, 0
+			smallCnt, maxFreq := 0, 0
+			for p := off; p+2 <= n && cnt < maxEntries; p += stride {
 				w := readU16At(ref, p, be)
 				if EsCodigoSAEJ2012Valido(w) {
 					valCnt++
 					badRun = 0
+					padRun = 0
+					ffRun = 0
+					if w < 0x0010 {
+						smallCnt++
+					}
 					if seenGen[w] != gen {
 						seenGen[w] = gen
+						freqCnt[w] = 1
 						uniqCnt++
+						if rawCatalogoDTC[w] {
+							catHits++
+						}
+					} else {
+						freqCnt[w]++
 					}
-					if (w >> 12) == 0 { // P0xxx
-						p0Cnt++
+					if int(freqCnt[w]) > maxFreq {
+						maxFreq = int(freqCnt[w])
 					}
 				} else if w == 0 {
-					zeroCnt++
-					badRun++
-					if badRun > 4 {
+					padRun++
+					if padRun > 4 {
+						break
+					}
+				} else if w == 0xFFFF {
+					ffRun++
+					if ffRun > 64 {
 						break
 					}
 				} else {
@@ -567,61 +783,146 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 				}
 				cnt++
 			}
-			// Recortar cola inválida
+			// Recortar cola inválida/vacía
 			for cnt > 0 {
-				w := readU16At(ref, off+(cnt-1)*2, be)
+				w := readU16At(ref, off+(cnt-1)*stride, be)
 				if EsCodigoSAEJ2012Valido(w) {
 					break
 				}
 				cnt--
 			}
+			advance := (cnt - 1) * stride
+			if advance < 0 {
+				advance = 0
+			}
+			// Filtros anti-falsos-positivos estrictos (eliminan tablas repetitivas tipo 1021×P0002 en MD1CS003)
 			if valCnt < 8 || uniqCnt < 6 {
-				if cnt > 2 {
-					off += (cnt - 1) * 2
+				off += advance
+				continue
+			}
+			if valCnt >= 16 {
+				// Ningún código individual debe dominar >35% de la tabla DTC
+				if float64(maxFreq)/float64(valCnt) > 0.35 {
+					off += advance
+					continue
 				}
+				// Exigir diversidad real de códigos únicos (>=25% de las entradas válidas)
+				if float64(uniqCnt)/float64(valCnt) < 0.25 {
+					off += advance
+					continue
+				}
+			}
+			// Rechazar bloques dominados por enteros triviales 0x0001..0x000F (P0001..P0009 falsos)
+			if float64(smallCnt)/float64(valCnt) > 0.45 {
+				off += advance
 				continue
 			}
 			ratio := float64(valCnt) / float64(cnt)
-			if ratio < 0.72 {
-				if cnt > 2 {
-					off += (cnt - 1) * 2
+			// Permitir tablas dispersas con relleno 0xFFFF (ej. Marelli MM10JA ~15-45% densidad) SOLO con fuerte evidencia del catálogo OBD-II
+			if ratio < 0.70 {
+				if ratio < 0.12 || catHits < 12 || uniqCnt < 20 {
+					off += advance
+					continue
 				}
+			}
+			// En ROMs reales grandes (>=256 KB), exigir al menos 3 códigos distintos del catálogo OBD-II estándar
+			if largeROM && catHits < 3 {
+				off += advance
 				continue
 			}
-			score := valCnt*10 + uniqCnt*12 + p0Cnt*8
-			if be == prefBE {
-				score += 25
+			// Puntuación honesta basada en códigos ÚNICOS y aciertos reales del catálogo SAE J2012 (nunca repeticiones crudas)
+			cappedVal := valCnt
+			if cappedVal > uniqCnt*3 {
+				cappedVal = uniqCnt * 3
 			}
-			if score > best.score {
-				best = candidateTbl{
-					off:    off,
-					count:  cnt,
-					valid:  valCnt,
-					unique: uniqCnt,
-					be:     be,
-					score:  score,
+			score := uniqCnt*24 + catHits*140 + cappedVal*4
+			if be == prefBE {
+				score += 120
+			}
+			if stride == 2 {
+				score += 15
+			}
+			cand := candidateTbl{
+				off:        off,
+				count:      cnt,
+				stride:     stride,
+				valid:      valCnt,
+				unique:     uniqCnt,
+				catalogHit: catHits,
+				be:         be,
+				score:      score,
+			}
+			if len(top) < 4 {
+				top = append(top, cand)
+			} else {
+				minI := 0
+				for k := 1; k < len(top); k++ {
+					if top[k].score < top[minI].score {
+						minI = k
+					}
+				}
+				if cand.score > top[minI].score {
+					top[minI] = cand
 				}
 			}
-			if cnt > 2 {
-				off += (cnt - 1) * 2
-			}
+			off += advance
 		}
-		return best
+		return top
 	}
 
-	cLE := scanEndian(false)
-	cBE := scanEndian(true)
-	best := cLE
-	if cBE.score > cLE.score {
-		best = cBE
+	allCands := make([]candidateTbl, 0, 12)
+	allCands = append(allCands, scanModeTop(false, 2)...)
+	allCands = append(allCands, scanModeTop(true, 2)...)
+	maxCat := 0
+	for _, c := range allCands {
+		if c.catalogHit > maxCat {
+			maxCat = c.catalogHit
+		}
+	}
+	if maxCat < 10 {
+		allCands = append(allCands, scanModeTop(false, 4)...)
+		allCands = append(allCands, scanModeTop(true, 4)...)
+	}
+	if len(allCands) == 0 {
+		return nil
+	}
+
+	// Evaluar tabla paralela de interruptores en los mejores candidatos: una tabla DTC real
+	// con vector de switches correlacionado vence a falsos candidatos sin switches (código ejecutable).
+	var best candidateTbl
+	bestSwOff := -1
+	bestTotal := -1
+	for _, cand := range allCands {
+		if cand.valid < 8 {
+			continue
+		}
+		st := cand.stride
+		if st < 2 {
+			st = 2
+		}
+		vSlots := make([]bool, cand.count)
+		for i := 0; i < cand.count; i++ {
+			vSlots[i] = EsCodigoSAEJ2012Valido(readU16At(ref, cand.off+i*st, cand.be))
+		}
+		sw := localizarTablaSwitchesDTC(ref, cand.off, cand.count, st, vSlots)
+		tot := cand.score
+		if sw >= 0 {
+			tot += 6000
+		}
+		if tot > bestTotal {
+			bestTotal = tot
+			best = cand
+			bestSwOff = sw
+		}
 	}
 	if best.valid < 8 {
 		return nil
 	}
+	if best.stride < 2 {
+		best.stride = 2
+	}
 
-	// Buscar vector paralelo de clases de fallo / switches (longitud == best.count, bytes en 0x00..0x1F)
-	// en una ventana de ±32 KiB alrededor de la tabla de códigos (típico en Bosch ME7/EDC15/EDC16/EDC17).
-	swOff := localizarTablaSwitchesDTC(ref, best.off, best.count)
+	swOff := bestSwOff
 	swMode := DTCSwitchCodeZero
 	var swAddr uint64
 	if swOff >= 0 {
@@ -638,7 +939,7 @@ func DetectarDTCsEstructurales(img *MemoryImage, origBytes []byte) *DTCTable {
 	}
 
 	for i := 0; i < best.count; i++ {
-		co := best.off + i*2
+		co := best.off + i*best.stride
 		origCode := readU16At(ref, co, best.be)
 		curCode := readU16At(buf, co, best.be)
 		dispCode := curCode
@@ -694,23 +995,34 @@ func readU16At(b []byte, off int, be bool) uint16 {
 	return binary.LittleEndian.Uint16(b[off : off+2])
 }
 
-func localizarTablaSwitchesDTC(buf []byte, codeOff, count int) int {
+func localizarTablaSwitchesDTC(buf []byte, codeOff, count, codeStride int, validSlots []bool) int {
 	if count < 8 {
 		return -1
 	}
-	codeEnd := codeOff + count*2
-	minOff := codeOff - 0x8000
+	if codeStride < 2 {
+		codeStride = 2
+	}
+	codeEnd := codeOff + count*codeStride
+	minOff := codeOff - 0x10000
 	if minOff < 0 {
 		minOff = 0
 	}
-	maxOff := codeEnd + 0x8000
+	maxOff := codeEnd + 0x10000
 	if maxOff+count > len(buf) {
 		maxOff = len(buf) - count
 	}
 
+	validTotal, emptyTotal := 0, 0
+	for _, v := range validSlots {
+		if v {
+			validTotal++
+		} else {
+			emptyTotal++
+		}
+	}
+
 	bestOff := -1
 	bestScore := -1
-	// Primero probar inmediatamente después de la tabla de códigos (alineado a 4 o 16 bytes)
 	candidates := make([]int, 0, 128)
 	for _, align := range []int{0, 2, 4, 8, 16, 32, 64} {
 		if codeEnd+align+count <= len(buf) {
@@ -719,7 +1031,7 @@ func localizarTablaSwitchesDTC(buf []byte, codeOff, count int) int {
 	}
 	for off := minOff; off <= maxOff; off += 4 {
 		if off+count > codeOff && off < codeEnd {
-			continue // No solapar con la propia tabla de códigos
+			continue
 		}
 		candidates = append(candidates, off)
 	}
@@ -732,38 +1044,66 @@ func localizarTablaSwitchesDTC(buf []byte, codeOff, count int) int {
 			continue
 		}
 		nonZero := 0
-		var uniqMask uint32
-		okRange := true
+		validNonZero := 0
+		emptyZero := 0
+		allSmall := true
+		var uniqSmall uint32
+		var seenByte [256]bool
+		uniqAll := 0
 		for i := 0; i < count; i++ {
 			v := buf[off+i]
 			if v > 0x1F {
-				okRange = false
-				break
+				allSmall = false
+			} else {
+				uniqSmall |= 1 << v
+			}
+			if !seenByte[v] {
+				seenByte[v] = true
+				uniqAll++
+				if !allSmall && uniqAll > 24 {
+					break
+				}
 			}
 			if v != 0 {
 				nonZero++
+				if i < len(validSlots) && validSlots[i] {
+					validNonZero++
+				}
+			} else if i < len(validSlots) && !validSlots[i] {
+				emptyZero++
 			}
-			uniqMask |= 1 << v
 		}
-		if !okRange || nonZero < count/2 {
-			continue
-		}
-		// Un vector de clases de fallo real tiene entre 1 y 16 clases distintas, casi todos pequeños (1..15)
-		uniqCnt := bits.OnesCount32(uniqMask)
-		if uniqCnt == 0 || uniqCnt > 20 {
-			continue
-		}
+
 		dist := off - codeEnd
 		if dist < 0 {
 			dist = codeOff - (off + count)
 		}
-		score := 10000 - dist/4 + nonZero*4
-		if uniqCnt >= 2 && uniqCnt <= 12 {
-			score += 500
+
+		// Modo 1: Vector clásico Bosch de clases de fallo (todos los bytes 0x00..0x1F)
+		if allSmall && nonZero >= count/2 {
+			uniqCnt := bits.OnesCount32(uniqSmall)
+			if uniqCnt > 0 && uniqCnt <= 20 {
+				score := 12000 - dist/4 + nonZero*4
+				if uniqCnt >= 2 && uniqCnt <= 12 {
+					score += 500
+				}
+				if score > bestScore {
+					bestScore = score
+					bestOff = off
+				}
+				continue
+			}
 		}
-		if score > bestScore {
-			bestScore = score
-			bestOff = off
+
+		// Modo 2: Vector de switches bitmask correlacionado con ranuras válidas/vacías (ej. Marelli MM10JA 0x93/0x97/0x11 vs 0x00)
+		if emptyTotal >= 8 && validTotal >= 8 && uniqAll >= 2 && uniqAll <= 24 {
+			if validNonZero*100 >= validTotal*60 && emptyZero*100 >= emptyTotal*75 {
+				score := 10000 - dist/8 + validNonZero*6 + emptyZero*3
+				if score > bestScore {
+					bestScore = score
+					bestOff = off
+				}
+			}
 		}
 	}
 	return bestOff
@@ -825,11 +1165,21 @@ func AplicarEstadoDTC(img *MemoryImage, tbl *DTCTable, idx int, enable bool) (bo
 		e.Modified = e.CurrentSwitchByte != e.OrigSwitchByte
 		return true, nil
 	case DTCSwitchMaskBit:
-		val := byte(0x00)
-		if enable {
-			val = e.OrigSwitchByte
-			if val == 0 {
-				val = 0x01
+		var val byte
+		if e.InvertMask {
+			// En DFC_DisblMsk, bit0=1 desactiva el DTC y bit0=0 lo mantiene activo
+			if enable {
+				val = e.OrigSwitchByte &^ 0x01
+			} else {
+				val = e.OrigSwitchByte | 0x01
+			}
+		} else {
+			val = byte(0x00)
+			if enable {
+				val = e.OrigSwitchByte
+				if val == 0 {
+					val = 0x01
+				}
 			}
 		}
 		if err := img.Write(e.SwitchAddr, []byte{val}); err != nil {
@@ -911,7 +1261,11 @@ func RestaurarDTCs(img *MemoryImage, tbl *DTCTable, indices []int) (int, error) 
 				return restored, err
 			}
 			e.CurrentSwitchByte = e.OrigSwitchByte
-			e.Active = e.OrigSwitchByte != 0
+			if e.SwitchMode == DTCSwitchMaskBit && e.InvertMask {
+				e.Active = (e.OrigSwitchByte & 0x01) == 0
+			} else {
+				e.Active = e.OrigSwitchByte != 0
+			}
 			e.Modified = false
 			restored++
 		default:

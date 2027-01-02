@@ -854,7 +854,7 @@ func drawTextAt(hdc syscall.Handle, font syscall.Handle, txt string, x1, y1, x2,
 	fnSetBkMode.Call(uintptr(hdc), gTransparent)
 	fnSetTextColor.Call(uintptr(hdc), gRGB(r, g, b))
 	rc := gRect{Left: x1, Top: y1, Right: x2, Bottom: y2}
-	fnDrawTextW.Call(uintptr(hdc), uintptr(unsafe.Pointer(utf16Ptr(txt))), ^uintptr(0), uintptr(unsafe.Pointer(&rc)), uintptr(flags))
+	fnDrawTextW.Call(uintptr(hdc), uintptr(unsafe.Pointer(utf16Ptr(txt))), ^uintptr(0), uintptr(unsafe.Pointer(&rc)), uintptr(flags|0x00000800))
 }
 
 func drawLine(hdc syscall.Handle, x1, y1, x2, y2 int32, width int32, r, g, b uint8) {
@@ -1263,17 +1263,32 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 		return
 	}
 	z2 := g.zoom2D
-	if z2 < 0.70 || z2 > 1.80 {
+	if z2 < 0.55 || z2 > 1.80 {
 		z2 = 1.0
+	}
+	cellScale := effectiveMapCellScale()
+	effScale := z2 * cellScale
+	cellFont := g.fontUI
+	axisFont := g.fontMono
+	if effScale < 0.90 && g.fontCellCompact != 0 {
+		cellFont = g.fontCellCompact
+		axisFont = g.fontCellCompact
 	}
 	// Ancho mínimo dinámico basado en el texto real más largo de las celdas y cabeceras
 	// para que ningún dígito se recorte en modo Raw, Phys, % o Δ (activando scroll horizontal si hace falta).
-	minCellW := uiPx32(42)
+	minCellW := int32(math.Round(float64(uiPx32(42)) * cellScale))
+	if minCellW < 24 {
+		minCellW = 24
+	}
+	padCellText := int32(math.Round(12.0 * cellScale))
+	if padCellText < 4 {
+		padCellText = 4
+	}
 	sampleTxt := func(s string) {
 		if s == "" {
 			return
 		}
-		tw := medirAnchoTextoPx(hdc, g.fontUI, s) + 12
+		tw := medirAnchoTextoPx(hdc, cellFont, s) + padCellText
 		if tw > minCellW {
 			minCellW = tw
 		}
@@ -1300,29 +1315,44 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 	}
 	if d.tieneAxisX {
 		for _, axv := range d.axisX {
-			hw := medirAnchoTextoPx(hdc, g.fontMono, formatAxisVal(axv)) + 10
+			hw := medirAnchoTextoPx(hdc, axisFont, formatAxisVal(axv)) + padCellText - 2
 			if hw > minCellW {
 				minCellW = hw
 			}
 		}
 	}
-	maxMinW := uiPx32(96)
+	maxMinW := int32(math.Round(float64(uiPx32(96)) * cellScale))
+	if maxMinW < 44 {
+		maxMinW = 44
+	}
 	if minCellW > maxMinW {
 		minCellW = maxMinW
 	}
-	cellW := int32(float64(availW/int32(d.cols)) * z2)
+	cellW := int32(float64(availW/int32(d.cols)) * effScale)
 	if cellW < minCellW {
 		cellW = minCellW
 	}
-	if cellW > uiPx32(110) {
-		cellW = uiPx32(110)
+	maxCellW := int32(math.Round(float64(uiPx32(110)) * cellScale))
+	if maxCellW < 56 {
+		maxCellW = 56
 	}
-	cellH := int32(float64(availH/int32(d.filas)) * z2)
-	if cellH < uiPx32(22) {
-		cellH = uiPx32(22)
+	if cellW > maxCellW {
+		cellW = maxCellW
 	}
-	if cellH > uiPx32(48) {
-		cellH = uiPx32(48)
+	minCellH := int32(math.Round(float64(uiPx32(22)) * cellScale))
+	if minCellH < 15 {
+		minCellH = 15
+	}
+	maxCellH := int32(math.Round(float64(uiPx32(48)) * cellScale))
+	if maxCellH < 26 {
+		maxCellH = 26
+	}
+	cellH := int32(float64(availH/int32(d.filas)) * effScale)
+	if cellH < minCellH {
+		cellH = minCellH
+	}
+	if cellH > maxCellH {
+		cellH = maxCellH
 	}
 
 	g.gridOriginX = leftX
@@ -1607,7 +1637,7 @@ func (g *guiAppState) pintarHeatmap2D(hdc syscall.Handle, w, h int32, d *mapGrid
 			} else {
 				txt = fmt.Sprintf("%.0f", v)
 			}
-			drawTextAt(hdc, g.fontUI, txt, x+2, y+1, x+cellW-3, y+cellH-2, txtR, txtG, txtB, gDTCenter|gDTVCenter|gDTSingleLine)
+			drawTextAt(hdc, cellFont, txt, x+2, y+1, x+cellW-3, y+cellH-2, txtR, txtG, txtB, gDTCenter|gDTVCenter|gDTSingleLine)
 		}
 
 		// Mini-gráfica de barras verticales por columna (exacto estilo WinOLS 5)
@@ -2574,7 +2604,7 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 					}
 				}
-			} else if guiApp.tabActiva == 1 && guiApp.gridCols > 1 {
+			} else if guiApp.tabActiva == 1 && (guiApp.chart2DCols > 1 || guiApp.gridTotalC > 1) {
 				padL := guiApp.chart2DPlotL
 				pw := guiApp.chart2DPlotW
 				if pw <= 20 {
@@ -2584,12 +2614,7 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 					pw = (rc.Right - rc.Left) - padL - int32(34)
 				}
 				if pw > 20 && x >= padL && x <= padL+pw {
-					c := int(math.Round(float64(x-padL-8) / float64(maxInt(1, int(pw)-16)) * float64(guiApp.gridCols-1)))
-					if c < 0 {
-						c = 0
-					} else if c >= guiApp.gridCols {
-						c = guiApp.gridCols - 1
-					}
+					c := guiApp.chart2DColFromX(x)
 					fnSetFocus.Call(uintptr(hwnd))
 					shiftDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKShift); return r }()) < 0
 					altDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(0x12); return r }()) < 0 // VK_MENU (Alt)
@@ -2602,6 +2627,11 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 						guiApp.sincronizarValorCeldaSeleccionada()
 						fnSetCapture.Call(uintptr(hwnd))
 					} else {
+						if nr := guiApp.chart2DPickRowAt(c, y); nr != guiApp.selRow {
+							guiApp.selRow = nr
+							guiApp.selRowStart = nr
+							guiApp.selColStart = c
+						}
 						_, c0Sel, _, c1Sel := guiApp.rango2DSeleccionado()
 						inRange := c1Sel > c0Sel && c >= c0Sel && c <= c1Sel && guiApp.selRow == guiApp.selRowStart
 						guiApp.selCol = c
@@ -2832,18 +2862,13 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
-		if guiApp != nil && guiApp.tabActiva == 1 && !guiApp.viewBin2D && !guiApp.dragChart2D && guiApp.gridCols > 1 && guiApp.chart2DPlotW > 20 {
+		if guiApp != nil && guiApp.tabActiva == 1 && !guiApp.viewBin2D && !guiApp.dragChart2D && (guiApp.chart2DCols > 1 || guiApp.gridTotalC > 1) && guiApp.chart2DPlotW > 20 {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
 			inPlot := x >= guiApp.chart2DPlotL && x <= guiApp.chart2DPlotL+guiApp.chart2DPlotW &&
 				y >= guiApp.chart2DPlotT && y <= guiApp.chart2DPlotT+guiApp.chart2DPlotH
 			if inPlot {
-				hc := int(math.Round(float64(x-guiApp.chart2DPlotL) / float64(guiApp.chart2DPlotW) * float64(guiApp.gridCols-1)))
-				if hc < 0 {
-					hc = 0
-				} else if hc >= guiApp.gridCols {
-					hc = guiApp.gridCols - 1
-				}
+				hc := guiApp.chart2DColFromX(x)
 				if !guiApp.chart2DHoverOn || guiApp.chart2DHoverCol != hc {
 					guiApp.chart2DHoverOn = true
 					guiApp.chart2DHoverCol = hc
@@ -2927,14 +2952,9 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			}
 		}
-		if guiApp != nil && guiApp.dragChart2DRange && guiApp.tabActiva == 1 && guiApp.gridCols > 1 && guiApp.chart2DPlotW > 20 {
+		if guiApp != nil && guiApp.dragChart2DRange && guiApp.tabActiva == 1 && (guiApp.chart2DCols > 1 || guiApp.gridTotalC > 1) && guiApp.chart2DPlotW > 20 {
 			x := int32(int16(lParam & 0xFFFF))
-			c := int(math.Round(float64(x-guiApp.chart2DPlotL-8) / float64(maxInt(1, int(guiApp.chart2DPlotW)-16)) * float64(guiApp.gridCols-1)))
-			if c < 0 {
-				c = 0
-			} else if c >= guiApp.gridCols {
-				c = guiApp.gridCols - 1
-			}
+			c := guiApp.chart2DColFromX(x)
 			if c != guiApp.selCol {
 				guiApp.selCol = c
 				guiApp.sincronizarValorCeldaSeleccionada()
@@ -2984,6 +3004,21 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			guiApp.drag3DLastMs = time.Now().UnixMilli()
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
+		}
+		if guiApp != nil && guiApp.tabActiva == 2 && !guiApp.drag3D && !guiApp.drag3DEdit && !guiApp.drag3DBox && !guiApp.pan3DDragging {
+			x := int32(int16(lParam & 0xFFFF))
+			y := int32(int16((lParam >> 16) & 0xFFFF))
+			if hr, hc, ok := guiApp.eng3D.pickCelda3D(x, y); ok {
+				if !guiApp.hover3DOn || guiApp.hover3DRow != hr || guiApp.hover3DCol != hc {
+					guiApp.hover3DOn = true
+					guiApp.hover3DRow = hr
+					guiApp.hover3DCol = hc
+					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				}
+			} else if guiApp.hover3DOn {
+				guiApp.hover3DOn = false
+				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+			}
 		}
 		if guiApp != nil && guiApp.hexMiniDragging && (guiApp.tabActiva == 3 || guiApp.triViewActive) {
 			y := int32(int16((lParam >> 16) & 0xFFFF))
@@ -3099,6 +3134,7 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				}
 			} else {
 				// Selección por rectángulo sobre la superficie 3D: capturar todos los nodos dentro de la caja
+				// Nota: pickVerts ya está en coordenadas de lienzo (incluye vpX/vpY), NO restar pickOffX/pickOffY.
 				x0, x1 := guiApp.drag3DBoxStartX, x
 				if x1 < x0 {
 					x0, x1 = x1, x0
@@ -3107,10 +3143,10 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				if y1 < y0 {
 					y0, y1 = y1, y0
 				}
-				lx0 := float64(x0 - guiApp.eng3D.pickOffX)
-				lx1 := float64(x1 - guiApp.eng3D.pickOffX)
-				ly0 := float64(y0 - guiApp.eng3D.pickOffY)
-				ly1 := float64(y1 - guiApp.eng3D.pickOffY)
+				lx0 := float64(x0)
+				lx1 := float64(x1)
+				ly0 := float64(y0)
+				ly1 := float64(y1)
 				minR, maxR, minC, maxC := 1<<30, -1, 1<<30, -1
 				mask := map[[2]int]bool{}
 				for _, pv := range guiApp.eng3D.pickVerts {
@@ -3142,9 +3178,24 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			return 0
 		}
 		if guiApp != nil && guiApp.drag3DEdit {
+			x := int32(int16(lParam & 0xFFFF))
+			y := int32(int16((lParam >> 16) & 0xFFFF))
+			dx := x - guiApp.drag3DStartX
+			dy := y - guiApp.drag3DStartY
+			wasMoved := guiApp.dragEditMoved
 			guiApp.drag3DEdit = false
 			fnReleaseCapture.Call()
 			guiApp.finalizarArrastreEdicionCelda(true)
+			if !wasMoved && dx*dx+dy*dy <= 25 {
+				// Shift+Clic sin arrastre en 3D: extender selección rectangular al nodo clicado
+				if r, c, ok := guiApp.eng3D.pickCelda3D(x, y); ok {
+					guiApp.limpiarMascaraSeleccion()
+					guiApp.selRow = r
+					guiApp.selCol = c
+					guiApp.sincronizarValorCeldaSeleccionada()
+					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
+				}
+			}
 			return 0
 		}
 		if guiApp != nil && guiApp.drag3D {
@@ -3269,82 +3320,6 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 			return 0
 		}
-		if guiApp != nil && guiApp.tabActiva == 1 && !guiApp.viewBin2D && guiApp.ecu != nil && guiApp.selCharIdx >= 0 {
-			ctrlDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKControl); return r }()) < 0
-			delta := int16((wParam >> 16) & 0xFFFF)
-			if ctrlDown {
-				z := guiApp.chart2DZoomY
-				if z < 1.0 {
-					z = 1.0
-				}
-				if delta > 0 {
-					z *= 1.25
-				} else {
-					z /= 1.25
-				}
-				if z < 1.0 {
-					z = 1.0
-				} else if z > 8.0 {
-					z = 8.0
-				}
-				guiApp.chart2DZoomY = z
-				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
-				return 0
-			}
-			if guiApp.gridRows > 1 {
-				nr := guiApp.selRow
-				if delta > 0 {
-					nr--
-				} else {
-					nr++
-				}
-				if nr < 0 {
-					nr = 0
-				} else if nr >= guiApp.gridRows {
-					nr = guiApp.gridRows - 1
-				}
-				if nr != guiApp.selRow {
-					guiApp.selRow = nr
-					guiApp.selRowStart = nr
-					guiApp.sincronizarValorCeldaSeleccionada()
-					fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
-				}
-			}
-			return 0
-		}
-		if guiApp != nil && guiApp.tabActiva == 1 && guiApp.img != nil && (guiApp.viewBin2D || guiApp.ecu == nil || guiApp.selCharIdx < 0) {
-			ctrlDown := int16(func() uintptr { r, _, _ := fnGetKeyState.Call(gVKControl); return r }()) < 0
-			delta := int16((wParam >> 16) & 0xFFFF)
-			if ctrlDown {
-				cur := guiApp.bin2DWindowSamples()
-				if delta > 0 {
-					cur = cur * 3 / 4
-				} else {
-					cur = cur * 4 / 3
-				}
-				if cur < 32 {
-					cur = 32
-				}
-				if cur > 1024 {
-					cur = 1024
-				}
-				guiApp.bin2DSamples = cur
-			} else {
-				scrollBytes := uint64(guiApp.bin2DWindowSamples() * guiApp.bin2DStep() / 4)
-				if scrollBytes < 16 {
-					scrollBytes = 16
-				}
-				if delta < 0 {
-					guiApp.bin2DOff += scrollBytes
-				} else if guiApp.bin2DOff >= scrollBytes {
-					guiApp.bin2DOff -= scrollBytes
-				} else {
-					guiApp.bin2DOff = 0
-				}
-			}
-			fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
-			return 0
-		}
 		if guiApp != nil && guiApp.tabActiva == 3 && guiApp.img != nil {
 			x := int32(int16(lParam & 0xFFFF))
 			y := int32(int16((lParam >> 16) & 0xFFFF))
@@ -3356,8 +3331,12 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				}
 			}
 			if addr, ok := guiApp.hexHitTest(x, y, false); ok {
-				// Permanecer en Hexdump y abrir edición directa inline sobre la celda/bloque seleccionado
-				// (nunca saltar a Tabla 2D al hacer clic/doble clic sobre la rejilla del binario).
+				// Doble clic sobre bytes pertenecientes a un mapa definido abre ese mapa en Tabla 2D
+				// (clic simple permanece en Hexdump para selección/edición rápida).
+				if charIdx := guiApp.buscarMapaEnDireccionHex(addr); charIdx >= 0 {
+					guiApp.abrirMapaDesdeHexdump(charIdx)
+					return 0
+				}
 				if !(guiApp.hexSelValid && guiApp.hexAddrInSelection(addr) && guiApp.hexHasMultiSel()) {
 					guiApp.hexSelStart = addr
 					guiApp.hexSelEnd = addr
@@ -3426,8 +3405,8 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				} else {
 					guiApp.zoom2D -= 0.10
 				}
-				if guiApp.zoom2D < 0.70 {
-					guiApp.zoom2D = 0.70
+				if guiApp.zoom2D < 0.55 {
+					guiApp.zoom2D = 0.55
 				}
 				if guiApp.zoom2D > 1.80 {
 					guiApp.zoom2D = 1.80
@@ -3487,7 +3466,11 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				fnInvalidateRect.Call(uintptr(hwnd), 0, 0)
 				return 0
 			}
-			if guiApp.gridRows > 1 {
+			rows2D := guiApp.chart2DRows
+			if rows2D < 2 {
+				rows2D = guiApp.gridTotalR
+			}
+			if rows2D > 1 {
 				nr := guiApp.selRow
 				if delta > 0 {
 					nr--
@@ -3496,8 +3479,8 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 				}
 				if nr < 0 {
 					nr = 0
-				} else if nr >= guiApp.gridRows {
-					nr = guiApp.gridRows - 1
+				} else if nr >= rows2D {
+					nr = rows2D - 1
 				}
 				if nr != guiApp.selRow {
 					guiApp.selRow = nr
@@ -3601,6 +3584,7 @@ func guiCanvasWndProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) u
 		if guiApp != nil {
 			guiApp.stop3DInertia(hwnd)
 			guiApp.freeCanvasBackbuffer()
+			guiApp.chart2DBuf.freeDIB()
 			guiApp.eng3D.freeDIB()
 		}
 	}
@@ -3936,13 +3920,13 @@ func (g *guiAppState) pintarHexdumpCanvas(hdc syscall.Handle, w, h int32) {
 				drawTextAt(hdc, g.fontMono, txt, x, y, x+cellW-2, y+rowH, modTx.r, modTx.g, modTx.b, gDTCenter|gDTVCenter|gDTSingleLine)
 			} else {
 				if hasVisMap {
-					// T4: Resaltado sobrio estilo WinOLS — fondo sutil uniforme + contorno exterior de 1px (sin arcoíris)
+					// T4: Resaltado claro y legible estilo WinOLS — fondo más luminoso + contorno exterior nítido
 					isActMap := mp.charIdx == g.selCharIdx
-					mapBg := blendRGB(th.Bg, th.Surface, 0.45)
-					mapBd := blendRGB(th.Border, th.Accent, 0.58)
+					mapBg := lightenRGB(blendRGB(th.Bg, th.Surface, 0.78), 0.11)
+					mapBd := blendRGB(th.Border, th.Accent, 0.78)
 					if isActMap {
-						mapBg = blendRGB(th.Bg, th.Accent, 0.13)
-						mapBd = th.Accent
+						mapBg = blendRGB(th.Surface, th.Accent, 0.28)
+						mapBd = lightenRGB(th.Accent, 0.18)
 					}
 					xL, xR := x-1, x+cellW
 					fillSolidRect(hdc, xL, y, xR, y+rowH, mapBg.r, mapBg.g, mapBg.b)
